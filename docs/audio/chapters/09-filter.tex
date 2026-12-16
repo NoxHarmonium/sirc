@@ -4,7 +4,8 @@
 The device has one filter, shared by all the voices. It is a two-pole resonant filter of the state-variable kind, and
 it can be a low-pass, a band-pass or a high-pass filter. Its input is the sum of the voices whose \texttt{FILTER\_EN}
 bit is set; its output has its own volume and pan, and is mixed with the dry voices (Section~\ref{sec:filter-output}).
-A voice that is filtered is not also heard dry.
+A voice that is filtered is not also heard dry. An effect player never feeds the filter, and a filtered voice that is
+the target of an effect still does (Section~\ref{sec:effect-target}).
 
 \section{Operation}
 

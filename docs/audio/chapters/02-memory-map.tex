@@ -20,7 +20,9 @@ CPU address \texttt{0x0080\_0002}. This manual gives every address as an offset 
 		\texttt{0x0040}--\texttt{0x004F} & Voice 3 registers   & As voice 0                                                                        \\
 		\texttt{0x0050}--\texttt{0x005F} & Voice 4 registers   & As voice 0                                                                        \\
 		\texttt{0x0060}--\texttt{0x006F} & Voice 5 registers   & As voice 0                                                                        \\
-		\texttt{0x0070}--\texttt{0x7FFF} & Reserved            & Reads zero, writes ignored                                                        \\
+		\texttt{0x0070}--\texttt{0x007F} & Effect player 0     & Eight registers defined (Section~\ref{sec:effect-registers})                      \\
+		\texttt{0x0080}--\texttt{0x008F} & Effect player 1     & As effect player 0                                                                \\
+		\texttt{0x0090}--\texttt{0x7FFF} & Reserved            & Reads zero, writes ignored                                                        \\
 		\texttt{0x8000}--\texttt{0xFFFF} & Audio memory window & 32,768 words (Section~\ref{sec:audio-memory})                                     \\
 		\bottomrule
 	\end{tabular}
@@ -30,7 +32,8 @@ CPU address \texttt{0x0080\_0002}. This manual gives every address as an offset 
 
 The \textbf{registers} control the device. The global registers are at offsets \texttt{0x0000}--\texttt{0x000F}. Each
 of the six voices has a block of 16 registers, at \texttt{0x0010} plus 16 times the voice number. They are described in
-Chapter~\ref{ch:registers}.
+Chapter~\ref{ch:registers}. Each of the two effect players has a block of 16 registers, at \texttt{0x0070} plus 16
+times the player number (Chapter~\ref{ch:effects}).
 
 \section{The Audio Memory}
 \label{sec:audio-memory}
@@ -53,9 +56,9 @@ Two kinds of address name the same memory, and a field says which it holds:
 	\item A \textbf{window address} is the CPU's word address of a word: \texttt{0x8000} for the first word, \texttt{0xFFFF} for
 	      the last. \texttt{INSTR\_BASE} and \texttt{SEQ\_PC} hold window addresses.
 	\item A \textbf{byte offset} is a count of bytes from the start of the audio memory, \texttt{0x0000}--\texttt{0xFFFF}. The
-	      sample start and the pitch table address of an instrument are byte offsets. The loop start and the position of a voice
-	      are counted in bytes from the start of the sample, and not from the start of the memory. The byte at offset $b$ is in
-	      the word at window address $\texttt{0x8000} + \lfloor b/2 \rfloor$.
+	      sample start and the pitch table address of an instrument, and the sample start of an effect, are byte offsets. The
+	      loop start and the position of a voice are counted in bytes from the start of the sample, and not from the start of the
+	      memory. The byte at offset $b$ is in the word at window address $\texttt{0x8000} + \lfloor b/2 \rfloor$.
 \end{itemize}
 
 The sequencer's \texttt{GOTO} displacement is a count of instruction words (Chapter~\ref{ch:sequencer}).

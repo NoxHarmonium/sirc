@@ -81,7 +81,9 @@ All addresses below are **16-bit word offsets inside the SIRCAS peripheral segme
 | `0x0040–0x004F` | Channel 3 registers |
 | `0x0050–0x005F` | Channel 4 registers |
 | `0x0060–0x006F` | Channel 5 registers |
-| `0x0070–0x7FFF` | Reserved; reads return 0, writes ignored |
+| `0x0070–0x007F` | Effect player 0 registers (see `SFX-CHANGE-PROPOSAL.md`, §5, and §14.4 below) |
+| `0x0080–0x008F` | Effect player 1 registers |
+| `0x0090–0x7FFF` | Reserved; reads return 0, writes ignored |
 | `0x8000–0xFFFF` | 32,768 16-bit SRAM words (64 KiB) |
 
 CPU word address `0x8000 + n` selects RAM word `n`. PCM data and selected descriptor fields instead use **byte offsets** `0x0000–0xFFFF` relative to audio RAM. Thus byte offset `b` corresponds to CPU word address `0x8000 + (b >> 1)`.
@@ -384,7 +386,9 @@ The sequence repeats five passages and sets its `SEQ_DONE` bit, after which it i
 
 ### 14.4 Direct CPU control and sound effects
 
-No separate SFX engines or shadow playback registers. For sound effects, software sets `SEQ_EN=0` on a voice and uses `INSTR`, `FINE` and `COMMAND`. Other registers (volume, pan, filter, modulation, portamento) may be adjusted in either sequencer or direct mode. Re-enabling `SEQ_EN` does not automatically reset the track; write `SEQ_PC` explicitly to begin a chosen sequence.
+**Superseded for sound effects (17 December 2026).** The original text read: "No separate SFX engines or shadow playback registers. For sound effects, software sets `SEQ_EN=0` on a voice and uses `INSTR`, `FINE` and `COMMAND`." The device now has two effect players (`SFX0`, `SFX1`) that play a raw sample over any one channel without disturbing it; see `SFX-CHANGE-PROPOSAL.md` and the manual's Effect Players chapter. This section is kept as history; the registers and rules are in the manual.
+
+Direct CPU control (`SEQ_EN=0`, then `INSTR`, `FINE`, `COMMAND`) remains for playing a channel by hand. Other registers (volume, pan, filter, modulation, portamento) may be adjusted in either sequencer or direct mode. Clearing `SEQ_EN` pauses the channel's sequencer with its counters kept, and setting it again resumes it; write `SEQ_PC` to begin a chosen sequence.
 
 ## 15. Reset and initial state
 

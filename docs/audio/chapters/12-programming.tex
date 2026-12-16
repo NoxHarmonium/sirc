@@ -29,9 +29,34 @@ audio memory is undefined. A program starts the device in this order:
 A voice with \texttt{SEQ\_EN} clear is played from the CPU. To start a note, write the instrument number to
 \texttt{INSTR}, then write \texttt{COMMAND} with bit 15 set and the note number in bits 6--0. To release it, write
 \texttt{COMMAND} with bit 15 clear. The note sounds a few sample periods after the write
-(Section~\ref{sec:note-start}); the CPU is not told when. A sound effect is a voice borrowed in this way: clear its
-\texttt{SEQ\_EN}, play the effect, and give the voice back with \texttt{SEQ\_EN} and a write to \texttt{SEQ\_PC},
-having saved \texttt{SEQ\_PC} beforehand (Section~\ref{sec:direct-control}).
+(Section~\ref{sec:note-start}); the CPU is not told when. A sound effect over music is not played this way: it is
+played by an effect player, which leaves the voice and its sequence alone (Section~\ref{sec:play-effect}).
+
+\section{Playing a Sound Effect}
+\label{sec:play-effect}
+
+An effect player plays one raw sample over a voice while the music goes on (Chapter~\ref{ch:effects}). A program plays
+an effect in this order:
+
+\begin{enumerate}
+	\item Write the sample into the audio memory. It is signed 8-bit data, with its first and last bytes near zero.
+	\item Write \texttt{SFX\_SAMPLE\_START} and \texttt{SFX\_SAMPLE\_LENGTH} with its byte offset and length.
+	\item Write \texttt{SFX\_STEP\_HI} and \texttt{SFX\_STEP\_LO} with the step, the sample's recorded rate divided by
+	      31,960.226, as a 16.16 number.
+	\item Write \texttt{SFX\_VOLUME\_PAN} and \texttt{SFX\_TARGET}, the voice to play over.
+	\item Write \texttt{SFX\_COMMAND} with bit 15 set.
+\end{enumerate}
+
+The effect is heard within four sample periods. To wait for the end of it, read \texttt{SFX\_STATUS} until bit 15 is 0.
+To cut it short, write \texttt{SFX\_COMMAND} with bit 14 set. To choose which voice to take, pick the one whose sound
+the effect should replace: a dry voice is silenced while the effect plays, whereas a filtered voice goes on through the
+filter beside the effect, and a modulation source goes on steering its destination.
+
+The program has nothing to restore. The target's sequencer, position and envelope were not touched, and the voice is
+heard again, a sample period after the effect ends, where the music has got to. A sequence that is to be played over
+often should set the volume, pan and instrument of its voice again after each \texttt{WAIT}, since an effect player
+leaves them alone but the program may have changed them for another reason. Write the registers of a player only while
+it is idle, except \texttt{SFX\_VOLUME\_PAN}.
 
 \section{Building an Instrument}
 
@@ -105,8 +130,11 @@ milliseconds. A slow sweep through the lowest registers is heard in steps (Secti
 	      (Section~\ref{sec:interrupts}).
 	\item \textbf{Counted END.} All \texttt{END} instructions of a voice share one counter, and only a write to
 	      \texttt{SEQ\_PC} clears it (Section~\ref{sec:seq-end}).
-	\item \textbf{Changing SEQ\_EN.} It does not restart a sequence. Write \texttt{SEQ\_PC} to start one
-	      (Section~\ref{sec:direct-control}).
+	\item \textbf{Changing SEQ\_EN.} It does not restart a sequence: a sequence resumes where it stood. Write
+	      \texttt{SEQ\_PC} to start one at another place (Section~\ref{sec:direct-control}).
+	\item \textbf{Effect players.} Write the sample, step and target of a player only while it is idle, and make the
+	      first and last bytes of a sample near zero. Both players may play over one voice, and together with the voices and
+	      the filter they can clip the mix (Chapter~\ref{ch:effects}).
 	\item \textbf{Modulation voices.} A modulation voice takes one of the six. Only one source drives each destination, and
 	      the lowest-numbered wins (Section~\ref{sec:mod-scaling}).
 	\item \textbf{The filter.} A cutoff of 0 freezes the filter (Section~\ref{sec:filter-cutoff}). A resonance of 255

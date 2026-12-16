@@ -377,6 +377,43 @@ and one tick is left before the next, so that every note starts from a released 
 160 ticks with no drift. The three sequences complete every tick without a missed deadline. The sequences loop for
 ever, so they never set \texttt{SEQ\_DONE}; to finish a song, end each voice with \texttt{END 0} (Chapter~\ref{ch:sequencer}).
 
+\section{An Explosion Over the Music}
+
+A sound effect played by an effect player over the voice that plays the bass (Chapter~\ref{ch:effects}). The sample is
+6,000 bytes of noise that starts and ends near zero, recorded at 8,000 bytes a second, stored from byte offset
+\texttt{0x6000} of the audio memory. The step is $8000 / 31{,}960.226 \times 65{,}536 = 16{,}404$, which is
+\texttt{0x00004014}. The effect lasts 0.75~s. The bass is voice 5, and its sequence runs at the time.
+
+\begin{table}[H]
+	\centering
+	\small
+	\begin{tabular}{llll}
+		\toprule
+		\textbf{Offset} & \textbf{Register}            & \textbf{Value}  & \textbf{Meaning}          \\
+		\midrule
+		\texttt{0x0070} & \texttt{SFX\_SAMPLE\_START}  & \texttt{0x6000} & Byte offset of the sample \\
+		\texttt{0x0071} & \texttt{SFX\_SAMPLE\_LENGTH} & \texttt{0x1770} & 6,000 bytes               \\
+		\texttt{0x0072} & \texttt{SFX\_STEP\_HI}       & \texttt{0x0000} & Integer part of the step  \\
+		\texttt{0x0073} & \texttt{SFX\_STEP\_LO}       & \texttt{0x4014} & Fraction, 0.2503          \\
+		\texttt{0x0074} & \texttt{SFX\_VOLUME\_PAN}    & \texttt{0xC080} & Volume 192, pan centre    \\
+		\texttt{0x0075} & \texttt{SFX\_TARGET}         & \texttt{0x0005} & Over voice 5              \\
+		\texttt{0x0076} & \texttt{SFX\_COMMAND}        & \texttt{0x8000} & Play                      \\
+		\bottomrule
+	\end{tabular}
+	\caption{Registers Written to Play the Explosion}
+	\label{tab:ex-explosion}
+\end{table}
+
+\textbf{Result.} The bass is silent in the mix from about 0.1~ms after the last write, and the explosion is heard in its
+place. The bass sequence does not stop: its notes go on being played in time and its envelope goes on, so when the
+sample ends after 0.75~s the bass is heard again, one sample period later, on whatever note the sequence has reached. No
+register of voice 5 was written. Reading \texttt{SFX\_STATUS} until bit 15 is 0 tells the program that the effect has
+ended.
+
+If voice 5 had \texttt{FILTER\_EN} set, the bass would carry on through the filter during the explosion, and the
+explosion would be heard in the dry mix beside it; to silence the bass the program would lower its volume. If voice 5
+were a modulation source, its modulation would carry on unchanged, and the explosion would be heard in the dry mix.
+
 \section{Summary}
 
 \begin{table}[H]

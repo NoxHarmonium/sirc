@@ -5,39 +5,52 @@
 
 The registers occupy the first words of the device segment. Every defined register is 16 bits wide and is read and
 written a word at a time. The global registers are at offsets \texttt{0x0000}--\texttt{0x000F}; each voice has 16
-registers starting at \texttt{0x0010} plus 16 times the voice number.
+registers starting at \texttt{0x0010} plus 16 times the voice number. The two effect players have 16 registers each,
+starting at \texttt{0x0070} plus 16 times the player number.
 
 \begin{table}[H]
 	\centering
 	\begin{tabular}{lllp{6.2cm}}
 		\toprule
-		\textbf{Offset}                  & \textbf{Name}              & \textbf{Access} & \textbf{Description}                                             \\
+		\textbf{Offset}                  & \textbf{Name}                & \textbf{Access} & \textbf{Description}                                             \\
 		\midrule
-		\texttt{0x0000}                  & \texttt{CONFIG}            & R/W             & Audio enable                                                     \\
-		\texttt{0x0001}                  & \texttt{STATUS}            & R               & Version, sequence interrupt, memory overrun                      \\
-		\texttt{0x0002}                  & \texttt{STATUSCLR}         & W               & Clears the memory overrun flag                                   \\
-		\texttt{0x0003}                  & \texttt{SEQ\_PERIOD}       & R/W             & Output samples per sequencer tick; 0 stops the ticks             \\
-		\texttt{0x0004}                  & \texttt{SEQ\_DONE}         & R, W1C          & Sequence completion flags, one per voice                         \\
-		\texttt{0x0005}                  & \texttt{SEQ\_INT\_EN}      & R/W             & Sequence completion interrupt enables                            \\
-		\texttt{0x0006}                  & \texttt{INSTR\_BASE}       & R/W             & Window address of the instrument table                           \\
-		\texttt{0x0007}                  & \texttt{MASTER\_VOL}       & R/W             & Master volume                                                    \\
-		\texttt{0x0008}                  & \texttt{FILTER\_CONFIG}    & R/W             & Filter output: low-pass, band-pass or high-pass                  \\
-		\texttt{0x0009}                  & \texttt{FILTER\_CUTOFF}    & R/W             & Filter cutoff                                                    \\
-		\texttt{0x000A}                  & \texttt{FILTER\_RESONANCE} & R/W             & Filter resonance                                                 \\
-		\texttt{0x000B}                  & \texttt{FILTER\_VOL\_PAN}  & R/W             & Filter output volume and pan                                     \\
-		\texttt{0x000C}--\texttt{0x000F} & ---                        & Reserved        & Reads zero, writes ignored                                       \\
+		\texttt{0x0000}                  & \texttt{CONFIG}              & R/W             & Audio enable                                                     \\
+		\texttt{0x0001}                  & \texttt{STATUS}              & R               & Version, sequence interrupt, memory overrun                      \\
+		\texttt{0x0002}                  & \texttt{STATUSCLR}           & W               & Clears the memory overrun flag                                   \\
+		\texttt{0x0003}                  & \texttt{SEQ\_PERIOD}         & R/W             & Output samples per sequencer tick; 0 stops the ticks             \\
+		\texttt{0x0004}                  & \texttt{SEQ\_DONE}           & R, W1C          & Sequence completion flags, one per voice                         \\
+		\texttt{0x0005}                  & \texttt{SEQ\_INT\_EN}        & R/W             & Sequence completion interrupt enables                            \\
+		\texttt{0x0006}                  & \texttt{INSTR\_BASE}         & R/W             & Window address of the instrument table                           \\
+		\texttt{0x0007}                  & \texttt{MASTER\_VOL}         & R/W             & Master volume                                                    \\
+		\texttt{0x0008}                  & \texttt{FILTER\_CONFIG}      & R/W             & Filter output: low-pass, band-pass or high-pass                  \\
+		\texttt{0x0009}                  & \texttt{FILTER\_CUTOFF}      & R/W             & Filter cutoff                                                    \\
+		\texttt{0x000A}                  & \texttt{FILTER\_RESONANCE}   & R/W             & Filter resonance                                                 \\
+		\texttt{0x000B}                  & \texttt{FILTER\_VOL\_PAN}    & R/W             & Filter output volume and pan                                     \\
+		\texttt{0x000C}--\texttt{0x000F} & ---                          & Reserved        & Reads zero, writes ignored                                       \\
 		\midrule
-		\multicolumn{4}{l}{\textit{Voice registers, at the voice base: \texttt{0x0010} + 16 $\times$ voice}}                                               \\
+		\multicolumn{4}{l}{\textit{Voice registers, at the voice base: \texttt{0x0010} + 16 $\times$ voice}}                                                 \\
 		\midrule
-		base + 0                         & \texttt{CONTROL}           & R/W             & Sequencer enable, routing, portamento                            \\
-		base + 1                         & \texttt{VOLUME\_PAN}       & R/W             & Volume and pan                                                   \\
-		base + 2                         & \texttt{MOD\_ROUTE}        & R/W             & Modulation destination                                           \\
-		base + 3                         & \texttt{INSTR}             & R/W             & Instrument selected for the next note                            \\
-		base + 4                         & \texttt{FINE}              & R/W             & Fine pitch adjustment                                            \\
-		base + 5                         & \texttt{PORTA\_RATE}       & R/W             & Portamento rate                                                  \\
-		base + 6                         & \texttt{COMMAND}           & W               & Direct note or stop                                              \\
-		base + 7                         & \texttt{SEQ\_PC}           & R/W             & Sequencer program counter; a write restarts the voice's sequence \\
-		base + 8--15                     & ---                        & Reserved        & Reads zero, writes ignored                                       \\
+		base + 0                         & \texttt{CONTROL}             & R/W             & Sequencer enable, routing, portamento                            \\
+		base + 1                         & \texttt{VOLUME\_PAN}         & R/W             & Volume and pan                                                   \\
+		base + 2                         & \texttt{MOD\_ROUTE}          & R/W             & Modulation destination                                           \\
+		base + 3                         & \texttt{INSTR}               & R/W             & Instrument selected for the next note                            \\
+		base + 4                         & \texttt{FINE}                & R/W             & Fine pitch adjustment                                            \\
+		base + 5                         & \texttt{PORTA\_RATE}         & R/W             & Portamento rate                                                  \\
+		base + 6                         & \texttt{COMMAND}             & W               & Direct note or stop                                              \\
+		base + 7                         & \texttt{SEQ\_PC}             & R/W             & Sequencer program counter; a write restarts the voice's sequence \\
+		base + 8--15                     & ---                          & Reserved        & Reads zero, writes ignored                                       \\
+		\midrule
+		\multicolumn{4}{l}{\textit{Effect player registers, at the player base: \texttt{0x0070} + 16 $\times$ player}}                                       \\
+		\midrule
+		base + 0                         & \texttt{SFX\_SAMPLE\_START}  & R/W             & Byte offset of the sample                                        \\
+		base + 1                         & \texttt{SFX\_SAMPLE\_LENGTH} & R/W             & Length of the sample in bytes                                    \\
+		base + 2                         & \texttt{SFX\_STEP\_HI}       & R/W             & Step, integer part                                               \\
+		base + 3                         & \texttt{SFX\_STEP\_LO}       & R/W             & Step, fraction                                                   \\
+		base + 4                         & \texttt{SFX\_VOLUME\_PAN}    & R/W             & Volume and pan of the effect                                     \\
+		base + 5                         & \texttt{SFX\_TARGET}         & R/W             & Voice the effect plays over                                      \\
+		base + 6                         & \texttt{SFX\_COMMAND}        & W               & Play or stop the effect                                          \\
+		base + 7                         & \texttt{SFX\_STATUS}         & R               & Effect active                                                    \\
+		base + 8--15                     & ---                          & Reserved        & Reads zero, writes ignored                                       \\
 		\bottomrule
 	\end{tabular}
 	\caption{Register Map}
@@ -45,7 +58,9 @@ registers starting at \texttt{0x0010} plus 16 times the voice number.
 \end{table}
 
 \emph{W1C} means that writing a 1 to a bit clears it and writing a 0 leaves it unchanged. The names are those of this
-manual. A voice register for voice $n$ is at \texttt{0x0010} $+ 16n +$ its offset in the voice block.
+manual. A voice register for voice $n$ is at \texttt{0x0010} $+ 16n +$ its offset in the voice block, and an effect
+register for player $n$ is at \texttt{0x0070} $+ 16n +$ its offset in the player block. The effect registers are
+described in Section~\ref{sec:effect-registers}.
 
 \section{Global Registers}
 
@@ -195,6 +210,7 @@ it. The sample generator and the memory scheduler run from reset, muted or not.
 		Each voice's \texttt{CONTROL}                                   & 0                       \\
 		Each voice's volume                                             & 0                       \\
 		Each voice's pan                                                & 128                     \\
+		Each effect player's registers, and its state                   & 0, idle                 \\
 		Envelopes, playback and modulation                              & Inactive                \\
 		Each sequencer's \texttt{WAIT} counter and \texttt{END} counter & 0                       \\
 		The filter state                                                & Zero                    \\
@@ -248,7 +264,8 @@ A program writes every register it relies on before it starts a voice (Section~\
 In Figure~\ref{fig:reg-control}, SEQ, MOD, FLT and POR are \texttt{SEQ\_EN}, \texttt{MOD\_MODE}, \texttt{FILTER\_EN}
 and \texttt{PORTA\_EN}. \texttt{MOD\_MODE} takes precedence over \texttt{FILTER\_EN}: a voice in modulation mode is in
 neither mix. Changing \texttt{SEQ\_EN} does not start, stop or restart anything. A voice that was playing keeps
-playing, and a sequence keeps its program counter.
+playing, and a sequence keeps its program counter. While \texttt{SEQ\_EN} is 0 the sequencer skips the voice at each
+tick, and its program counter, \texttt{WAIT} counter and \texttt{END} counter keep their values.
 
 \subsection{Volume and Pan Register}
 

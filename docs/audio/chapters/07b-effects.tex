@@ -1,0 +1,223 @@
+\chapter{Effect Players}
+\label{ch:effects}
+
+A game needs sounds that arrive when something happens, an explosion or a footstep, while the music goes on. The device
+has two \emph{effect players} for them. An effect player plays one raw sample, at a rate the program chooses, with a
+volume and pan of its own, and adds it to the mix. It is not a voice: it has no sequencer, instrument, envelope,
+portamento, modulation or filter routing, and it plays its sample once.
+
+Each player is pointed at a \emph{target}, one of the six voices. While the player is playing, the target's dry sound
+is left out of the mix and the effect is heard in its place. The target is not stopped, restarted or changed. This is
+what lets an effect borrow a voice from the music and hand it back without a break in the tune.
+
+\section{What an Effect Does to Its Target}
+\label{sec:effect-target}
+
+Every voice goes on working while it is a target. Its sequencer runs, its position moves, its envelope and portamento
+step, and a modulation source goes on steering its destination. Only one thing changes: the part of the voice that
+would have gone to the dry mix is not added to it. Table~\ref{tab:effect-targets} gives the result for each kind of
+target.
+
+\begin{table}[H]
+	\centering
+	\begin{tabular}{p{3.2cm}p{4.3cm}p{4.5cm}}
+		\toprule
+		\textbf{Target voice}                      & \textbf{The voice, while the effect plays}                            & \textbf{The effect}                             \\
+		\midrule
+		Dry voice (\texttt{FILTER\_EN} clear)      & Silent in the mix; every state advances                               & Heard in the dry mix                            \\
+		Filtered voice (\texttt{FILTER\_EN} set)   & Still goes to the filter input, and is still heard through the filter & Heard in the dry mix, beside the filtered music \\
+		Modulation source (\texttt{MOD\_MODE} set) & Still steers its destination, exactly as before                       & Heard in the dry mix                            \\
+		Voice that is not playing                  & Nothing to hear                                                       & Heard in the dry mix                            \\
+		\bottomrule
+	\end{tabular}
+	\caption{The Target Voice During an Effect}
+	\label{tab:effect-targets}
+\end{table}
+
+The effect never enters the filter and never makes modulation. The filter input, the filter's state and every
+modulation value are the same with the effect as without it. A filtered target is not silenced for this reason: its
+filtered sound goes on beside the effect, and a program that wants it quiet turns that voice down.
+
+When the effect ends, the target is heard again at the point its sound has reached. It is not restarted, and it does
+not begin again from the start of the note.
+
+\section{Effect Registers}
+\label{sec:effect-registers}
+
+Each player has a block of 16 registers (Table~\ref{tab:effect-registers}). Player 0 is at \texttt{0x0070} and player 1
+at \texttt{0x0080}; the block of player $n$ starts at \texttt{0x0070} plus 16 times $n$. A write to an effect register
+never changes a voice register, a sequencer or any state of a voice.
+
+\begin{table}[H]
+	\centering
+	\begin{tabular}{llllp{5.4cm}}
+		\toprule
+		\textbf{Offset} & \textbf{Name}                & \textbf{Access} & \textbf{Reset} & \textbf{Meaning}                        \\
+		\midrule
+		base + 0        & \texttt{SFX\_SAMPLE\_START}  & R/W             & 0              & Byte offset of the first sample byte    \\
+		base + 1        & \texttt{SFX\_SAMPLE\_LENGTH} & R/W             & 0              & Length of the sample in bytes           \\
+		base + 2        & \texttt{SFX\_STEP\_HI}       & R/W             & 0              & High 16 bits of the step (integer part) \\
+		base + 3        & \texttt{SFX\_STEP\_LO}       & R/W             & 0              & Low 16 bits of the step (fraction)      \\
+		base + 4        & \texttt{SFX\_VOLUME\_PAN}    & R/W             & 0              & Volume in bits 15--8, pan in bits 7--0  \\
+		base + 5        & \texttt{SFX\_TARGET}         & R/W             & 0              & Target voice in bits 2--0               \\
+		base + 6        & \texttt{SFX\_COMMAND}        & W               & ---            & Bit 15 play, bit 14 stop                \\
+		base + 7        & \texttt{SFX\_STATUS}         & R               & 0              & Bit 15 active                           \\
+		base + 8--15    & ---                          & Reserved        & ---            & Reads zero, writes ignored              \\
+		\bottomrule
+	\end{tabular}
+	\caption{Effect Player Registers}
+	\label{tab:effect-registers}
+\end{table}
+
+\texttt{SFX\_SAMPLE\_START} and \texttt{SFX\_SAMPLE\_LENGTH} are unsigned 16-bit byte counts. The sample is any range of
+the audio memory, and its bytes are packed as in Section~\ref{sec:byte-order}: the byte at an even offset is the high
+byte of its word. They are byte offsets and not window addresses (Section~\ref{sec:byte-offsets}).
+
+\texttt{SFX\_STEP\_HI} and \texttt{SFX\_STEP\_LO} together hold the step, an unsigned 16.16 number, the number of sample
+bytes the position advances for each output sample. The high word is the integer part. They are written as two
+registers, high word first, as multi-word values are elsewhere in this manual. A step of 1.0 plays the sample at the
+output rate; a sample recorded at $r$ bytes a second needs a step of $r / 31{,}960.226$.
+
+\begin{figure}[H]
+	\centering
+	\begin{bytefield}[bitwidth=2em]{16}
+		\bitheader{0-15} \\
+		\bitbox{8}{Volume} &
+		\bitbox{8}{Pan}
+	\end{bytefield}
+	\caption{Effect Volume and Pan Register (\texttt{SFX\_VOLUME\_PAN}, Offset 4)}
+	\label{fig:reg-sfx-volume-pan}
+\end{figure}
+
+\texttt{SFX\_VOLUME\_PAN} holds an unsigned 8-bit volume in bits 15--8 and an 8-bit pan in bits 7--0. The pan means what
+it does for a voice (Section~\ref{sec:mixing}). They belong to the effect player: they do not change the volume or pan
+of the target voice, and no modulation source steers them.
+
+\texttt{SFX\_TARGET} holds the number of the target voice, 0 to 5, in bits 2--0. Values 6 and 7 are reserved. Bits 15--3
+read zero.
+
+\begin{figure}[H]
+	\centering
+	\begin{bytefield}[bitwidth=2em]{16}
+		\bitheader{0-15} \\
+		\bitbox{1}{\footnotesize P} &
+		\bitbox{1}{\footnotesize S} &
+		\bitbox{14}{Reserved}
+	\end{bytefield}
+	\caption{Effect Command Register (\texttt{SFX\_COMMAND}, Offset 6)}
+	\label{fig:reg-sfx-command}
+\end{figure}
+
+In Figure~\ref{fig:reg-sfx-command}, P is bit 15, \texttt{PLAY}, and S is bit 14, \texttt{STOP}. \texttt{SFX\_COMMAND}
+is write-only. A write with \texttt{PLAY} set starts the effect (Section~\ref{sec:effect-play}). A write with
+\texttt{STOP} set ends it (Section~\ref{sec:effect-stop}). A write with both set stops the player and does not start
+it. The other bits are reserved.
+
+\begin{figure}[H]
+	\centering
+	\begin{bytefield}[bitwidth=2em]{16}
+		\bitheader{0-15} \\
+		\bitbox{1}{\footnotesize A} &
+		\bitbox{15}{Reserved (reads zero)}
+	\end{bytefield}
+	\caption{Effect Status Register (\texttt{SFX\_STATUS}, Offset 7)}
+	\label{fig:reg-sfx-status}
+\end{figure}
+
+In Figure~\ref{fig:reg-sfx-status}, A is \texttt{ACTIVE}. \texttt{SFX\_STATUS} is read-only. \texttt{ACTIVE} reads 1
+from the write of \texttt{PLAY} that the player accepts until the effect has ended, whether it ended by itself or by
+\texttt{STOP}. A program that waits for the end of an effect reads it until it is 0. The device has no interrupt for
+the end of an effect (Section~\ref{sec:interrupts}).
+
+\section{Playing an Effect}
+\label{sec:effect-play}
+
+A program fills in the sample, step, volume, pan and target registers while the player is idle, and then writes
+\texttt{SFX\_COMMAND} with \texttt{PLAY} set. The player starts at the next output sample. Starting an effect does
+these things:
+
+\begin{enumerate}
+	\item The position is set to 0.
+	\item The player begins to read the sample from the byte at \texttt{SFX\_SAMPLE\_START}, one byte for each output sample, as
+	      a voice does (Section~\ref{sec:playing}): the byte at the integer part of the position, as a signed 8-bit value, and no
+	      interpolation. The step is then added to the position.
+	\item From the first output sample that carries the effect, the target's dry sound is left out of the mix.
+\end{enumerate}
+
+The address of the byte is the \texttt{SFX\_SAMPLE\_START} plus the integer part of the position, counted modulo
+65,536, so a sample that runs past the end of the audio memory continues at its start. The sample has ended when the
+integer part of the position reaches \texttt{SFX\_SAMPLE\_LENGTH}. The test is made on the full sum, as for a voice, so
+a large step cannot carry past the end unseen. The effect never loops.
+
+A write of \texttt{PLAY} to a player that is playing starts the effect again from its beginning. The sample, step and
+target are those of the effect that was playing.
+
+\subsection{Writes While Playing}
+
+While a player is active the sample, step and target registers hold what the running effect is using. A write to
+\texttt{SFX\_SAMPLE\_START}, \texttt{SFX\_SAMPLE\_LENGTH}, \texttt{SFX\_STEP\_HI}, \texttt{SFX\_STEP\_LO} or
+\texttt{SFX\_TARGET} is ignored, and a read returns the value in use. A program that wants to change them stops the
+player, or waits for it to end, or writes \texttt{PLAY} after changing them while it is idle.
+
+\texttt{SFX\_VOLUME\_PAN} may be written at any time. A write takes effect from the next output sample, so a program can
+fade an effect out by lowering the volume, or move it across the stereo field.
+
+\subsection{Arguments the Device Does Not Play}
+
+A write of \texttt{PLAY} is ignored, and the player stays idle, in these cases: \texttt{SFX\_SAMPLE\_LENGTH} is 0, or
+\texttt{SFX\_TARGET} holds 6 or 7. No voice is silenced and \texttt{ACTIVE} stays 0. A step of 0 is accepted: the
+player plays the first byte over and over until it is stopped, and software must not use it. A step so large that the
+first addition reaches the length plays the first byte only.
+
+\section{Ending an Effect}
+\label{sec:effect-stop}
+
+An effect ends when its sample has ended, or when a write sets \texttt{STOP}. After the last output sample that carries
+it, the player is idle and \texttt{ACTIVE} reads 0. A \texttt{STOP} takes effect at the next output sample, and
+\texttt{ACTIVE} reads 0 from the write. A \texttt{STOP} to an idle player does nothing.
+
+The sample is not faded. A byte that is not zero at the start or the end of the sample is a step in the output, and is
+heard as a click. A program prepares a sample that starts and ends near zero, or lowers \texttt{SFX\_VOLUME\_PAN} over
+the last few milliseconds. The device has no envelope for an effect.
+
+\subsection{Giving the Voice Back}
+\label{sec:effect-release}
+
+A voice that is a target is not read for the dry mix during the effect, so when the effect ends the device reads its
+current sample byte afresh, and not one left from before. The voice is silent in the dry mix for one output sample
+after the last sample of the effect, 31.3 $\mu$s, and then plays at the position it would have reached had nothing
+happened. A voice that is filtered or a modulation source is not affected: it was never left out of the filter or of
+the modulation.
+
+\section{Mixing an Effect}
+\label{sec:effect-mixing}
+
+An effect player scales its sample byte by its volume and divides the result between the channels by its pan. The
+scaling is the product of the signed byte and the unsigned volume:
+
+\begin{equation*}
+	\mathrm{scaled} = \mathrm{sample} \times \mathrm{volume}
+\end{equation*}
+
+\noindent and the pan is as for a voice (Section~\ref{sec:mixing}). At a volume of 255 a byte of $+127$ gives
+$+32{,}385$ and a byte of $-128$ gives $-32{,}640$, the same level as a voice at full volume and full envelope
+(Section~\ref{sec:voice-gain}). The two shares are added to the left and right accumulators with those of the dry voices
+and the filter, before the master volume is applied and the result is limited (Section~\ref{sec:master-volume}).
+
+An effect is mixed like a voice, so there is no limiter for it either. A dry voice, the filter and two effects at full
+scale in one channel clip, and a program sets the volumes to prevent it.
+
+\section{Two Effects on One Voice}
+
+Both players may have the same target. The voice's dry sound is left out of the mix while either is playing, and when
+both play, both are heard, each with its own volume and pan, and their sum is limited like any other. The voice is
+given back when the last of them has ended.
+
+\section{Timing of an Effect}
+\label{sec:effect-timing}
+
+A write of \texttt{PLAY} is accepted at once, as any register write is. The player reads the first byte of the sample
+in the next sample period; the byte is scaled and mixed in the one after, and sent to the converter in the third. The
+effect is therefore heard between three and four sample periods after the write, 94 to 125 $\mu$s. The target's dry
+sound is left out from the same output sample. An effect player takes one of the sound processor's sample-read slots in
+each sample period while it plays (Section~\ref{sec:spu-slots}).

@@ -35,8 +35,9 @@ once it has been reached.
 SIRCAS plays six voices at once. Each voice reads eight-bit samples from the device's own audio memory at a pitch set
 by a note number, shapes them with an envelope and a volume, and places them in a stereo mix, either directly or
 through a resonant filter shared by all the voices. Six small sequencers, one for each voice, can play a tune from
-instructions in audio memory with no help from the CPU. The mixed result leaves the device as a serial stream of signed
-16-bit stereo samples for an external digital-to-analogue converter.
+instructions in audio memory with no help from the CPU. Two effect players play raw samples over any voice, for sound
+effects, and give the voice back to the music when they finish. The mixed result leaves the device as a serial stream
+of signed 16-bit stereo samples for an external digital-to-analogue converter.
 
 \begin{table}[H]
 	\centering
@@ -47,6 +48,7 @@ instructions in audio memory with no help from the CPU. The mixed result leaves 
 		Voices            & Six, each playing signed 8-bit samples by nearest-sample lookup (no interpolation)                                                                   \\
 		Sample rate       & 31,960.226 Hz: one output sample every 336 \texttt{CLKI} cycles                                                                                      \\
 		Audio memory      & 32,768 words (64 KB) of external static memory, dedicated to the device (Chapter~\ref{ch:package})                                                   \\
+		Effect players & Two, each playing a signed 8-bit sample at a chosen rate over any one voice, with a volume and pan of its own (Chapter~\ref{ch:effects}) \\
 		Pitch             & 16.16 fixed-point step; A 12-entry pitch table for each instrument; notes 0--119 (Chapter~\ref{ch:playback})                                         \\
 		Envelope          & 12-bit linear attack, decay, sustain and release, one step every 64 samples (Chapter~\ref{ch:envelope})                                              \\
 		Mixer             & Per-voice volume (8 bits) and pan (8 bits), master volume, 20-bit accumulators (Chapter~\ref{ch:mixer})                                              \\
@@ -79,6 +81,12 @@ happens next depends on the voice's routing bits in the \texttt{CONTROL} registe
 
 The master volume scales the two accumulators, and the result is limited to 16 bits and sent to the converter.
 
+Two \textbf{effect players} stand beside the six voices (Chapter~\ref{ch:effects}). An effect player plays a raw sample
+with a volume and pan of its own and adds it to the accumulators. It has a target voice, and while the player is
+playing, the target's dry sound is left out of the mix. Nothing else about the target changes: its sequencer, its
+position, its envelope and its portamento carry on, the modulation it makes is still made, and a filtered target still
+goes to the filter. When the effect ends the voice is heard again where the music has got to.
+
 \begin{figure}[H]
 	\centering
 	\begin{tikzpicture}[
@@ -98,7 +106,9 @@ The master volume scales the two accumulators, and the result is limited to 16 b
 		\node[block] (mst) at (13.0,-2.2) {Master\\volume};
 		\node[block] (out) at (13.0,-4.2) {Serial\\output};
 		\node[block] (mod) at (6.6,2.6) {Modulation\\(voice in modulation mode)};
+		\node[block] (fxp) at (9.8,-3.4) {Effect players\\(raw samples, two)};
 		\draw[flow] (ram) -- (pcm);
+		\draw[flow] (fxp.east) -- ++(0.35,0) |- (acc.west);
 		\draw[flow] (pcm) -- (env);
 		\draw[flow] (env.east) -- ++(0.5,0) |- (pan.west);
 		\draw[flow] (env.east) -- ++(0.5,0) |- (flt.west);
@@ -131,7 +141,7 @@ device and its memory are described in Chapters~\ref{ch:package} and~\ref{ch:mem
 		]
 		\node[block, minimum width=2.2cm, minimum height=3.0cm] (cpu) at (0,0) {SIRC-1\\CPU};
 		\node[block, minimum width=3.4cm, minimum height=3.0cm] (bus) at (4.4,0) {Bus interface\\and address\\decode};
-		\node[mem] (m1) at (9.0,0.9) {Registers\\\texttt{0x0000}--\texttt{0x006F}};
+		\node[mem] (m1) at (9.0,0.9) {Registers\\\texttt{0x0000}--\texttt{0x008F}};
 		\node[mem] (m2) at (9.0,-0.9) {Audio memory window\\\texttt{0x8000}--\texttt{0xFFFF}};
 		\node[block, minimum width=3.0cm, minimum height=3.0cm] (snd) at (13.2,0) {Sound\\processor};
 		\node[mem] (sram) at (13.2,-3.4) {Audio memory\\32,768 words};
@@ -151,7 +161,8 @@ device and its memory are described in Chapters~\ref{ch:package} and~\ref{ch:mem
 
 Figure~\ref{fig:block-spu} shows what is inside. One slot scheduler decides, in a fixed pattern, whether the audio
 memory is used by the sound processor or by the CPU's window (Chapter~\ref{ch:timing}). The sound processor uses its
-slots for sample reads first, and for the sequencers' instruction, instrument and pitch-table reads with what is left.
+slots for sample reads first, those of the voices and of the effect players, and for the sequencers' instruction,
+instrument and pitch-table reads with what is left.
 
 \begin{figure}[H]
 	\centering
@@ -176,6 +187,8 @@ slots for sample reads first, and for the sequencers' instruction, instrument an
 		\node[block] (mst) at (13.2,0.4) {Master volume\\and limiter};
 		\node[block] (ser) at (13.2,-1.6) {Serial output};
 		\node[block] (cpu) at (0,0.4) {CPU window\\and registers};
+		\node[block] (fx) at (13.2,6.6) {Two effect\\players};
+		\draw[flow] (fx.south) -- (mix.north);
 		\draw[ctl] (tick) -- (seq);
 		\draw[flow, <->] (sram) -- (arb);
 		\draw[flow, <->] (cpu) |- (arb.south west);
@@ -208,7 +221,8 @@ slots for sample reads first, and for the sequencers' instruction, instrument an
 	\item Fixed-point numbers are written $m.n$: $m$ integer bits and $n$ fraction bits. The position and step of a voice are
 	      16.16 values, so their integer part is the high 16 bits.
 	\item The \textbf{device} is the whole package, SIRCAS. It contains the \textbf{sound processor}, which is the six voices,
-	      the mixer and the filter, together with the registers, the sequencers and the memory slot scheduler.
+	      the two effect players, the mixer and the filter, together with the registers, the sequencers and the memory slot
+	      scheduler.
 	\item A \textbf{tick} is one step of the sequencers' clock, whose period is set by \texttt{SEQ\_PERIOD}
 	      (Chapter~\ref{ch:sequencer}). An \textbf{envelope update} is one step of a voice's envelope, made once in every 64
 	      output samples (Chapter~\ref{ch:envelope}); portamento steps on it too.

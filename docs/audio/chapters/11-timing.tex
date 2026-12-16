@@ -176,8 +176,10 @@ The sound processor uses its 42 slots for each sample period as follows, in this
 
 \begin{enumerate}
 	\item \textbf{Sample reads.} A voice that is playing needs one word at most in each sample period, since it uses one
-	      byte. Six voices need six slots at most. The reads are made first in the period.
-	\item \textbf{Sequencer reads.} The slots that remain, at least 36 in each sample period, serve the sequencers. An
+	      byte, and so does an effect player that is playing. Six voices and two effect players need eight slots at most.
+	      The reads are made first in the period.
+	\item \textbf{Sequencer reads.} The slots that remain, at least 34 in each sample period, and 36 when no effect is
+	      playing, serve the sequencers. An
 	      instruction takes one read. A note that loads a new instrument takes up to nine more: seven for the instrument
 	      record and two for the pitch table entry; a note on the instrument the voice already has takes two.
 \end{enumerate}
@@ -204,20 +206,21 @@ reads go on, and a voice whose tick was missed is simply started again at the ne
 
 How short a tick can be depends on how much the sequences do in each. A voice executes at most eight instructions in a
 tick, and each instruction is one read; a note also reads its instrument record when the instrument has changed (seven
-reads) and its pitch table entry (two). Six voices share at least 36 sequencer slots in each sample period, so the
-number of reads in a tick, divided by 36, gives the shortest tick in sample periods that cannot overrun.
-Table~\ref{tab:tick-limits} works out three cases.
+reads) and its pitch table entry (two). Six voices share at least 36 sequencer slots in each sample period, or 34 while
+both effect players are playing, so the number of reads in a tick, divided by 36 or 34, gives the shortest tick in
+sample periods that cannot overrun. Table~\ref{tab:tick-limits} works out three cases, with no effect playing (36
+slots) and with both playing (34).
 
 \begin{table}[H]
 	\centering
 	\small
-	\begin{tabular}{p{7.4cm}rrr}
+	\begin{tabular}{p{6.0cm}rrrr}
 		\toprule
-		\textbf{Case, for each voice in one tick}                                                   & \textbf{Reads} & \textbf{Six voices} & \textbf{Periods at least} \\
+		\textbf{Case, for each voice in one tick}                                                   & \textbf{Reads} & \textbf{Six voices} & \textbf{Periods, no effect} & \textbf{Periods, two effects} \\
 		\midrule
-		Worst: eight instructions, four of them notes on a different instrument                     & 44             & 264                 & 8                         \\
-		A note on a new instrument and three other instructions                                     & 13             & 78                  & 3                         \\
-		Notes on the instrument already loaded, with \texttt{INST}, \texttt{FINE} and \texttt{WAIT} & 6              & 36                  & 1                         \\
+		Worst: eight instructions, four of them notes on a different instrument                     & 44             & 264                 & 8                           & 8                             \\
+		A note on a new instrument and three other instructions                                     & 13             & 78                  & 3                           & 3                             \\
+		Notes on the instrument already loaded, with \texttt{INST}, \texttt{FINE} and \texttt{WAIT} & 6              & 36                  & 1                           & 2                             \\
 		\bottomrule
 	\end{tabular}
 	\caption{Reads in a Tick}

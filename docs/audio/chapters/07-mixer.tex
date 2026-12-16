@@ -2,10 +2,10 @@
 \label{ch:mixer}
 
 The mixer turns the sample bytes of the voices into the two output channels. For every output sample it scales each
-voice by its envelope and volume, divides it between the channels by its pan, adds in the filter's output, applies the
-master volume, and limits the result to 16 bits. All the arithmetic is integer. A right shift of a negative number
-rounds towards minus infinity, and the accumulators and the output are limited and never wrap
-(Section~\ref{sec:number-formats}).
+voice by its envelope and volume, divides it between the channels by its pan, adds in the filter's output and the
+effect players, applies the master volume, and limits the result to 16 bits. All the arithmetic is integer. A right
+shift of a negative number rounds towards minus infinity, and the accumulators and the output are limited and never
+wrap (Section~\ref{sec:number-formats}).
 
 \section{Voice Gain}
 \label{sec:voice-gain}
@@ -46,16 +46,21 @@ sample in each channel. A pan of 255 puts 255/256 in the right channel and the r
 below, so the right-hand extreme is not quite a hard pan. The centre is 6 dB down in each channel by design: the pan
 has no compensation, so a voice at centre is quieter in each channel than the same voice panned hard to one side.
 
-Each channel has an accumulator, a signed 20-bit number. The shares of all the dry voices and of the filter are added
-into the two accumulators. Six voices at full scale add to less than the range of the accumulator, but adding the
-filter's output can take a sum past it, so each accumulator is limited to 20 bits after the filter's output is added.
+Each channel has an accumulator, a signed 20-bit number. The shares of all the dry voices, of the two effect players
+(Chapter~\ref{ch:effects}) and of the filter are added into the two accumulators. Six voices at full scale add to less
+than the range of the accumulator, and so do eight sources, but adding the filter's output can take a sum past it, so
+each accumulator is limited to 20 bits after the filter's output is added.
+
+A dry voice that is the target of a playing effect adds nothing to the accumulators; the effect adds its own shares in
+its place (Section~\ref{sec:effect-target}).
 
 \section{The Filter Bus}
 
 A voice whose \texttt{FILTER\_EN} bit is set does not go to the accumulators. Its scaled sample is added to a single
 sum, the filter input, which is a mono signal and is not panned. The filter's output is added to the accumulators with
 its own volume and pan (Section~\ref{sec:filter-output}). A voice in modulation mode contributes to neither the
-accumulators nor the filter input. Chapter~\ref{ch:filter} describes the filter.
+accumulators nor the filter input. An effect player never adds to the filter input, and a voice that is the target of
+an effect goes to the filter input as before. Chapter~\ref{ch:filter} describes the filter.
 
 \section{Master Volume and Limiting}
 \label{sec:master-volume}

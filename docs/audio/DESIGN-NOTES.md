@@ -94,3 +94,35 @@ board needs a steep analogue filter.
 * **Missed tick.** The channel drops the tick (its `WAIT` is not decremented) and `MEM_OVERRUN` is set. Catching up was
   rejected as risking a spiral (decision 7).
 * **Counted END.** Compared with `>=`, which removes the "counter already above `N`" case.
+
+## Effect players
+
+Full proposal and acceptance criteria: `SFX-CHANGE-PROPOSAL.md`. This is why the manual says what it does.
+
+* **Why not borrow a voice.** The draft's recipe was to clear `SEQ_EN`, play the effect with `COMMAND`, and set `SEQ_EN` again.
+  That is destructive: the effect replaces the voice's instrument, note and envelope, and the music on that voice has a hole
+  where the effect was. A program could save and restore `SEQ_PC`, but not the sample position or envelope. Shadow registers
+  that took precedence over the sequencer's were considered and rejected in the draft (section 14.4), and rejected again here: a
+  full second copy of each voice's state costs more than the problem is worth.
+* **Two players, not six.** An effect player is a cut-down voice: position, step, length, volume, pan, target. It has no
+  sequencer, instrument fetch, envelope, portamento, LFO or filter feed. Six of them would be twelve PCM streams and 780 to 900
+  more register bits; two are 232 bits of core state (116 each: 16 start, 16 length, 32 position, 32 step, 8 volume, 8 pan,
+  3 target, 1 active), around 260 to 300 with command state. Two simultaneous effects are enough for a game of this kind, and
+  either may take any voice.
+* **Only the dry output is masked.** The mask is a per-voice dry-mix gate and not a change to the voice, so the voice
+  needs nothing saved. A filtered target keeps feeding the one shared filter, because subtracting one voice from a shared filter's
+  output is not possible without a second filter. The effect is therefore heard beside the filtered music; that is deliberate and
+  documented. A modulation source is unaffected, which keeps other voices' vibrato and sweeps correct during an effect.
+* **Fetch skipping.** A masked dry voice has no consumer for its sample byte, so an implementation may skip the read; its position,
+  envelope and sequencer must still advance. This is not visible to software, except at the end of an effect: a voice whose reads
+  were skipped must read a fresh byte before it is heard again, and the manual gives that as one silent output sample. The
+  manual bounds sample reads at eight a period (six voices plus two players) and gives the sequencer at least 34 slots.
+* **Cost estimates.** Exploratory figures of 16 December 2026: 296 of 336 DSP clocks in the worst two-effect case enumerated (four
+  dry and two modulation or filter voices); about 1,300 to 2,400 gate equivalents for the storage of two players at 5 to 8 gates a
+  bit. These are order-of-magnitude hypotheses from a behavioural prototype, not synthesis results, and are not stated in the manual.
+* **Arithmetic.** `sample * volume` is an 8x8 multiply with no envelope, so the effect path is about 20 DSP clocks against 24 for a
+  dry voice. The level at volume 255 matches a voice at full envelope and volume (99.6 % of the byte), which keeps the two
+  comparable by ear.
+* **Pitch.** The step is 16.16, high word first, like the pitch table entries, so the program computes it in the same way.
+* **Writes while playing.** Refusing writes to the sample, step and target while active avoids a second copy of those registers. Only
+  volume and pan, which fade and place an effect, are live.

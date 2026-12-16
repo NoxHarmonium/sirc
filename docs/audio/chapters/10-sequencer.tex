@@ -146,14 +146,15 @@ tick comes skips that tick: its \texttt{WAIT} counter is not decremented for it,
 missed. A program avoids the condition by keeping the work in each tick small, and by choosing a tick that is not too
 short (Section~\ref{sec:deadlines}).
 
-\section{Direct Control and Sound Effects}
+\section{Direct Control}
 \label{sec:direct-control}
 
-The device has no separate engine for sound effects. A voice with \texttt{SEQ\_EN} clear is controlled by the CPU: it
-writes \texttt{INSTR} and \texttt{FINE}, then \texttt{COMMAND} to start or stop a note. The other voice registers,
-volume, pan, portamento, routing and modulation, can be written in either mode. The CPU can take a voice from the
-sequencer by clearing \texttt{SEQ\_EN}, play an effect, and give it back by setting \texttt{SEQ\_EN} and writing
-\texttt{SEQ\_PC}: setting \texttt{SEQ\_EN} alone does not restart the sequence (Section~\ref{sec:reg-control}). To
-return the voice to where its sequence stood, the CPU reads \texttt{SEQ\_PC} before the borrow and writes the value
-back afterwards. The effect's instrument replaces the one the sequence had selected, so the sequence selects its own
-again with \texttt{INST}.
+A voice with \texttt{SEQ\_EN} clear is controlled by the CPU: it writes \texttt{INSTR} and \texttt{FINE}, then
+\texttt{COMMAND} to start or stop a note. The other voice registers, volume, pan, portamento, routing and modulation,
+can be written in either mode. While \texttt{SEQ\_EN} is clear the sequencer skips the voice at each tick, and its
+program counter and counters keep their values; setting \texttt{SEQ\_EN} again lets it carry on from there.
+
+Direct control is the way to play a voice by hand. It is not the way to play a sound effect over music. The CPU's notes
+replace the voice's instrument, its note and its envelope, and a sequence that is carried on afterwards finds the voice
+changed. A sound effect is played by an effect player, which leaves the voice and its sequence alone
+(Chapter~\ref{ch:effects}).
