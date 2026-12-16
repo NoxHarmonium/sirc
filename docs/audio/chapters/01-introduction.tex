@@ -48,7 +48,7 @@ of signed 16-bit stereo samples for an external digital-to-analogue converter.
 		Voices            & Six, each playing signed 8-bit samples by nearest-sample lookup (no interpolation)                                                                   \\
 		Sample rate       & 31,960.226 Hz: one output sample every 336 \texttt{CLKI} cycles                                                                                      \\
 		Audio memory      & 32,768 words (64 KB) of external static memory, dedicated to the device (Chapter~\ref{ch:package})                                                   \\
-		Effect players & Two, each playing a signed 8-bit sample at a chosen rate over any one voice, with a volume and pan of its own (Chapter~\ref{ch:effects}) \\
+		Effect players    & Two, each playing a signed 8-bit sample at a chosen rate over any one voice, with a volume and pan of its own (Chapter~\ref{ch:effects})             \\
 		Pitch             & 16.16 fixed-point step; A 12-entry pitch table for each instrument; notes 0--119 (Chapter~\ref{ch:playback})                                         \\
 		Envelope          & 12-bit linear attack, decay, sustain and release, one step every 64 samples (Chapter~\ref{ch:envelope})                                              \\
 		Mixer             & Per-voice volume (8 bits) and pan (8 bits), master volume, 20-bit accumulators (Chapter~\ref{ch:mixer})                                              \\
