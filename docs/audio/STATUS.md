@@ -206,8 +206,7 @@ heard if it sounds really bad. A little character in the sound is fine.
 | 9 | Portamento clock | **Departure from the draft:** step on the channel's envelope clock (every 64 frames, 2 ms) instead of the sequencer tick. `PORTA_RATE` is raw SPI units per 2 ms update. Glides now run with `SEQ_PERIOD = 0` too. Plain integer rate (no fractional bits). |
 | 10 | `CLKI` range | **Proposed, approved for the manual:** 9.0 to 12.0 MHz around the 10.738636 MHz nominal (-306 to +192 cents, sample rate 26.8 to 35.7 kHz, a 2-cycle memory access of 222 to 167 ns). The device keeps a single clock domain; the system divides its oscillator into the range, so PAL needs no second audio clock. The limits are targets, not measurements: the maximum is set by the audio memory (two cycles per access), the converter and the silicon, the minimum by sound quality. Pitch tables must be built for the actual clock. The PAL `CLKI` is 10,640,685 Hz (the SIRCADA manual's PAL master clock of 21,281,370 Hz, divided by two), 15.9 cents flat of NTSC, and is inside the range. |
 | 11 | Serial format | **Changed from the draft:** 16-bit slots, 32 bit clocks a frame of 10 and 11 `CLKI` cycles alternately, replacing 24-bit slots with `CLKI/7`. The datasheet of the target converter is silent about bits after the 16th. The mean bit clock is `CLKI/10.5`, 1.023 MHz at NTSC. |
-
-| 12 | Effect players | **Design change, proposed (17 December 2026):** two shared raw-PCM effect players (`SFX0`, `SFX1`), each assignable to any of the six voices, replace the `SEQ_EN`-borrowing recipe of draft section 14.4. They mask only the target's dry output; its sequencer, envelope, portamento, modulation and filter feed carry on. Registers at `0x0070` and `0x0080`. Written into the manual (Chapter 9, Effect Players); **not yet in the model**. See `SFX-CHANGE-PROPOSAL.md`, and the choices below. |
+| 12 | Effect players | **Design change, proposed (17 December 2026):** two shared raw-PCM effect players (`SFX0`, `SFX1`), each assignable to any of the six voices, replace the `SEQ_EN`-borrowing recipe of draft section 14.4. They mask only the target's dry output; its sequencer, envelope, portamento, modulation and filter feed carry on. Registers at `0x0070` and `0x0080`. Written into the manual (Chapter 9, Effect Players) and modelled in `sirc-umf` (`tests/effects.rs`). See `SFX-CHANGE-PROPOSAL.md`, and the choices below. |
 
 ### Effect players: choices made for the manual
 
@@ -222,7 +221,7 @@ The change proposal left these open. The manual takes the choice below; each is 
 | Bad arguments | `PLAY` with length 0 or target 6 or 7 is ignored. A step of 0 repeats byte 0 until stopped. Addresses wrap modulo 65,536; the end test uses the full sum, as for voices. |
 | Two players, one target | The dry voice is masked while either plays; both effects are mixed. |
 | Arithmetic | `scaled = sample * volume` (a plain 8x8 multiply, +32,385 and -32,640 at volume 255), then the voice pan law. |
-| Start latency | The effect is heard 3 to 4 sample periods after the write; the mask starts with the first effect sample. |
+| Start latency | The first effect sample reaches the converter in the third sample period after the write's (the model's output is two captured frames after the write); the mask starts with the first effect sample. |
 | Release | The target's dry output returns one sample period after the last effect sample, the period in which its current byte is fetched again. |
 | Sequencer slots | Sample reads are 8 at most, so at least 34 slots a period serve the sequencers while both players play (36 otherwise); the tick table has two columns. |
 
@@ -258,10 +257,12 @@ registers not in the reset table.
 
 * No live audio in the VM. The model renders to WAV and ERENCE plays through the host sound card from a pre-rendered buffer;
   the VM itself only captures with `--audio-wav`. Real-time output is tied to the simulator's throttling (tracked as a GitHub issue).
-* The effect players (decision 12) are in the manual and not in the model (`sirc-vm`). Until the model has them the manual and
-  the model disagree, and the manual is the authority for this feature. Not yet checked: cycle-accurate slot use with the
-  release prefetch, six music voices plus two effects with `NOTE` bursts, zero-length and wrapped samples, output clipping with
-  two effects, and the cost in gates. `SFX-CHANGE-PROPOSAL.md` lists the acceptance criteria.
+* The effect players (decision 12) are modelled and tested (`tests/effects.rs`): state identity of the music with and without an
+  effect for dry, sequenced, modulation-source and filtered targets, bit-exact return one frame after the effect, two effects
+  on one voice, argument handling, address wrap, and six voices plus two effects (296 of 336 DSP clocks, 42 audio slots,
+  no overrun). The model always fetches a masked voice's bytes, which the manual permits, so the skipped-fetch optimisation and
+  its release prefetch are not exercised. Not yet checked: `NOTE` bursts with both effects at the shortest ticks, and the cost
+  in gates. `SFX-CHANGE-PROPOSAL.md` lists the acceptance criteria.
 * No SRAM electrical timing (chip enable, output enable, turnaround). Only the schedule is modelled.
 * No converter edge timing, and the `SCK` frequency and phase (against the converter's Figs. 3 and 4) are not settled.
 * The assembly path is covered by one program: `examples/erence` exports a song from ERENCE, links it with a loader and runs it

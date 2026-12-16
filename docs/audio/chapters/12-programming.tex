@@ -47,10 +47,10 @@ an effect in this order:
 	\item Write \texttt{SFX\_COMMAND} with bit 15 set.
 \end{enumerate}
 
-The effect is heard within four sample periods. To wait for the end of it, read \texttt{SFX\_STATUS} until bit 15 is 0.
-To cut it short, write \texttt{SFX\_COMMAND} with bit 14 set. To choose which voice to take, pick the one whose sound
-the effect should replace: a dry voice is silenced while the effect plays, whereas a filtered voice goes on through the
-filter beside the effect, and a modulation source goes on steering its destination.
+The effect is heard within three sample periods. To wait for the end of it, read \texttt{SFX\_STATUS} until bit 15 is
+0. To cut it short, write \texttt{SFX\_COMMAND} with bit 14 set. To choose which voice to take, pick the one whose
+sound the effect should replace: a dry voice is silenced while the effect plays, whereas a filtered voice goes on
+through the filter beside the effect, and a modulation source goes on steering its destination.
 
 The program has nothing to restore. The target's sequencer, position and envelope were not touched, and the voice is
 heard again, a sample period after the effect ends, where the music has got to. A sequence that is to be played over

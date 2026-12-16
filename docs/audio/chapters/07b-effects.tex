@@ -218,6 +218,7 @@ given back when the last of them has ended.
 
 A write of \texttt{PLAY} is accepted at once, as any register write is. The player reads the first byte of the sample
 in the next sample period; the byte is scaled and mixed in the one after, and sent to the converter in the third. The
-effect is therefore heard between three and four sample periods after the write, 94 to 125 $\mu$s. The target's dry
-sound is left out from the same output sample. An effect player takes one of the sound processor's sample-read slots in
-each sample period while it plays (Section~\ref{sec:spu-slots}).
+first sample of the effect is therefore sent to the converter in the third sample period after the one in which the
+write was made, which is between two and three periods after the write, 63 to 94 $\mu$s. The target's dry sound is left
+out from the same output sample. An effect player takes one of the sound processor's sample-read slots in each sample
+period while it plays (Section~\ref{sec:spu-slots}).
