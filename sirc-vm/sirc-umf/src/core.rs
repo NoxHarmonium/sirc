@@ -7,7 +7,8 @@
 
 use crate::filter::{FilterMode, SvfConfig, SvfFixed};
 use crate::{
-    CLKI_PER_FRAME, ENVELOPE_PERIOD, NUM_CHANNELS, RAM_WORDS, SCHEDULE_CLOCKS, SLOT_CLOCKS,
+    CLKI_PER_FRAME, ENVELOPE_PERIOD, NUM_CHANNELS, NUM_EFFECTS, RAM_WORDS, SCHEDULE_CLOCKS,
+    SLOT_CLOCKS,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -83,6 +84,25 @@ pub mod reg {
     #[must_use]
     pub const fn ch(channel: usize, offset: u16) -> u16 {
         CH_BASE + ((channel as u16) << 4) + offset
+    }
+
+    /// Effect player register blocks: player `n` is at `SFX_BASE + 16 n`.
+    pub const SFX_BASE: u16 = 0x0070;
+    pub const SFX_SAMPLE_START: u16 = 0;
+    pub const SFX_SAMPLE_LENGTH: u16 = 1;
+    pub const SFX_STEP_HI: u16 = 2;
+    pub const SFX_STEP_LO: u16 = 3;
+    pub const SFX_VOLUME_PAN: u16 = 4;
+    pub const SFX_TARGET: u16 = 5;
+    pub const SFX_COMMAND: u16 = 6;
+    pub const SFX_STATUS: u16 = 7;
+    pub const SFX_PLAY: u16 = 1 << 15;
+    pub const SFX_STOP: u16 = 1 << 14;
+    pub const SFX_ACTIVE: u16 = 1 << 15;
+
+    #[must_use]
+    pub const fn sfx(player: usize, offset: u16) -> u16 {
+        SFX_BASE + ((player as u16) << 4) + offset
     }
 
     pub const CONTROL_SEQ_EN: u16 = 1 << 15;
@@ -245,6 +265,34 @@ impl Channel {
     }
 }
 
+/// One effect player: a raw one-shot sample played over a target voice's dry output.
+#[derive(Clone, Debug, Default)]
+struct Effect {
+    // CPU-visible registers.
+    start: u16,
+    len: u16,
+    step: u32,
+    volume: u8,
+    pan: u8,
+    target: u8,
+    // State.
+    /// A `PLAY` has been accepted and takes effect at the next frame boundary.
+    pending: bool,
+    running: bool,
+    spa: u64,
+    cache: Option<(u16, u16)>,
+    pcm_job: Option<(u16, bool)>,
+    cur_byte: i8,
+    cur_valid: bool,
+}
+
+impl Effect {
+    /// `ACTIVE`: from an accepted `PLAY` until the last output sample of the effect.
+    const fn active(&self) -> bool {
+        self.pending || self.running || self.pcm_job.is_some() || self.cur_valid
+    }
+}
+
 /// Modulation contributions in force for the current frame (one frame behind their sources).
 #[derive(Clone, Copy, Debug, Default)]
 struct ModApply {
@@ -305,6 +353,9 @@ pub struct Sircas {
     pub policy: Policy,
     ram: Vec<u16>,
     chans: Vec<Channel>,
+    fx: Vec<Effect>,
+    /// Voices whose dry output an effect carried in the previous frame (held for one more).
+    mask_prev: [bool; NUM_CHANNELS],
     clk: u64,
     frame: u64,
     rr: usize,
@@ -394,6 +445,8 @@ impl Sircas {
             policy,
             ram: Vec::new(),
             chans: (0..NUM_CHANNELS).map(|_| Channel::new()).collect(),
+            fx: (0..NUM_EFFECTS).map(|_| Effect::default()).collect(),
+            mask_prev: [false; NUM_CHANNELS],
             clk: 0,
             frame: 0,
             rr: 0,
@@ -481,6 +534,12 @@ impl Sircas {
         self.mod_apply.cutoff
     }
 
+    /// `SFX_STATUS.ACTIVE` of an effect player.
+    #[must_use]
+    pub fn sfx_active(&self, e: usize) -> bool {
+        self.fx[e].active()
+    }
+
     #[must_use]
     pub fn snapshot(&self, c: usize) -> ChannelSnapshot {
         let ch = &self.chans[c];
@@ -538,7 +597,49 @@ impl Sircas {
                     _ => 0,
                 }
             }
+            0x0070..=0x008F => {
+                let fx = &self.fx[((word - reg::SFX_BASE) >> 4) as usize];
+                match (word - reg::SFX_BASE) & 0xF {
+                    reg::SFX_SAMPLE_START => fx.start,
+                    reg::SFX_SAMPLE_LENGTH => fx.len,
+                    reg::SFX_STEP_HI => (fx.step >> 16) as u16,
+                    reg::SFX_STEP_LO => fx.step as u16,
+                    reg::SFX_VOLUME_PAN => (u16::from(fx.volume) << 8) | u16::from(fx.pan),
+                    reg::SFX_TARGET => u16::from(fx.target),
+                    reg::SFX_STATUS if fx.active() => reg::SFX_ACTIVE,
+                    _ => 0,
+                }
+            }
             _ => 0,
+        }
+    }
+
+    fn sfx_write(&mut self, e: usize, offset: u16, value: u16) {
+        let fx = &mut self.fx[e];
+        match offset {
+            reg::SFX_VOLUME_PAN => {
+                fx.volume = (value >> 8) as u8;
+                fx.pan = value as u8;
+            }
+            reg::SFX_COMMAND => {
+                if value & reg::SFX_STOP != 0 {
+                    // STOP wins over PLAY: the effect ends at the next output sample.
+                    fx.pending = false;
+                    fx.running = false;
+                    fx.pcm_job = None;
+                    fx.cur_valid = false;
+                } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.target < 6 {
+                    fx.pending = true;
+                }
+            }
+            // The sample, step and target are held while the effect is active.
+            _ if fx.active() => {}
+            reg::SFX_SAMPLE_START => fx.start = value,
+            reg::SFX_SAMPLE_LENGTH => fx.len = value,
+            reg::SFX_STEP_HI => fx.step = (fx.step & 0xFFFF) | (u32::from(value) << 16),
+            reg::SFX_STEP_LO => fx.step = (fx.step & 0xFFFF_0000) | u32::from(value),
+            reg::SFX_TARGET => fx.target = (value & 7) as u8,
+            _ => {}
         }
     }
 
@@ -568,6 +669,10 @@ impl Sircas {
             0x0010..=0x006F => {
                 let c = ((word - reg::CH_BASE) >> 4) as usize;
                 self.channel_write(c, (word - reg::CH_BASE) & 0xF, value);
+            }
+            0x0070..=0x008F => {
+                let e = ((word - reg::SFX_BASE) >> 4) as usize;
+                self.sfx_write(e, (word - reg::SFX_BASE) & 0xF, value);
             }
             _ => {}
         }
@@ -684,6 +789,18 @@ impl Sircas {
                 ch.cache = Some((word, data));
                 ch.cur_byte = (if hi { data >> 8 } else { data & 0xFF }) as u8 as i8;
                 ch.cur_valid = true;
+                self.stats.pcm_reads += 1;
+                self.audio_slots_this_frame += 1;
+                return;
+            }
+        }
+        for e in 0..NUM_EFFECTS {
+            if let Some((word, hi)) = self.fx[e].pcm_job.take() {
+                let data = self.ram[word as usize & 0x7FFF];
+                let fx = &mut self.fx[e];
+                fx.cache = Some((word, data));
+                fx.cur_byte = (if hi { data >> 8 } else { data & 0xFF }) as u8 as i8;
+                fx.cur_valid = true;
                 self.stats.pcm_reads += 1;
                 self.audio_slots_this_frame += 1;
                 return;
@@ -936,6 +1053,13 @@ impl Sircas {
                 self.stats.overruns += 1;
             }
         }
+        for e in 0..NUM_EFFECTS {
+            if self.fx[e].pcm_job.take().is_some() {
+                self.stats.pcm_misses += 1;
+                self.mem_overrun = true;
+                self.stats.overruns += 1;
+            }
+        }
         self.stats.max_audio_slots_in_frame = self
             .stats
             .max_audio_slots_in_frame
@@ -969,6 +1093,37 @@ impl Sircas {
         }
 
         self.advance_playback();
+        self.advance_effects();
+    }
+
+    /// Start pending effects, schedule each running effect's next byte and step its position.
+    fn advance_effects(&mut self) {
+        for fx in &mut self.fx {
+            fx.cur_valid = false;
+            if fx.pending {
+                fx.pending = false;
+                fx.running = true;
+                fx.spa = 0;
+                fx.cache = None;
+            }
+            if !fx.running {
+                continue;
+            }
+            let addr = fx.start.wrapping_add((fx.spa >> 16) as u16);
+            let word = addr >> 1;
+            let hi = addr & 1 == 0;
+            match fx.cache {
+                Some((w, data)) if w == word => {
+                    fx.cur_byte = (if hi { data >> 8 } else { data & 0xFF }) as u8 as i8;
+                    fx.cur_valid = true;
+                }
+                _ => fx.pcm_job = Some((word, hi)),
+            }
+            fx.spa += u64::from(fx.step);
+            if (fx.spa >> 16) >= u64::from(fx.len) {
+                fx.running = false;
+            }
+        }
     }
 
     fn fire_tick(&mut self) {
@@ -1108,6 +1263,17 @@ impl Sircas {
         let mut mod_values = [0i64; NUM_CHANNELS];
         let mut gain_recomputes = 0u32;
 
+        // A voice that an effect carries is left out of the dry mix, and for one frame more.
+        let mut carrying = [false; NUM_CHANNELS];
+        for fx in &self.fx {
+            if fx.cur_valid {
+                carrying[usize::from(fx.target).min(NUM_CHANNELS - 1)] = true;
+            }
+        }
+        let masked: [bool; NUM_CHANNELS] =
+            std::array::from_fn(|c| carrying[c] || self.mask_prev[c]);
+        self.mask_prev = carrying;
+
         for c in 0..NUM_CHANNELS {
             let vol = self.eff_vol(c);
             let ch = &mut self.chans[c];
@@ -1126,7 +1292,7 @@ impl Sircas {
                 mod_values[c] = sample;
             } else if ch.filter_en() {
                 filter_in += sample;
-            } else {
+            } else if !masked[c] {
                 let pan = (i32::from(ch.pan) + self.mod_apply.pan[c]).clamp(0, 255);
                 let r = (sample * i64::from(pan)) >> 8;
                 cost += mul(8);
@@ -1135,6 +1301,17 @@ impl Sircas {
             }
         }
         cost += gain_recomputes * mul(8);
+
+        // Effect players: raw sample times volume, panned, added to the dry mix.
+        for fx in &self.fx {
+            if fx.cur_valid {
+                let scaled = i64::from(fx.cur_byte) * i64::from(fx.volume);
+                let r = (scaled * i64::from(fx.pan)) >> 8;
+                acc_r += r;
+                acc_l += scaled - r;
+                cost += mul(8) + mul(8);
+            }
+        }
 
         // Shared filter: runs every frame, muted or not.
         let frac = self.policy.filter.frac_bits;
