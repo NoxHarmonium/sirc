@@ -1234,16 +1234,17 @@ impl Sircas {
             }
             let spi = i64::from(ch.spi_current) + i64::from(pitch_delta);
             let spi = spi.clamp(0, i64::from(u32::MAX)) as u32;
-            ch.spa = ch.spa.wrapping_add(spi);
-            if (ch.spa >> 16) >= u32::from(ins.len) {
+            // The sum keeps its carry (33 bits) for the end and loop tests; only the stored
+            // position is 32 bits.
+            let mut sum = u64::from(ch.spa) + u64::from(spi);
+            if (sum >> 16) >= u64::from(ins.len) {
                 if ins.loop_en && ins.len > ins.loop_start {
-                    ch.spa = ch
-                        .spa
-                        .wrapping_sub(u32::from(ins.len - ins.loop_start) << 16);
+                    sum -= u64::from(ins.len - ins.loop_start) << 16;
                 } else {
                     ch.playing = false;
                 }
             }
+            ch.spa = sum as u32;
         }
     }
 

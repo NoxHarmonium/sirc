@@ -381,8 +381,9 @@ ever, so they never set \texttt{SEQ\_DONE}; to finish a song, end each voice wit
 
 A sound effect played by an effect player over the voice that plays the bass (Chapter~\ref{ch:effects}). The sample is
 6,000 bytes of noise that starts and ends near zero, recorded at 8,000 bytes a second, stored from byte offset
-\texttt{0x6000} of the audio memory. The step is $8000 / 31{,}960.226 \times 65{,}536 = 16{,}404$, which is
-\texttt{0x00004014}. The effect lasts 0.75~s. The bass is voice 5, and its sequence runs at the time.
+\texttt{0x6000} of the audio memory. In an NTSC system the step is $8000 / 31{,}960.226 \times 65{,}536 = 16{,}404$,
+which is \texttt{0x00004014}; in a PAL system, where the sample rate is 31,668.7~Hz, it is 16,555, which is
+\texttt{0x000040AB}. The effect lasts 0.75~s. The bass is voice 5, and its sequence runs at the time.
 
 \begin{table}[H]
 	\centering
@@ -394,7 +395,7 @@ A sound effect played by an effect player over the voice that plays the bass (Ch
 		\texttt{0x0070} & \texttt{SFX\_SAMPLE\_START}  & \texttt{0x6000} & Byte offset of the sample \\
 		\texttt{0x0071} & \texttt{SFX\_SAMPLE\_LENGTH} & \texttt{0x1770} & 6,000 bytes               \\
 		\texttt{0x0072} & \texttt{SFX\_STEP\_HI}       & \texttt{0x0000} & Integer part of the step  \\
-		\texttt{0x0073} & \texttt{SFX\_STEP\_LO}       & \texttt{0x4014} & Fraction, 0.2503          \\
+		\texttt{0x0073} & \texttt{SFX\_STEP\_LO}       & \texttt{0x4014} & Fraction, 0.2503 (NTSC)   \\
 		\texttt{0x0074} & \texttt{SFX\_VOLUME\_PAN}    & \texttt{0xC080} & Volume 192, pan centre    \\
 		\texttt{0x0075} & \texttt{SFX\_TARGET}         & \texttt{0x0005} & Over voice 5              \\
 		\texttt{0x0076} & \texttt{SFX\_COMMAND}        & \texttt{0x8000} & Play                      \\

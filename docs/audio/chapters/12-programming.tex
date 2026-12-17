@@ -41,8 +41,9 @@ an effect in this order:
 \begin{enumerate}
 	\item Write the sample into the audio memory. It is signed 8-bit data, with its first and last bytes near zero.
 	\item Write \texttt{SFX\_SAMPLE\_START} and \texttt{SFX\_SAMPLE\_LENGTH} with its byte offset and length.
-	\item Write \texttt{SFX\_STEP\_HI} and \texttt{SFX\_STEP\_LO} with the step, the sample's recorded rate divided by
-	      31,960.226, as a 16.16 number.
+	\item Write \texttt{SFX\_STEP\_HI} and \texttt{SFX\_STEP\_LO} with the step, the sample's recorded rate divided by the sample
+	      rate of the system, \texttt{CLKI} / 336 (31,960.226~Hz in an NTSC system, 31,668.7~Hz in a PAL system), as a 16.16
+	      number rounded to the nearest whole value.
 	\item Write \texttt{SFX\_VOLUME\_PAN} and \texttt{SFX\_TARGET}, the voice to play over.
 	\item Write \texttt{SFX\_COMMAND} with bit 15 set.
 \end{enumerate}

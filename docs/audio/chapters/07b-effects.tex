@@ -125,9 +125,12 @@ it. The other bits are reserved.
 \end{figure}
 
 In Figure~\ref{fig:reg-sfx-status}, A is \texttt{ACTIVE}. \texttt{SFX\_STATUS} is read-only. \texttt{ACTIVE} reads 1
-from the write of \texttt{PLAY} that the player accepts until the effect has ended, whether it ended by itself or by
-\texttt{STOP}. A program that waits for the end of an effect reads it until it is 0. The device has no interrupt for
-the end of an effect (Section~\ref{sec:interrupts}).
+from the write of \texttt{PLAY} that the player accepts until the player has finished with the effect, whether it ended
+by itself or by \texttt{STOP}. The register shows the state of the player and not of the sound: it reads 0 from the
+start of the sample period in which the last sample of the effect is sent to the converter, so that sample, up to one
+period (31.3~$\mu$s) of sound, is still on its way out when a program first reads 0 (Section~\ref{sec:effect-timing}).
+A program that waits for the end of an effect reads it until it is 0. The device has no interrupt for the end of an
+effect (Section~\ref{sec:interrupts}).
 
 \section{Playing an Effect}
 \label{sec:effect-play}
@@ -159,7 +162,8 @@ While a player is active the sample, step and target registers hold what the run
 \texttt{SFX\_TARGET} is ignored, and a read returns the value in use. A program that wants to change them stops the
 player, or waits for it to end, or writes \texttt{PLAY} after changing them while it is idle.
 
-\texttt{SFX\_VOLUME\_PAN} may be written at any time. A write takes effect from the next output sample, so a program can
+\texttt{SFX\_VOLUME\_PAN} may be written at any time. A write is heard from the sample period after the one in which it is made, the sample of that period having been mixed
+already, so a program can
 fade an effect out by lowering the volume, or move it across the stereo field.
 
 \subsection{Arguments the Device Does Not Play}
@@ -172,9 +176,10 @@ first addition reaches the length plays the first byte only.
 \section{Ending an Effect}
 \label{sec:effect-stop}
 
-An effect ends when its sample has ended, or when a write sets \texttt{STOP}. After the last output sample that carries
-it, the player is idle and \texttt{ACTIVE} reads 0. A \texttt{STOP} takes effect at the next output sample, and
-\texttt{ACTIVE} reads 0 from the write. A \texttt{STOP} to an idle player does nothing.
+An effect ends when its sample has ended, or when a write sets \texttt{STOP}. The player is idle, and \texttt{ACTIVE}
+reads 0, from the start of the sample period in which the last output sample that carries the effect is sent to the
+converter. A \texttt{STOP} is heard from the sample period after the one in which it is made, the sample of that period
+having been mixed already, and \texttt{ACTIVE} reads 0 from the write. A \texttt{STOP} to an idle player does nothing.
 
 The sample is not faded. A byte that is not zero at the start or the end of the sample is a step in the output, and is
 heard as a click. A program prepares a sample that starts and ends near zero, or lowers \texttt{SFX\_VOLUME\_PAN} over
@@ -183,11 +188,11 @@ the last few milliseconds. The device has no envelope for an effect.
 \subsection{Giving the Voice Back}
 \label{sec:effect-release}
 
-A voice that is a target is not read for the dry mix during the effect, so when the effect ends the device reads its
-current sample byte afresh, and not one left from before. The voice is silent in the dry mix for one output sample
-after the last sample of the effect, 31.3 $\mu$s, and then plays at the position it would have reached had nothing
-happened. A voice that is filtered or a modulation source is not affected: it was never left out of the filter or of
-the modulation.
+The voice is silent in the dry mix while the effect plays, and for one output sample after the last sample of the
+effect, 31.3 $\mu$s. It then plays from the position it would have reached had nothing happened: its position, envelope
+and sequence run on throughout, and no sound of the voice is repeated or skipped. Whether the device stops reading the
+voice's sample bytes while the effect plays is not specified. A voice that is filtered or a modulation source is not
+affected: it was never left out of the filter or of the modulation.
 
 \section{Mixing an Effect}
 \label{sec:effect-mixing}

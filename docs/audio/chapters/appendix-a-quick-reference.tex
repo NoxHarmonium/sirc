@@ -86,7 +86,7 @@
 		Scaled sample       & $((\mathrm{sample} \ll 8) \times G) \gg 12$                                                      \\
 		Pan                 & right $= (\mathrm{scaled} \times \mathrm{pan}) \gg 8$; left $= \mathrm{scaled} - \mathrm{right}$ \\
 		Effect sample       & $\mathrm{sample} \times \mathrm{volume}$, then pan as for a voice                                \\
-		Effect step         & recorded rate / 31,960.226 $\times$ 65,536                                                       \\
+		Effect step         & recorded rate / (CLKI / 336) $\times$ 65,536                                                     \\
 		Output              & $(\mathrm{accumulator} \times \mathrm{master}) \gg 8$, limited to 16 bits                        \\
 		Sustain, 12-bit     & $(\texttt{SUSTAIN} \ll 4) \mathbin{|} (\texttt{SUSTAIN} \gg 4)$                                  \\
 		Modulation          & $\Delta = M \times 2^{\mathrm{SHIFT} + K}$, $K = 4$ for pitch and cutoff, 0 otherwise            \\

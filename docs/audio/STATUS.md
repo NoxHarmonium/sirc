@@ -216,8 +216,8 @@ The change proposal left these open. The manual takes the choice below; each is 
 | --- | --- |
 | Registers | Eight per player: `SFX_SAMPLE_START`, `SFX_SAMPLE_LENGTH`, `SFX_STEP_HI`, `SFX_STEP_LO`, `SFX_VOLUME_PAN`, `SFX_TARGET`, `SFX_COMMAND`, `SFX_STATUS`. All reset to 0. |
 | Command | Bit 15 `PLAY`, bit 14 `STOP`; both set stops. `PLAY` while playing restarts from the beginning. |
-| Status | Bit 15 `ACTIVE`, 1 from an accepted `PLAY` until the effect ends. No done flag and no interrupt. |
-| Writes while playing | Sample start, length, step and target are ignored while active (a read returns the value in use); `SFX_VOLUME_PAN` is live from the next sample. No shadow bank. |
+| Status | Bit 15 `ACTIVE`, 1 from an accepted `PLAY` until the player has finished with the effect; it reads 0 from the start of the period in which the last sample is sent to the converter (the player's state, not the sound's). No done flag and no interrupt. |
+| Writes while playing | Sample start, length, step and target are ignored while active (a read returns the value in use); `SFX_VOLUME_PAN` is heard from the period after the write, as is a `STOP`. No shadow bank. |
 | Bad arguments | `PLAY` with length 0 or target 6 or 7 is ignored. A step of 0 repeats byte 0 until stopped. Addresses wrap modulo 65,536; the end test uses the full sum, as for voices. |
 | Two players, one target | The dry voice is masked while either plays; both effects are mixed. |
 | Arithmetic | `scaled = sample * volume` (a plain 8x8 multiply, +32,385 and -32,640 at volume 255), then the voice pan law. |

@@ -358,3 +358,53 @@ fn six_voices_and_two_effects_fit_the_budget() {
         s.stats.dsp_clocks_max, CLKI_PER_FRAME, s.stats.max_audio_slots_in_frame
     );
 }
+
+#[test]
+fn active_clears_as_the_last_sample_goes_out_and_stop_and_volume_are_heard_a_period_later() {
+    // One-byte effect: written in period k (index `at`), sent to the converter in period k + 2.
+    // ACTIVE reads 0 from the start of that period.
+    let mut s = new();
+    let mut b = Builder::default();
+    let (start, _) = b.sample(&mut s, &[100i8; 64]);
+    power_on(&mut s);
+    run_frames(&mut s, 10);
+    play_setup(&mut s, 0, start, 1, UNITY, 0xC800, 0);
+    let at = s.captured.len();
+    play(&mut s, 0);
+    let mut active = Vec::new();
+    for _ in 0..4 {
+        active.push(s.sfx_active(0));
+        run_frames(&mut s, 1);
+    }
+    assert_eq!(active, [true, true, false, false]);
+    assert_ne!(s.captured[at + 2], (0, 0));
+    assert_eq!(s.captured[at + 1], (0, 0));
+
+    // STOP and a volume write: the sample of the period of the write is already mixed.
+    for stop in [true, false] {
+        let mut s = new();
+        let mut b = Builder::default();
+        let (start, len) = b.sample(&mut s, &[100i8; 64]);
+        power_on(&mut s);
+        run_frames(&mut s, 10);
+        play_setup(&mut s, 0, start, len, UNITY, 0xC800, 0);
+        play(&mut s, 0);
+        run_frames(&mut s, 10);
+        let at = s.captured.len();
+        if stop {
+            s.reg_write(SFX(0, reg::SFX_COMMAND), reg::SFX_STOP);
+        } else {
+            s.reg_write(SFX(0, reg::SFX_VOLUME_PAN), 0x6400);
+        }
+        run_frames(&mut s, 4);
+        let old = s.captured[at - 1];
+        assert_eq!(
+            s.captured[at], old,
+            "the sample of the write's period is the old one"
+        );
+        assert_ne!(s.captured[at + 1], old, "stop: {stop}");
+        if stop {
+            assert_eq!(s.captured[at + 1], (0, 0));
+        }
+    }
+}

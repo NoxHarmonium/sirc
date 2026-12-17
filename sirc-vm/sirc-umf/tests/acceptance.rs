@@ -773,3 +773,40 @@ fn reset_state_is_deterministic() {
     assert!(!s.irq3());
     assert!(!s.mem_overrun());
 }
+
+#[test]
+fn a_large_step_does_not_wrap_before_the_end_test() {
+    // A 40,000-byte one-shot played at a step of 35,000 bytes reads byte 0 and byte 35,000; the
+    // next position, 70,000, is past the end. Wrapping the position at 65,536 first would put it
+    // back at 4,464 and keep the sample playing.
+    let mut s = Sircas::new(Policy {
+        capture: true,
+        ..Policy::default()
+    });
+    let mut b = Builder::default();
+    let (start, len) = b.sample(&mut s, &vec![100i8; 40_000]);
+    let spit = b.spit(&mut s, &[35_000 << 16; 12]);
+    b.instrument(
+        &mut s,
+        0,
+        InstrumentSpec {
+            start,
+            len,
+            loop_start: 0,
+            loop_en: false,
+            spit,
+            attack: 0,
+            decay: 0,
+            sustain: 255,
+            release: 10,
+        },
+    );
+    power_on(&mut s);
+    s.reg_write(CH(0, reg::CH_VOLUME_PAN), 0xFF80);
+    s.reg_write(CH(0, reg::CH_INSTR), 0);
+    // Note 0: octave 0, so the step is the table entry itself.
+    s.reg_write(CH(0, reg::CH_COMMAND), 0x8000);
+    run_frames(&mut s, 60);
+    let heard = s.captured.iter().filter(|&&f| f != (0, 0)).count();
+    assert_eq!(heard, 2, "two samples are read before the end");
+}
