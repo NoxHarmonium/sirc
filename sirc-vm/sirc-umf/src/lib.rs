@@ -15,7 +15,7 @@ pub mod wav;
 pub use crate::core::{CpuReq, Policy, Sircas};
 
 pub const NUM_CHANNELS: usize = 6;
-/// Effect players (`SFX0`, `SFX1`).
+/// Effect channels (`SFX0`, `SFX1`).
 pub const NUM_EFFECTS: usize = 2;
 /// CLKI cycles per output sample.
 pub const CLKI_PER_FRAME: u32 = 336;

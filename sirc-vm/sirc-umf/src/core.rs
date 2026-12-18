@@ -71,6 +71,8 @@ pub mod reg {
     pub const FILTER_CUTOFF: u16 = 0x0009;
     pub const FILTER_RESONANCE: u16 = 0x000A;
     pub const FILTER_VOL_PAN: u16 = 0x000B;
+    /// Bit `n` mutes voice `n`: it adds nothing to the dry mix or the filter input.
+    pub const VOICE_MUTE: u16 = 0x000C;
     pub const CH_BASE: u16 = 0x0010;
     pub const CH_CONTROL: u16 = 0;
     pub const CH_VOLUME_PAN: u16 = 1;
@@ -86,23 +88,22 @@ pub mod reg {
         CH_BASE + ((channel as u16) << 4) + offset
     }
 
-    /// Effect player register blocks: player `n` is at `SFX_BASE + 16 n`.
+    /// Effect channel register blocks: channel `n` is at `SFX_BASE + 16 n`.
     pub const SFX_BASE: u16 = 0x0070;
     pub const SFX_SAMPLE_START: u16 = 0;
     pub const SFX_SAMPLE_LENGTH: u16 = 1;
     pub const SFX_STEP_HI: u16 = 2;
     pub const SFX_STEP_LO: u16 = 3;
     pub const SFX_VOLUME_PAN: u16 = 4;
-    pub const SFX_TARGET: u16 = 5;
-    pub const SFX_COMMAND: u16 = 6;
-    pub const SFX_STATUS: u16 = 7;
+    pub const SFX_COMMAND: u16 = 5;
+    pub const SFX_STATUS: u16 = 6;
     pub const SFX_PLAY: u16 = 1 << 15;
     pub const SFX_STOP: u16 = 1 << 14;
     pub const SFX_ACTIVE: u16 = 1 << 15;
 
     #[must_use]
-    pub const fn sfx(player: usize, offset: u16) -> u16 {
-        SFX_BASE + ((player as u16) << 4) + offset
+    pub const fn sfx(channel: usize, offset: u16) -> u16 {
+        SFX_BASE + ((channel as u16) << 4) + offset
     }
 
     pub const CONTROL_SEQ_EN: u16 = 1 << 15;
@@ -265,7 +266,7 @@ impl Channel {
     }
 }
 
-/// One effect player: a raw one-shot sample played over a target voice's dry output.
+/// One effect channel: a raw one-shot sample added to the mix.
 #[derive(Clone, Debug, Default)]
 struct Effect {
     // CPU-visible registers.
@@ -274,7 +275,6 @@ struct Effect {
     step: u32,
     volume: u8,
     pan: u8,
-    target: u8,
     // State.
     /// A `PLAY` has been accepted and takes effect at the next frame boundary.
     pending: bool,
@@ -354,8 +354,8 @@ pub struct Sircas {
     ram: Vec<u16>,
     chans: Vec<Channel>,
     fx: Vec<Effect>,
-    /// Voices whose dry output an effect carried in the previous frame (held for one more).
-    mask_prev: [bool; NUM_CHANNELS],
+    /// `VOICE_MUTE`: bit `n` silences voice `n` in the mix (it still runs).
+    voice_mute: u8,
     clk: u64,
     frame: u64,
     rr: usize,
@@ -446,7 +446,7 @@ impl Sircas {
             ram: Vec::new(),
             chans: (0..NUM_CHANNELS).map(|_| Channel::new()).collect(),
             fx: (0..NUM_EFFECTS).map(|_| Effect::default()).collect(),
-            mask_prev: [false; NUM_CHANNELS],
+            voice_mute: 0,
             clk: 0,
             frame: 0,
             rr: 0,
@@ -534,7 +534,7 @@ impl Sircas {
         self.mod_apply.cutoff
     }
 
-    /// `SFX_STATUS.ACTIVE` of an effect player.
+    /// `SFX_STATUS.ACTIVE` of an effect channel.
     #[must_use]
     pub fn sfx_active(&self, e: usize) -> bool {
         self.fx[e].active()
@@ -583,6 +583,7 @@ impl Sircas {
             reg::FILTER_CUTOFF => u16::from(self.filter_cutoff),
             reg::FILTER_RESONANCE => u16::from(self.filter_res),
             reg::FILTER_VOL_PAN => (u16::from(self.filter_vol) << 8) | u16::from(self.filter_pan),
+            reg::VOICE_MUTE => u16::from(self.voice_mute),
             0x0010..=0x006F => {
                 let c = ((word - reg::CH_BASE) >> 4) as usize;
                 let ch = &self.chans[c];
@@ -605,7 +606,6 @@ impl Sircas {
                     reg::SFX_STEP_HI => (fx.step >> 16) as u16,
                     reg::SFX_STEP_LO => fx.step as u16,
                     reg::SFX_VOLUME_PAN => (u16::from(fx.volume) << 8) | u16::from(fx.pan),
-                    reg::SFX_TARGET => u16::from(fx.target),
                     reg::SFX_STATUS if fx.active() => reg::SFX_ACTIVE,
                     _ => 0,
                 }
@@ -628,17 +628,16 @@ impl Sircas {
                     fx.running = false;
                     fx.pcm_job = None;
                     fx.cur_valid = false;
-                } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.target < 6 {
+                } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.step != 0 {
                     fx.pending = true;
                 }
             }
-            // The sample, step and target are held while the effect is active.
+            // The sample and step are held while the effect is active.
             _ if fx.active() => {}
             reg::SFX_SAMPLE_START => fx.start = value,
             reg::SFX_SAMPLE_LENGTH => fx.len = value,
             reg::SFX_STEP_HI => fx.step = (fx.step & 0xFFFF) | (u32::from(value) << 16),
             reg::SFX_STEP_LO => fx.step = (fx.step & 0xFFFF_0000) | u32::from(value),
-            reg::SFX_TARGET => fx.target = (value & 7) as u8,
             _ => {}
         }
     }
@@ -666,6 +665,7 @@ impl Sircas {
                 self.filter_vol = (value >> 8) as u8;
                 self.filter_pan = value as u8;
             }
+            reg::VOICE_MUTE => self.voice_mute = value as u8 & 0x3F,
             0x0010..=0x006F => {
                 let c = ((word - reg::CH_BASE) >> 4) as usize;
                 self.channel_write(c, (word - reg::CH_BASE) & 0xF, value);
@@ -1264,16 +1264,9 @@ impl Sircas {
         let mut mod_values = [0i64; NUM_CHANNELS];
         let mut gain_recomputes = 0u32;
 
-        // A voice that an effect carries is left out of the dry mix, and for one frame more.
-        let mut carrying = [false; NUM_CHANNELS];
-        for fx in &self.fx {
-            if fx.cur_valid {
-                carrying[usize::from(fx.target).min(NUM_CHANNELS - 1)] = true;
-            }
-        }
-        let masked: [bool; NUM_CHANNELS] =
-            std::array::from_fn(|c| carrying[c] || self.mask_prev[c]);
-        self.mask_prev = carrying;
+        // A muted voice adds nothing to the dry mix or the filter input; it still runs, and a
+        // modulation voice still steers its destination.
+        let muted: [bool; NUM_CHANNELS] = std::array::from_fn(|c| self.voice_mute >> c & 1 != 0);
 
         for c in 0..NUM_CHANNELS {
             let vol = self.eff_vol(c);
@@ -1291,9 +1284,11 @@ impl Sircas {
             cost += mul(12);
             if ch.mod_mode() {
                 mod_values[c] = sample;
+            } else if muted[c] {
+                // Silent in the mix.
             } else if ch.filter_en() {
                 filter_in += sample;
-            } else if !masked[c] {
+            } else {
                 let pan = (i32::from(ch.pan) + self.mod_apply.pan[c]).clamp(0, 255);
                 let r = (sample * i64::from(pan)) >> 8;
                 cost += mul(8);
@@ -1303,7 +1298,7 @@ impl Sircas {
         }
         cost += gain_recomputes * mul(8);
 
-        // Effect players: raw sample times volume, panned, added to the dry mix.
+        // Effect channels: raw sample times volume, panned, added to the dry mix.
         for fx in &self.fx {
             if fx.cur_valid {
                 let scaled = i64::from(fx.cur_byte) * i64::from(fx.volume);

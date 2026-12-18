@@ -106,17 +106,17 @@ goes to the filter. When the effect ends the voice is heard again where the musi
 		\node[block] (mst) at (13.0,-2.2) {Master\\volume};
 		\node[block] (out) at (13.0,-4.2) {Serial\\output};
 		\node[block] (mod) at (6.6,2.6) {Modulation\\(voice in modulation mode)};
-		\node[block] (fxp) at (9.8,-3.4) {Effect players\\(raw samples, two)};
+		\node[block] (fxp) at (13.0,1.9) {Effect players\\(raw samples, two)};
 		\draw[flow] (ram) -- (pcm);
-		\draw[flow] (fxp.east) -- ++(0.35,0) |- (acc.west);
+		\draw[flow] (fxp) -- (acc);
 		\draw[flow] (pcm) -- (env);
 		\draw[flow] (env.east) -- ++(0.5,0) |- (pan.west);
 		\draw[flow] (env.east) -- ++(0.5,0) |- (flt.west);
 		\draw[flow] (pan.east) -| ([xshift=-0.5cm]acc.north);
-		\draw[flow] (flt.east) -| ([xshift=0.5cm]acc.south);
+		\draw[flow] (flt.east) -| ([xshift=-0.5cm]acc.south);
 		\draw[flow] (acc) -- (mst);
 		\draw[flow] (mst) -- (out);
-		\draw[ctl] (mod.east) -| node[above, near start, note]{pitch, volume, pan, filter, master} (acc.north east);
+		\draw[ctl] (mod.east) -- node[above, midway, note]{pitch, volume, pan, filter, master} (14.6,2.6) |- (acc.east);
 	\end{tikzpicture}
 	\caption{The Voice Signal Path}
 	\label{fig:signal-path}
