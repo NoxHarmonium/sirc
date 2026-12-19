@@ -50,3 +50,42 @@ impl Machine {
             .collect()
     }
 }
+
+/// Words a DMAT buffers in r1..r7 per chunk.
+pub const COPY_CHUNK_WORDS: usize = 7;
+
+/// The cycles after the setup cycle of a DMA command, in order: `true` is a bus access and
+/// `false` is a cycle with BAS deasserted. A change between reading and writing leaves one such
+/// idle cycle, and none follows the last write. DMAR and DMAW never change direction.
+pub fn dma_cycle_plan(operation: u16, count: usize) -> Vec<bool> {
+    if operation != DMAT {
+        return vec![true; count];
+    }
+    let mut plan = Vec::new();
+    let mut remaining = count;
+    while remaining > 0 {
+        let chunk = remaining.min(COPY_CHUNK_WORDS);
+        plan.extend(vec![true; chunk]);
+        plan.push(false);
+        plan.extend(vec![true; chunk]);
+        remaining -= chunk;
+        if remaining > 0 {
+            plan.push(false);
+        }
+    }
+    plan
+}
+
+/// Total cycles of a DMA command with no wait states, from the manual's closed forms
+/// (reference manual, appendix B): `6 + 6 ceil((n + 1) / 6)` for DMAR and DMAW,
+/// `6 + 6 ceil((2n + 2 ceil(n / 7)) / 6)` for DMAT. Includes the 6-cycle COPI slot. The manual
+/// states the DMAT zero-count no-op separately: the setup cycle alone, so 12 cycles, where the
+/// closed form would give 6.
+pub fn dma_cycles(operation: u16, count: usize) -> usize {
+    let accesses_and_idle = if operation == DMAT && count > 0 {
+        2 * count + 2 * count.div_ceil(COPY_CHUNK_WORDS)
+    } else {
+        count + 1
+    };
+    6 + 6 * accesses_and_idle.div_ceil(6)
+}

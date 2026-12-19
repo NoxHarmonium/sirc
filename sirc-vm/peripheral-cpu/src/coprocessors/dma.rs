@@ -61,6 +61,9 @@ struct Burst {
     count: u8,
     index: u8,
     trap: bool,
+    /// One cycle with no bus access (BAS deasserted) is owed before the next access, because the
+    /// bus is changing between reading and writing. See `DmaCoprocessor::step`.
+    turnaround: bool,
 }
 fn overflow(base: (u16, u16), low: u16, bat: BusAccessType) -> CoprocessorFault {
     CoprocessorFault {
@@ -117,6 +120,9 @@ impl Burst {
             self.count = self.remaining.min(TRANSFER_WINDOW_WORDS);
             self.index = 0;
             self.write = false;
+            // The writes of this chunk are followed by the reads of the next one. None follows
+            // the last write, so a transfer of `n` words has `2 * ceil(n / 7) - 1` of these.
+            self.turnaround = true;
         }
         Ok(())
     }
@@ -179,6 +185,7 @@ impl OptionalCoprocessor for DmaCoprocessor {
             count: count.min(TRANSFER_WINDOW_WORDS),
             index: 0,
             trap: sr_bit_is_set(StatusRegisterFields::TrapOnAddressOverflow, registers),
+            turnaround: false,
         };
         if burst.mode == Mode::Backward {
             let (low, wrapped) = burst.base.1.overflowing_sub(u16::from(count));
@@ -196,10 +203,16 @@ impl OptionalCoprocessor for DmaCoprocessor {
         _: ExecutionPhase,
         registers: &mut Registers,
     ) -> Result<BusAssertions, CoprocessorFault> {
-        let Some(burst) = &self.burst else {
+        let Some(burst) = &mut self.burst else {
             return Ok(BusAssertions::default());
         };
         if burst.remaining == 0 {
+            return Ok(BusAssertions::default());
+        }
+        if burst.turnaround {
+            // Leave the bus idle for one cycle at each change between reading and writing, so the
+            // device that was driving the data pins lets go before the next driver starts.
+            burst.turnaround = false;
             return Ok(BusAssertions::default());
         }
         let base = burst.access_base();
@@ -244,6 +257,7 @@ impl OptionalCoprocessor for DmaCoprocessor {
                 // can conceal its partial reads or short-final-chunk clobbers.
                 burst.write = true;
                 burst.index = 0;
+                burst.turnaround = true;
             } else {
                 burst.finish_chunk(registers)?;
             }

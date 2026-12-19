@@ -1,5 +1,5 @@
 use super::support::{
-    Machine, DMAR, DMAT, DMAW, FAULT_LINK, L1_VECTOR, L5_CONFLICT_VECTOR, L5_VECTOR,
+    dma_cycles, Machine, DMAR, DMAT, DMAW, FAULT_LINK, L1_VECTOR, L5_CONFLICT_VECTOR, L5_VECTOR,
     LEVEL_FIVE_PIN, RETE, TRACE_VECTOR,
 };
 use peripheral_bus::device::{BusAccessType, BusAssertions};
@@ -23,7 +23,11 @@ fn irq_and_trace_wait_until_the_entire_command_retires_then_keep_normal_priority
                     m.memory.insert(vector, 0);
                     m.memory.insert(vector + 1, 0x0800);
                 }
-                let elapsed = if command == (DMAT | 8) { 24 } else { 18 };
+                let elapsed = if command == (DMAT | 8) {
+                    dma_cycles(DMAT, 8)
+                } else {
+                    dma_cycles(DMAR, 7)
+                };
                 for cycle in 0..elapsed {
                     let out = m.clock(
                         BusAssertions {

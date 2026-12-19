@@ -6,7 +6,9 @@ mod support;
 mod timing;
 mod waits;
 use peripheral_bus::device::{BusAccessType, BusAssertions, BusOperation};
-use support::{Machine, ADDRESS_PAIR_SHIFT, BACKWARD, DMAR, DMAT, DMAW, FAULT_METADATA_LINK};
+use support::{
+    dma_cycles, Machine, ADDRESS_PAIR_SHIFT, BACKWARD, DMAR, DMAT, DMAW, FAULT_METADATA_LINK,
+};
 
 #[test]
 fn register_bursts_preserve_flags_tags_and_order_for_every_pair_and_direction() {
@@ -131,10 +133,7 @@ fn copy_chunks_use_the_real_register_window_including_short_and_overlapping_chun
             }
             expected_registers.al += count;
             expected_registers.ll += count;
-            assert_eq!(
-                m.run_to_resume(),
-                6 + 6 * (usize::from(2 * count) + 1).div_ceil(6)
-            );
+            assert_eq!(m.run_to_resume(), dma_cycles(DMAT, usize::from(count)));
             assert_eq!(m.memory, expected_memory);
             assert_eq!(m.cpu.registers, expected_registers);
             let accesses = m.dma_accesses();
