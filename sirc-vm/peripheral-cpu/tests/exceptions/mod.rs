@@ -5,6 +5,7 @@ mod common;
 mod deferred_trace;
 mod dma;
 mod excp_privilege;
+mod fault_invariants;
 mod fault_metadata;
 mod faults;
 mod hardware_exceptions;
