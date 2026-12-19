@@ -9,6 +9,12 @@ on:
   # against the latest main before it merges.
   merge_group:
 
+# A new push to a PR cancels the run it supersedes. Every other run gets its own group, so runs on main
+# and merge queue branches are never cancelled and each keeps its result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "--deny warnings"
