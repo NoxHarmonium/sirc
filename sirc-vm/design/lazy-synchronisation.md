@@ -159,11 +159,25 @@ here.
 The prototype shows the floor is the CPU poll, not the devices. This section is how that floor could come down. It is one
 mechanism with three parts, and it is only started after profiling shows where the CPU's 39 ns per clock goes.
 
-**Fast memory path.** A plain memory device may offer `fast_read(address) -> Option<(u16, wait_clocks)>` and a matching
-`fast_write`. The CPU, when nothing snoops and tracing is off, uses it for an access to such a device instead of presenting
-the request on the bus. It charges the device's wait clocks itself, so timing is unchanged; only the per-clock bus trace
-for that access is not produced. A whole instruction can be fetched in one go and accounted as the two fetch accesses it
-is. Devices with side effects, protection, or events (MMIO, the debug device, anything that is not plain RAM) do not offer
+**Fast memory path.** A plain memory device may offer burst accessors over contiguous words:
+
+```rust
+/// Reads `out.len()` words starting at `address`. Returns the total wait clocks for the burst,
+/// or `None` if the device cannot serve it this way (the range leaves the device, or an
+/// address has side effects).
+fn fast_read(&self, address: u32, out: &mut [u16]) -> Option<u32>;
+/// The same for writes.
+fn fast_write(&mut self, address: u32, words: &[u16]) -> Option<u32>;
+```
+
+A burst is a slice, not a list of addresses, because everything the CPU does is contiguous: an instruction is two words,
+a DMA burst is a run of words, a multi-word load is a run. A gather list would need an allocation and buys nothing. The
+caller splits a request at a segment boundary. The device reports the total wait clocks, so a RAM with a fixed latency
+per access returns `latency * words`, and a device with burst timing (a fast first word, then faster ones) can report
+that instead. The CPU, when nothing snoops and tracing is off, uses these for an access to such a device instead of
+presenting the request on the bus. It charges the wait clocks itself, so timing is unchanged; only the per-clock bus trace
+for that access is not produced. A whole instruction can be fetched in one call and accounted as the two fetch accesses it
+is. Devices with side effects, protection or events (MMIO, the debug device, anything that is not plain RAM) do not offer
 it and are always reached through the bus.
 
 **Run-ahead.** Every device's next event is known in advance (`next_event`). The CPU may therefore run several clocks in
