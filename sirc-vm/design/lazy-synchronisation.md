@@ -110,7 +110,7 @@ output exist today:
 For levels, the device exposes `held_outputs(&self) -> BusAssertions`: the pins it holds high until its next event. The
 bus caches the value from each device's last `poll` or `catch_up_to` and ORs the cached values into every cycle it skips the
 device. The cache is refreshed whenever the device runs, so a level changes only at an event or an access, which are
-exactly the points the device is run. The default is an empty `BusAssertions`.
+exactly the points the device is run. The default is an empty `BusAssertions`. The pins it returns must be the same ones `poll` returns while the device holds them, so a held level looks the same on a polled cycle and on a skipped one; the tests check this on every clock.
 
 ### The bus loop
 

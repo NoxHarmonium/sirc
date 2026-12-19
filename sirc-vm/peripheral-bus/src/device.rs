@@ -267,6 +267,9 @@ pub trait Device {
     }
     /// The pins this device holds asserted until its next event, for devices that are not polled
     /// on every cycle. The bus will OR these into the cycles it skips. The default is none.
+    ///
+    /// These must be the same pins that `poll` returns while the device is holding them, so that a
+    /// held level looks the same on a polled cycle and on a skipped one.
     fn held_outputs(&self) -> BusAssertions {
         BusAssertions::default()
     }

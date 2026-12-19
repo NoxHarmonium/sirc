@@ -58,8 +58,11 @@ impl Device for ProbeDevice {
         self.0.borrow().lazy
     }
     fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
-        self.0.borrow_mut().polls += 1;
-        BusAssertions::default()
+        let mut probe = self.0.borrow_mut();
+        probe.polls += 1;
+        // A device that holds a level returns it from `poll` as well, as the terminal does, so
+        // the pin looks the same whether the cycle was polled or skipped.
+        probe.held
     }
     fn catch_up_to(&mut self, now: Cycle) {
         self.0.borrow_mut().catch_ups.push(now);
@@ -165,19 +168,32 @@ fn a_device_is_polled_on_the_cycle_its_event_is_due_and_not_before() {
 }
 
 #[test]
-fn held_outputs_are_asserted_on_the_cycles_the_device_is_skipped() {
-    let probe = Rc::new(RefCell::new(Probe {
-        held: BusAssertions {
-            interrupt_assertion: 0x2,
-            ..BusAssertions::default()
-        },
-        ..Probe::lazy()
-    }));
-    let mut bus = setup(vec![idle_on(ELSEWHERE); 5], &probe);
-    let responses = run(&mut bus, 5);
-    assert_eq!(probe.borrow().polls, 1);
-    // The held pins are cached after the first poll, so they are asserted from then on.
-    assert!(responses[1..].iter().all(|r| r.interrupt_assertion == 0x2));
+fn held_outputs_look_the_same_whether_the_cycle_was_polled_or_skipped() {
+    let held = BusAssertions {
+        interrupt_assertion: 0x2,
+        ..BusAssertions::default()
+    };
+    let trace = |force_eager: bool| {
+        let probe = Rc::new(RefCell::new(Probe {
+            held,
+            ..Probe::lazy()
+        }));
+        let mut bus = setup(vec![idle_on(ELSEWHERE); 6], &probe);
+        bus.set_force_eager(force_eager);
+        let interrupts: Vec<u8> = run(&mut bus, 6)
+            .iter()
+            .map(|response| response.interrupt_assertion)
+            .collect();
+        let polls = probe.borrow().polls;
+        (interrupts, polls)
+    };
+    let (eager, eager_polls) = trace(true);
+    let (lazy, lazy_polls) = trace(false);
+    // Every clock, including the first, which is a polled one.
+    assert_eq!(eager, vec![0x2; 6]);
+    assert_eq!(lazy, eager);
+    assert_eq!(eager_polls, 6);
+    assert_eq!(lazy_polls, 1);
 }
 
 #[test]
