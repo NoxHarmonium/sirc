@@ -1,6 +1,6 @@
 use std::{cell::RefCell, fs, path::PathBuf, time::Duration};
 
-use criterion::{criterion_group, criterion_main, Criterion, SamplingMode};
+use criterion::{criterion_group, criterion_main, BatchSize, Criterion, SamplingMode};
 use device_debug::new_debug_device;
 use device_ram::{new_ram_device_file_mapped, new_ram_device_standard};
 use peripheral_bus::new_bus_peripheral;
@@ -58,22 +58,20 @@ fn criterion_benchmark(c: &mut Criterion) {
     group.sampling_mode(SamplingMode::Flat);
     group.measurement_time(Duration::from_secs(30));
     group.bench_function("byte sieve", |b| {
-        b.iter(|| {
-            let mut program_scratch_file = tempfile::NamedTempFile::new().unwrap();
-            program_scratch_file
-                .as_file_mut()
-                .set_len(0xFFFF * 2)
-                .unwrap();
-
-            // TODO: Cache VM setup in benchmark code
-            // category=Performance
-            // Can we do the setup once and just reset the CPU on every iteration? Time to setup the test is less important than execution time
-            let vm = setup_vm(
-                program.as_slice(),
-                program_scratch_file.into_temp_path().to_path_buf(),
-            );
-            run_vm(&vm, None);
-        })
+        // Building the VM and its scratch file is not what is being measured, so it happens in
+        // the setup closure. The temporary path is kept alive until the run has finished, and the
+        // _ref variant drops the VM and unlinks the scratch file after the timer stops.
+        b.iter_batched_ref(
+            || {
+                let program_scratch_file = tempfile::NamedTempFile::new().unwrap();
+                program_scratch_file.as_file().set_len(0xFFFF * 2).unwrap();
+                let scratch_path = program_scratch_file.into_temp_path();
+                let vm = setup_vm(program.as_slice(), scratch_path.to_path_buf());
+                (vm, scratch_path)
+            },
+            |(vm, _scratch_path)| run_vm(vm, None),
+            BatchSize::LargeInput,
+        );
     });
     group.finish();
 }
