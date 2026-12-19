@@ -29,11 +29,12 @@ enum DeviceSet {
     Everything,
 }
 
-fn setup_bus(program: &[u8], devices: DeviceSet) -> BusPeripheral {
+fn setup_bus(program: &[u8], devices: DeviceSet, lazy: bool) -> BusPeripheral {
     let mut cpu_peripheral = new_cpu_peripheral();
     cpu_peripheral.reset();
 
     let mut bus = new_bus_peripheral(Box::new(cpu_peripheral));
+    bus.skip_idle_devices = lazy;
     bus.map_segment(
         "PROGRAM",
         0x0,
@@ -101,18 +102,21 @@ fn criterion_benchmark(c: &mut Criterion) {
     let mut group = c.benchmark_group("full-system");
     group.sampling_mode(SamplingMode::Flat);
     group.measurement_time(Duration::from_secs(20));
-    for (name, devices) in [
-        ("byte sieve, ram and debug only", DeviceSet::RamAndDebug),
-        ("byte sieve, all devices", DeviceSet::Everything),
+    for (name, devices, lazy) in [
+        ("ram and debug, eager", DeviceSet::RamAndDebug, false),
+        ("ram and debug, skip idle", DeviceSet::RamAndDebug, true),
+        ("all devices, eager", DeviceSet::Everything, false),
+        ("all devices, skip idle", DeviceSet::Everything, true),
     ] {
         // One run to learn how many clocks the program takes, so the report can say clocks per second.
-        let clocks = run_to_exit(&mut setup_bus(&program, devices));
+        let clocks = run_to_exit(&mut setup_bus(&program, devices, lazy));
+        eprintln!("{name}: {clocks} clocks");
         group.throughput(Throughput::Elements(clocks));
         group.bench_function(name, |b| {
             // The _ref variant drops the machine after the timer stops, so tearing down the
             // devices is not counted.
             b.iter_batched_ref(
-                || setup_bus(&program, devices),
+                || setup_bus(&program, devices, lazy),
                 |bus| black_box(run_to_exit(bus)),
                 BatchSize::LargeInput,
             );

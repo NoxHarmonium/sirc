@@ -54,6 +54,8 @@ pub struct BusPeripheral {
     pub bus_master: Box<dyn Device>,
     segments: Vec<Segment>,
     reset_unit: ResetUnit,
+    /// PROTOTYPE (E3.1): skip unselected idle devices.
+    pub skip_idle_devices: bool,
 }
 
 #[must_use]
@@ -62,6 +64,7 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         bus_master,
         segments: vec![],
         reset_unit: ResetUnit::new(),
+        skip_idle_devices: false,
     }
 }
 
@@ -250,10 +253,14 @@ impl BusPeripheral {
             }
         };
         let segments = &mut self.segments;
+        let skip_idle = self.skip_idle_devices && !master_assertions.reset_devices_on_bus;
         let out = segments
             .iter_mut()
             .map(|segment| {
                 let selected = segment.address_is_in_segment_range(master_assertions.address);
+                if skip_idle && !selected && segment.device.idle() {
+                    return BusAssertions::default();
+                }
                 if selected
                     && master_assertions.bus_access_strobe
                     && matches!(master_assertions.op, BusOperation::Write)

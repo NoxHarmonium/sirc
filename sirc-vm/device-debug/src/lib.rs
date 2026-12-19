@@ -33,6 +33,12 @@ pub const fn new_debug_device() -> DebugDevice {
 }
 
 impl Device for DebugDevice {
+    fn idle(&self) -> bool {
+        !self.trigger_bus_error
+            && !self.trigger_protection_error
+            && self.trigger_interrupt == 0
+            && !self.exit_requested
+    }
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         let io_assertions = self.perform_bus_io(bus_assertions, selected);
         // Consume the request once, preserving the store acknowledgment and any

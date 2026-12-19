@@ -214,6 +214,11 @@ pub trait Device {
     /// word so the EU fetches the reset vector when the hold expires.
     /// Default is a no-op; non-CPU devices typically don't need to do anything here.
     fn reset(&mut self) {}
+    /// PROTOTYPE (E3.1): true when polling this device with an unselected bus would do nothing
+    /// observable, so the bus may skip the call.
+    fn idle(&self) -> bool {
+        false
+    }
     /// Consume one internal reset request from the bus master. This is an
     /// emulator coordination channel, not RSTI or RSTO, and is never combined with bus pin assertions.
     fn take_reset_request(&mut self) -> bool {

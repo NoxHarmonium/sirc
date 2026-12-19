@@ -352,6 +352,12 @@ pub fn new_video_device_with_renderer(
 }
 
 impl Device for VideoDevice {
+    fn idle(&self) -> bool {
+        // PROTOTYPE: not a real conversion. Skipping changes the video timing, so this only
+        // measures the ceiling a converted video device could reach.
+        static IDLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *IDLE.get_or_init(|| std::env::var_os("SIRC_PROTO_VIDEO_IDLE").is_some())
+    }
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites

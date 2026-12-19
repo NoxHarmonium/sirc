@@ -77,6 +77,9 @@ pub fn new_ram_device_file_mapped(file_path: PathBuf) -> RamDevice {
 }
 
 impl Device for RamDevice {
+    fn idle(&self) -> bool {
+        self.active_request.is_none()
+    }
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         // RSTO resets the chips on the bus. A reset device abandons the transaction it was working
         // on, so the request is dropped without being answered. The stored words survive: the

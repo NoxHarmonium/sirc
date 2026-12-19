@@ -82,6 +82,11 @@ pub fn new_terminal_device(master_clock_freq: u32) -> TerminalDevice {
 }
 
 impl Device for TerminalDevice {
+    fn idle(&self) -> bool {
+        self.control_registers.baud == 0
+            && self.control_registers.recv_enabled != REGISTER_TRUE
+            && self.control_registers.send_enabled != REGISTER_TRUE
+    }
     ///  # Panics
     /// Will panic if there is an unexpected error in the channel that reads from stdin
     #[allow(clippy::cast_possible_truncation)]
