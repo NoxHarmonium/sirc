@@ -35,8 +35,8 @@ came from a second invocation, so it carries a little more noise than the others
 | plus terminal and video | skip idle (video still polled) | 4.35 ms | -12% |
 | plus terminal and video | skip idle, video marked idle (ceiling) | 3.76 ms | -24% |
 
-Every run took 96,103 clocks in every mode. With skipping turned on by default, all 437 tests and all 14 example checks
-that run through `make check` pass (`crc-report` has no check target until #667 lands). The machine was busier than when
+Every run took 96,103 clocks in every mode. With skipping turned on by default, all 437 tests and all 15 example
+checks (`examples/check-all.sh`) pass. The machine was busier than when
 the baseline in `performance-notes.md` was taken, so compare rows within this table, not with that file.
 
 What this says:
