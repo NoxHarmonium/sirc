@@ -267,8 +267,9 @@ Decided:
 - **Equivalence test first.** E3.6 lands before E3.5.
 - **Devices that watch the bus.** None are planned. The general purpose direction stays open through the accurate mode
   above, which is per device and costs nothing for devices that do not use it.
+- **Run-ahead stays in E3 as E3.4.** It is still gated on profiling the CPU poll, and is dropped if the profile says it
+  will not pay.
 
 Still open:
 
 1. **Time unit.** Master clocks, with the reasoning above. The alternative is CPU clocks.
-2. **Run-ahead.** Keep it as the optional, profiling-gated E3.4 as written, or drop it from E3 and treat it as its own epic.
