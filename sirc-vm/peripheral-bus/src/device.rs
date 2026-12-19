@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::ops::BitOr;
+use std::ops::{Add, BitOr, Sub};
 
 // TODO: Make sure at some point to not have duplicate exception level definitions
 // category=Refactoring
@@ -11,6 +11,30 @@ pub const LEVEL_TWO_INTERRUPT: u8 = 0x2;
 pub const LEVEL_THREE_INTERRUPT: u8 = 0x4;
 pub const LEVEL_FOUR_INTERRUPT: u8 = 0x8;
 pub const LEVEL_FIVE_INTERRUPT: u8 = 0x10;
+
+/// An absolute point in time, counted in master clocks since the bus was created.
+///
+/// One call to `BusPeripheral::poll_all` is one master clock today. Timestamps are always absolute,
+/// never deltas, so a device can store "the cycle at which something happens". The distance
+/// between two cycles is a plain `u64`, which keeps the two from being mixed up.
+/// See `sirc-vm/design/lazy-synchronisation.md`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Cycle(pub u64);
+
+impl Add<u64> for Cycle {
+    type Output = Self;
+    fn add(self, rhs: u64) -> Self {
+        Self(self.0 + rhs)
+    }
+}
+
+impl Sub for Cycle {
+    type Output = u64;
+    /// The number of master clocks from `rhs` to `self`. Panics if `rhs` is later.
+    fn sub(self, rhs: Self) -> u64 {
+        self.0 - rhs.0
+    }
+}
 
 /// Bus Access Type bits (BAT0-BAT2): output by the CPU to describe what I/O operation it is performing.
 /// Spec: chapter 02 §Bus Access Type Bits (BAT0-BAT2).
@@ -218,6 +242,25 @@ pub trait Device {
     /// emulator coordination channel, not RSTI or RSTO, and is never combined with bus pin assertions.
     fn take_reset_request(&mut self) -> bool {
         false
+    }
+    /// Brings the device up to date with `now`, on the assumption that nothing happened to it
+    /// since it was last polled or caught up except the passing of time.
+    ///
+    /// Only called for cycles on which the device was not polled. The default does nothing, which
+    /// is correct for a device that is polled on every cycle (see `next_event_cycle`).
+    fn catch_up_to(&mut self, _now: Cycle) {}
+    /// The next cycle at which this device must be polled even if it is not selected, or `None` if
+    /// it will stay quiet until it is accessed.
+    ///
+    /// The default, `Some(now + 1)`, means "poll me every clock", so a device that implements none
+    /// of the lazy synchronisation methods behaves exactly as it always has.
+    fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
+        Some(now + 1)
+    }
+    /// The pins this device holds asserted until its next event, for devices that are not polled
+    /// on every cycle. The bus will OR these into the cycles it skips. The default is none.
+    fn held_outputs(&self) -> BusAssertions {
+        BusAssertions::default()
     }
     fn dump_diagnostic(&self) -> String {
         String::from("TODO")

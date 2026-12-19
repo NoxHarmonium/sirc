@@ -28,7 +28,7 @@ use std::path::Path;
 
 use std::ops::BitOr;
 
-use device::{BusAssertions, BusOperation, Device};
+use device::{BusAssertions, BusOperation, Cycle, Device};
 use log::{debug, warn};
 use memory_mapped_device::MemoryMappedDevice;
 use reset_unit::ResetUnit;
@@ -54,6 +54,8 @@ pub struct BusPeripheral {
     pub bus_master: Box<dyn Device>,
     segments: Vec<Segment>,
     reset_unit: ResetUnit,
+    /// The cycle that the next call to `poll_all` runs.
+    cycle: Cycle,
 }
 
 #[must_use]
@@ -62,10 +64,18 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         bus_master,
         segments: vec![],
         reset_unit: ResetUnit::new(),
+        cycle: Cycle(0),
     }
 }
 
 impl BusPeripheral {
+    /// The cycle that the next call to `poll_all` will run: the number of master clocks that have
+    /// been run so far.
+    #[must_use]
+    pub const fn cycle(&self) -> Cycle {
+        self.cycle
+    }
+
     #[must_use]
     pub fn get_segment_for_label(&mut self, label: &str) -> Option<&mut Segment> {
         self.segments.iter_mut().find(|s| s.label == label)
@@ -229,6 +239,7 @@ impl BusPeripheral {
     ///
     #[must_use]
     pub fn poll_all(&mut self, assertions: BusAssertions) -> BusAssertions {
+        self.cycle = self.cycle + 1;
         let master_assertions = if self
             .reset_unit
             .should_reset(assertions, &mut *self.bus_master)
