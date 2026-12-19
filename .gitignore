@@ -16,11 +16,6 @@ mem.bin
 # We usually don't want to check in logs
 *.log
 
-# Listings extracted from the manual for QA (see examples/manual-examples)
-examples/manual-examples/extracted/
-examples/manual-examples/.extracted.manifest*
-examples/manual-examples/.extracted.stamp
-
 # AI
 .claude/*
 !.claude/agents/
