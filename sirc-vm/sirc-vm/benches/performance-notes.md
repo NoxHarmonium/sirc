@@ -1,5 +1,43 @@
 # Performance Testing Notes
 
+## Baseline for lazy synchronisation (#527)
+
+Taken on 19 December 2026 at `main` (783af1dc), before any lazy-synchronisation work. Use these numbers for the
+before/after comparison.
+
+Machine: Apple M1 Pro, `rustc 1.100.0`, release profile with LTO.
+
+Reproduce:
+
+```
+cd sirc-vm
+cargo bench -p sirc_vm --bench full_system
+```
+
+The benchmark (`benches/full_system.rs`) runs the byte-sieve program to its exit request, about 96,100 master clocks,
+and reports the time and clocks per second. The machine is built outside the timed section and the loop is the bare
+`poll_all` loop, so frame pacing and set-up cost are not in the numbers. It needs the `video` feature (the default);
+the video chip is the headless one, so no window opens.
+
+| Devices on the bus | Time per run | Master clocks per second |
+| --- | --- | --- |
+| Program RAM, work RAM, debug device | 3.005 ms | 31.98 M |
+| The above plus terminal and video | 4.498 ms | 21.37 M |
+
+What the numbers say:
+
+- The real master clock is 21.477 MHz, so the full device set runs at about 99.5% of real time on this machine, with no
+  headroom. Anything the new devices (audio, serial, controllers) add to the per-clock cost makes it slower than the real
+  console. That is the case for #527.
+- The terminal and video device cost a third of the speed (4.498 ms against 3.005 ms) while doing almost nothing: the
+  program never uses them. That cost is polling idle devices, which lazy synchronisation should remove.
+- Two runs of the full set gave 4.548 ms and 4.498 ms, so differences under about 2% are noise.
+- `benches/byte_sieve.rs` is the older benchmark. It has only two devices and a file-mapped scratch RAM, so it is not
+  directly comparable with the table above. Its set-up used to be inside the timed section; it is now outside, and it
+  measures 2.93 ms. Keep using the table.
+
+When comparing after #527, run the same command on the same machine, and record the new figures here with the commit.
+
 ## Speed Improvement Log
 
 ### 29th May 2024

@@ -33,3 +33,8 @@ tempfile = "3"
 [[bench]]
 name = "byte_sieve"
 harness = false
+
+[[bench]]
+name = "full_system"
+harness = false
+required-features = ["video"]
