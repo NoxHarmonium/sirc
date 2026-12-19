@@ -47,7 +47,7 @@ What this says:
    poll, the `BusAssertions` merge and the selected device. Making the devices lazy does not speed up the CPU.
 3. The biggest remaining item is probably cycles in which the CPU is only waiting. Program RAM has a latency of 2, and the
    CPU re-presents the same pending request while it waits, so a large share of clocks change nothing. Nothing in the
-   prototype measures that share. Step 3 below (fast-forward) is gated on measuring it first.
+   prototype measures that share. The run-ahead section below is gated on measuring it first.
 
 ## Design
 
@@ -57,6 +57,11 @@ The bus owns a cycle counter, `Cycle(u64)`, counting master clocks. Today one `p
 counter is the number of `poll_all` calls. The clock model (E2) will make the CPU run on CLKI, which is master clock / 2;
 using master clocks as the unit now means that change only alters which cycles the CPU is polled on, and no device
 timestamp changes meaning. Every timestamp in this design is an absolute master clock, never a delta.
+
+The alternatives were CPU clocks (CLKI) and real time in picoseconds. CPU clocks read more simply, but the other chips run
+on their own dividers (video is about 5 master clocks per pixel, and SIRCAS and the serial port will have theirs), which
+do not divide evenly into CPU clocks and would force fractions or rounding. Picoseconds are exact but add nothing. The
+master clock is the common unit everything divides into.
 
 ### Device interface
 
@@ -134,13 +139,60 @@ transmit finishing) returns that cycle from `next_event` and asserts the line fr
 raises one in response to an access does so from the `poll` of that access. The CPU samples the interrupt pins on every
 poll, as it does today, so Level 5 edge detection is unchanged.
 
-### Fast-forward (step 3, only if measurement justifies it)
+### Accurate mode, and devices that watch the bus
 
-When the CPU is stalled on a pending bus request, its output is constant until a device answers. If every device's next
-event is at least `k` cycles away, the bus could advance `k` cycles at once. That needs a CPU method that reports "stalled,
-output constant, nothing to sample" and the CPU's per-poll sampling (interrupts, HALT) reproduced at the jump. This is the
-change most likely to lift the CPU-bound floor, and also the one with the most risk to cycle accuracy, so it comes last and
-only after the share of waiting cycles has been measured.
+A device that needs to see traffic not addressed to it (a bus monitor, a logic analyser, or in a future general purpose
+machine a device that snoops) returns `next_event = now + 1` and is polled every clock with the full bus state. The cost
+lands on that device alone. Separately, the bus has a switch that polls every device every clock; the equivalence test
+needs it, so a global "accurate mode" costs nothing extra to provide.
+
+A snooping device also blocks the CPU shortcuts below. They only run up to the earliest `next_event`, so a device that
+asks for every cycle caps them at one cycle, and they are off whenever per-cycle tracing is on. This is deliberate:
+tracing and snooping are the cases that need every cycle on the bus, so they take the slow path.
+
+Out of scope here: other bus masters. DMA in SIRCLE is part of the CPU. A machine with separate bus-mastering devices (a
+PC-style system) needs bus request and grant modelled first. Nothing in this design prevents that, but it is not designed
+here.
+
+### Run-ahead and the fast memory path (step 3, gated on profiling)
+
+The prototype shows the floor is the CPU poll, not the devices. This section is how that floor could come down. It is one
+mechanism with three parts, and it is only started after profiling shows where the CPU's 39 ns per clock goes.
+
+**Fast memory path.** A plain memory device may offer `fast_read(address) -> Option<(u16, wait_clocks)>` and a matching
+`fast_write`. The CPU, when nothing snoops and tracing is off, uses it for an access to such a device instead of presenting
+the request on the bus. It charges the device's wait clocks itself, so timing is unchanged; only the per-clock bus trace
+for that access is not produced. A whole instruction can be fetched in one go and accounted as the two fetch accesses it
+is. Devices with side effects, protection, or events (MMIO, the debug device, anything that is not plain RAM) do not offer
+it and are always reached through the bus.
+
+**Run-ahead.** Every device's next event is known in advance (`next_event`). The CPU may therefore run several clocks in
+one call, up to the earliest deadline, without polling the bus: while the CPU is stalled on a wait state, through phases
+that do not touch memory, and through accesses that use the fast path. This is not speculation and needs no rewind,
+because nothing unknown can interrupt it: device events are the deadlines, and host events (the debugger, input) are
+applied at batch boundaries. The CPU stops early when an instruction leaves plain memory, because that access may change a
+deadline, and it can stop on a phase boundary when a deadline lands in the middle of an instruction. The CPU already
+advances one phase per poll, so a batch is a loop over phases with the per-poll overhead (building and merging
+`BusAssertions`, the virtual call, sampling pins that cannot have changed) removed.
+
+**What to measure first.** Profile the CPU poll on the byte-sieve program and count the clocks in which the CPU only waits
+or runs a phase that does not touch the bus. If those are a small share, run-ahead is not worth its risk and E3.4 is
+dropped. If they are most of the clocks, it is the biggest single improvement available, plausibly several times on loops
+that stay in RAM; that figure is a guess until measured.
+
+**Safety.** Every run-ahead behaviour is checked by the whole-system trace test: with tracing on the CPU uses the slow
+path, with tracing off it uses run-ahead, and the two runs must agree on the cycle count, the register state and every
+memory write, at every event boundary. A fault, an interrupt or a protection error that the fast path cannot reproduce
+exactly must make it fall back to the slow path for that access.
+
+### Threading (later, and only for rendering and audio)
+
+Putting a device on its own thread loses: each sync would take a lock, and small catch-ups would cost more than they
+save. A split works better. The PPU's timing and register model stays on the CPU thread and lazy, because the CPU needs its
+interrupt times and register reads. The pixel renderer is separate: it consumes a timestamped log of register and VRAM
+writes and can run on another thread, even a frame behind. The CPU never reads pixels back, so the result is still
+deterministic. Audio sample generation splits the same way. This is a design input for SIRCADA (E4) and SIRCAS (E5), not
+part of E3, and it must stay optional because WebAssembly (E12) has no threads by default.
 
 ### Determinism
 
@@ -180,15 +232,15 @@ The default `next_event` keeps every step small and behaviour-neutral until a de
 | --- | --- | --- |
 | E3.2 #577 | `Cycle`, the counter, `sync_to`, `next_event`, `held_outputs` with eager defaults | None |
 | E3.3 #578 | Per-segment `synced_to` and `next_event`, the bus loop above, the eager-path switch | None while every device keeps the default |
-| E3.4 #579 | Fast-forward over stalled cycles, if the measurement says it pays | None, checked by E3.6 |
+| E3.4 #579 | Profile the CPU poll. If it justifies it: fast memory path and run-ahead | None, checked by E3.6 |
 | E3.5 #580 | RAM, debug, reset unit and DMA converted | None, checked by the tests below |
 | E3.6 #581 | Trace equivalence test and the per-device property test | Tests only |
 | E3.7 #582 | `sync_all` in the debugger paths | Debug views only |
 | E3.8 #583 | Re-run `benches/full_system.rs`, record the result, close #527 | None |
 | E3.9 #584 | Remove the eager path once SIRCADA, SIRCAS and SIRCULAR are written lazy-first | Removes code |
 
-Two notes on ordering. E3.6 should land before E3.5 so the conversion is checked as it is made; the issue order is not
-a dependency order. And DMA is part of the CPU, not a bus device: it uses the CPU's bus slots and is unaffected apart from
+Two notes on ordering. E3.6 lands before E3.5 (the owner has agreed), so each conversion is checked as it is made. The
+issue order is not a dependency order. And DMA is part of the CPU, not a bus device: it uses the CPU's bus slots and is unaffected apart from
 needing `sync_to` on the devices it touches, which the selected-device path already does.
 
 The legacy video device is not converted. Its per-clock renderer is a prototype that SIRCADA (E4) replaces, and a closed
@@ -196,10 +248,13 @@ form for it would be thrown away.
 
 ## Decisions for the owner
 
-1. **Time unit.** Master clocks (21.477 MHz), as above, so the E2 clock model needs no timestamp changes. The alternative
-   is bus clocks counted by CPU polls. I recommend master clocks.
-2. **Lazy device promise.** A lazy device sees only its own selected cycles, its events and RSTO. Is any planned SIRCLE
-   device expected to watch traffic that is not addressed to it (a bus monitor, or video snooping CPU writes to other
-   regions)? If so it opts out with `next_event` returning every cycle, at the usual cost.
-3. **Fast-forward.** Treat it as optional and decide after measuring the share of waiting cycles, or drop it from E3.
-4. **Order of E3.5 and E3.6.** Land the equivalence test first, as above, or keep the issue order.
+Decided:
+
+- **Equivalence test first.** E3.6 lands before E3.5.
+- **Devices that watch the bus.** None are planned. The general purpose direction stays open through the accurate mode
+  above, which is per device and costs nothing for devices that do not use it.
+
+Still open:
+
+1. **Time unit.** Master clocks, with the reasoning above. The alternative is CPU clocks.
+2. **Run-ahead.** Keep it as the optional, profiling-gated E3.4 as written, or drop it from E3 and treat it as its own epic.
