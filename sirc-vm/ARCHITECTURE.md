@@ -37,7 +37,10 @@ The whole machine advances by calling `BusPeripheral::poll_all(assertions)` once
 1. Polls the bus master (the CPU) with the bus state from the previous poll.
 2. Polls every mapped device with the master's output.
 3. Merges all the returned `BusAssertions` with `|` (`BitOr`), which becomes the bus state for the next poll.
-4. Raises `bus_error` if the CPU strobed and no device answered.
+4. Raises `bus_error` if the CPU strobed (BAS) and no device was *activated*. Activation is not the same as
+   acknowledgement: a selected slow device (the 2-cycle program RAM) reports activation but withholds BACK until
+   it is ready, and that is a wait state, not a fault. BPER also counts as activation. Keep this in mind when
+   changing the wait-state or address-decoding code (E2).
 
 `sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all`, paced to the video device's vsync rate by
 `utils/frame_reporter.rs`.
@@ -87,7 +90,7 @@ wait states per region, boot overlay, and the debug and terminal devices moved t
 ### The CPU
 
 `CpuPeripheral` (`peripheral-cpu/src/lib.rs`) is the control unit. Each instruction takes **six phases**, one per
-`poll`; `phase` counts 0 to 5 and `advance_phase` moves it. At phase 0 the CU chooses who owns the slot
+`poll` (more polls if bus wait states or HALT hold the phase, and an optional coprocessor command can span several slots); `phase` counts 0 to 5 and `advance_phase` moves it. At phase 0 the CU chooses who owns the slot
 (`SlotOwner`): a fetched processing-unit instruction, a queued exception-unit command, an automatic fault or
 interrupt, or an aborted vector fetch.
 
