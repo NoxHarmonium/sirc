@@ -32,10 +32,14 @@ debug: crc-report.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS} --debug
 
 # Prints the first bytes of the report file so a human (or the agent) can eyeball
-# the result. This deliberately does NOT diff against a committed expected.hex --
-# see PLAN.md for why.
+# the result. `check` is the automatic comparison.
 inspect: run
 	hexdump -C ./report_file.bin | head -4
+
+# The report file must hold the ASCII digits "20797" (CRC-16/XMODEM of bytes 0x00 to 0x0F is 0x513D),
+# one digit per 16-bit word (hex 0032 0030 0037 0039 0037). The value was worked out independently of the program, see NOTES.md.
+check: run
+	od -An -tx1 -N10 ./report_file.bin | tr -d ' \n' | diff -u - ./report_file.expected
 
 clean:
 	rm -f crc-report.bin crc-report.o monitor.o crc-report.bin.dbg report_file.bin crc-report.register-dump
@@ -44,4 +48,4 @@ clean_all: clean
 	cargo clean ${CARGO_ARGS}
 	cargo llvm-cov clean ${CARGO_ARGS} --workspace
 
-.PHONY: all run debug inspect clean clean_all
+.PHONY: all run debug inspect check clean clean_all
