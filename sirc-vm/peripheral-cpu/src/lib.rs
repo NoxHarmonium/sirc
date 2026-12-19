@@ -179,6 +179,9 @@ pub struct CpuPeripheral {
     // Last sampled Level 5 pin value, retained across reset. Sampling is
     // disabled during reset; only a later observed 0->1 transition queues L5.
     l5_interrupt_pin_previously_asserted: bool,
+    // Whether BERR or BPER was asserted at the previous poll. A device may hold the line for
+    // several cycles after the access it failed, and only the first of those cycles is a fault.
+    bus_fault_pins_previously_asserted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -243,9 +246,9 @@ pub fn raise_fault(
     fault_pc: u32,
 ) {
     if let Some(pending_fault) = eu_registers.pending_fault {
-        // TODO: What would happen in hardware if a fault was raised when one was already pending
-        // category=Hardware
-        // Is this possible in hardware? If so, what would happen?
+        // An instruction raises at most one fault and a fault stops the instruction, so a second
+        // fault while one is pending is a simulator bug, not a hardware condition (hardware
+        // manual, exception chapter). Held BERR/BPER lines are filtered out before this point.
         panic!("Cannot raise fault when one is pending. Trying to raise {fault:?} but {pending_fault:?} is already pending.");
     }
 
@@ -317,6 +320,7 @@ pub fn new_cpu_peripheral() -> CpuPeripheral {
         is_halted: false,
         reset_state: CpuResetState::Running,
         l5_interrupt_pin_previously_asserted: false,
+        bus_fault_pins_previously_asserted: false,
     }
 }
 
@@ -401,6 +405,15 @@ impl CpuPeripheral {
             self.raise_hardware_interrupt(bus_assertions.interrupt_assertion);
         }
 
+        // BERR and BPER are edge triggered for faults. A fault is raised when one of them
+        // completes a request, or when the line rises. A line merely held from the previous poll
+        // is ignored, so a device that is slow to release it cannot cause a second fault.
+        let bus_fault_pins_asserted =
+            bus_assertions.bus_error || bus_assertions.bus_protection_error;
+        let bus_fault_pins_rose =
+            bus_fault_pins_asserted && !self.bus_fault_pins_previously_asserted;
+        self.bus_fault_pins_previously_asserted = bus_fault_pins_asserted;
+
         // If we have a pending bus request, stall until the device acknowledges (or errors).
         // Bus errors and protection errors also release the stall so fault handling can proceed.
         let mut completed_bus_request = if let Some(pending_request) = self.pending_bus_request {
@@ -418,6 +431,7 @@ impl CpuPeripheral {
         } else {
             None
         };
+        let bus_fault_is_new = completed_bus_request.is_some() || bus_fault_pins_rose;
 
         let phase: ExecutionPhase =
             FromPrimitive::from_u8(self.phase).expect("Expected phase to be between 0-5");
@@ -496,8 +510,8 @@ impl CpuPeripheral {
                 ..bus_assertions
             });
 
-        if let Some(bus_fault) =
-            Self::fault_from_bus_assertions(fault_bus_assertions).filter(|_| !optional_completion)
+        if let Some(bus_fault) = Self::fault_from_bus_assertions(fault_bus_assertions)
+            .filter(|_| bus_fault_is_new && !optional_completion)
         {
             if self.slot_owner == SlotOwner::CsrCommand {
                 self.clear_coprocessor_select_register();
@@ -963,9 +977,8 @@ impl CpuPeripheral {
         let level_sensitive_interrupts = enabled_interrupts & eligible_lines;
         if level_sensitive_interrupts > 0 {
             trace!("Interrupt level [b{level_sensitive_interrupts:b}] raised (masked from [b{level:b}] by enable mask [b{hw_interrupt_enable:b}])");
-            // TODO: Clarify what happens when software exception is triggered in interrupt handler
-            // category=Hardware
-            // By design it should be ignored, or cause a fault. At the moment it might just queue it up?
+            // Software exceptions are not queued here: one executed inside a handler is discarded
+            // when it reaches the exception unit (reference manual, EXCP entry).
             // TODO: Use consistent terminology for exceptions
             // category=Refactoring
             // Exception == all exceptions, interrupt = hardware pins, fault = internal exception, software = user triggered exception

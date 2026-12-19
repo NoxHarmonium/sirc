@@ -41,8 +41,8 @@ impl Device for DebugDevice {
             exit_simulation: take(&mut self.exit_requested),
             ..io_assertions
         };
-        // TODO: Bus error should be edge triggered I think so we don't get double faults
-        // if devices are slow to stop asserting
+        // The request is consumed here, so it is a one-cycle pulse. The CPU also ignores BERR
+        // held past the access it reports, so slow devices cannot cause a second fault.
         if self.trigger_bus_error {
             debug!("Bus error triggered!");
 

@@ -1552,11 +1552,6 @@ fn test_instruction_trace_fault() {
 
 // TODO: Test the metadata part of the exception link register
 // category=Testing
-// TODO: Clarify what happens if hardware exception is raised via COP instruction
-// category=Hardware
-// Is it allowed in privileged mode or should it be ignored?
-// TODO: Clarify how double faults work
-// category=Hardware
 
 #[test]
 fn cpu_store_to_readonly_segment_dispatches_bper_with_write_metadata() {
