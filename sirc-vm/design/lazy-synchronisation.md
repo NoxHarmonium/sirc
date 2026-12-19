@@ -65,9 +65,13 @@ master clock is the common unit everything divides into.
 
 ### Device interface
 
-Two methods are added to `Device`, with defaults that reproduce today's behaviour exactly:
+Four methods are added to `Device`, with defaults that reproduce today's behaviour exactly:
 
 ```rust
+/// Whether this device takes part in lazy polling at all. Asked once, when the device is mapped.
+/// The default, `false`, means "poll me every clock" and the bus does no scheduling for it.
+fn lazy_polling(&self) -> bool { false }
+
 /// Brings the device up to date with `now`, assuming nothing happened to it since it was last
 /// synchronised except the passing of time. Only called for cycles the device was not polled on.
 fn catch_up_to(&mut self, now: Cycle) {}
@@ -78,8 +82,11 @@ fn catch_up_to(&mut self, now: Cycle) {}
 fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> { Some(now + 1) }
 ```
 
-The default for `next_event_cycle` is what makes the migration safe. Nothing is lazy until a device opts in, and a device that
-has not been converted keeps its per-clock behaviour with no change to the device or its tests.
+The default for `lazy_polling` is what makes the migration safe. Nothing is lazy until a device opts in, and a device
+that has not been converted keeps its per-clock behaviour with no change to the device or its tests. The opt-in is a
+separate flag, and not just the default `next_event_cycle` of `Some(now + 1)`, because of what E3.3 measured: asking every
+device for its schedule after every poll cost 36% to 64% on the eager path (two extra virtual calls per device per clock),
+and skipping that bookkeeping for devices that did not opt in brought the cost to between nothing and about 4%.
 
 `poll` stays as it is. It handles one cycle with the real bus state. `catch_up_to` covers the cycles in between, which by
 construction were idle for this device.
@@ -103,11 +110,12 @@ output exist today:
 For levels, the device exposes `held_outputs(&self) -> BusAssertions`: the pins it holds high until its next event. The
 bus caches the value from each device's last `poll` or `catch_up_to` and ORs the cached values into every cycle it skips the
 device. The cache is refreshed whenever the device runs, so a level changes only at an event or an access, which are
-exactly the points the device is run. The default is an empty `BusAssertions`.
+exactly the points the device is run. The default is an empty `BusAssertions`. The pins it returns must be the same ones `poll` returns while the device holds them, so a held level looks the same on a polled cycle and on a skipped one; the tests check this on every clock.
 
 ### The bus loop
 
-Each segment carries `caught_up_to: Cycle` and `next_event_cycle: Option<Cycle>`. For cycle `t`:
+Each segment carries `lazy: bool` (from `lazy_polling`, read at map time), `caught_up_to: Cycle` and
+`next_event_cycle: Option<Cycle>`. A segment that is not lazy is polled every cycle with none of the steps below. For cycle `t`:
 
 1. Poll the CPU, as now. The reset-unit logic is unchanged.
 2. Decode the address once. For the selected segment, call `catch_up_to(t)` if `caught_up_to < t`, then `poll(master, true)`, then

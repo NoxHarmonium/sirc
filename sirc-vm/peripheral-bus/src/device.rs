@@ -243,22 +243,33 @@ pub trait Device {
     fn take_reset_request(&mut self) -> bool {
         false
     }
+    /// Whether this device takes part in lazy polling. The bus asks once, when the device is
+    /// mapped. A device that returns false (the default) is polled on every cycle and the bus does
+    /// no scheduling for it at all, so it costs exactly what it always did. A device that returns
+    /// true is polled only when it is addressed, when its `next_event_cycle` is due, or on reset,
+    /// and the bus calls `catch_up_to`, `next_event_cycle` and `held_outputs` on it.
+    fn lazy_polling(&self) -> bool {
+        false
+    }
     /// Brings the device up to date with `now`, on the assumption that nothing happened to it
     /// since it was last polled or caught up except the passing of time.
     ///
-    /// Only called for cycles on which the device was not polled. The default does nothing, which
-    /// is correct for a device that is polled on every cycle (see `next_event_cycle`).
+    /// Only called on a device that opts in with `lazy_polling`, for cycles on which it was not
+    /// polled. The default does nothing.
     fn catch_up_to(&mut self, _now: Cycle) {}
     /// The next cycle at which this device must be polled even if it is not selected, or `None` if
     /// it will stay quiet until it is accessed.
     ///
-    /// The default, `Some(now + 1)`, means "poll me every clock", so a device that implements none
-    /// of the lazy synchronisation methods behaves exactly as it always has.
+    /// Only consulted for a device that opts in with `lazy_polling`. The default, `Some(now + 1)`,
+    /// means "poll me every clock".
     fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
         Some(now + 1)
     }
     /// The pins this device holds asserted until its next event, for devices that are not polled
     /// on every cycle. The bus will OR these into the cycles it skips. The default is none.
+    ///
+    /// These must be the same pins that `poll` returns while the device is holding them, so that a
+    /// held level looks the same on a polled cycle and on a skipped one.
     fn held_outputs(&self) -> BusAssertions {
         BusAssertions::default()
     }

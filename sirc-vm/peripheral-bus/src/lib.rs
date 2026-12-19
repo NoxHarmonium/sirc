@@ -26,8 +26,6 @@ pub mod reset_unit;
 use std::fs::read;
 use std::path::Path;
 
-use std::ops::BitOr;
-
 use device::{BusAssertions, BusOperation, Cycle, Device};
 use log::{debug, warn};
 use memory_mapped_device::MemoryMappedDevice;
@@ -39,6 +37,15 @@ pub struct Segment {
     pub size: u32,
     pub writable: bool,
     device: Box<dyn MemoryMappedDevice>,
+    /// The device has been run for every cycle before this one.
+    caught_up_to: Cycle,
+    /// Whether the device opted in to lazy polling when it was mapped.
+    lazy: bool,
+    /// The next cycle on which the device must be polled even if it is not selected. `None` means
+    /// not until it is accessed.
+    next_event_cycle: Option<Cycle>,
+    /// What the device holds asserted until its next event, as of the last time it ran.
+    held_outputs: BusAssertions,
 }
 
 impl Segment {
@@ -56,6 +63,9 @@ pub struct BusPeripheral {
     reset_unit: ResetUnit,
     /// The cycle that the next call to `poll_all` runs.
     cycle: Cycle,
+    /// Poll every device on every cycle, ignoring `next_event_cycle`. This is the reference
+    /// behaviour that the lazy path must reproduce (see the equivalence test).
+    force_eager: bool,
 }
 
 #[must_use]
@@ -65,10 +75,17 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         segments: vec![],
         reset_unit: ResetUnit::new(),
         cycle: Cycle(0),
+        force_eager: false,
     }
 }
 
 impl BusPeripheral {
+    /// Poll every device on every cycle, whatever it says about its next event. Used to check that
+    /// the lazy path gives the same result.
+    pub const fn set_force_eager(&mut self, force_eager: bool) {
+        self.force_eager = force_eager;
+    }
+
     /// The cycle that the next call to `poll_all` will run: the number of master clocks that have
     /// been run so far.
     #[must_use]
@@ -99,6 +116,7 @@ impl BusPeripheral {
         writable: bool,
         device: Box<dyn MemoryMappedDevice>,
     ) {
+        let lazy = device.lazy_polling();
         debug!(
             "Map segment {} from 0x{:08x} to 0x{:08x}",
             label,
@@ -112,6 +130,11 @@ impl BusPeripheral {
             size,
             writable,
             device,
+            caught_up_to: self.cycle,
+            lazy,
+            // Poll on the next cycle so the device can report its first event.
+            next_event_cycle: Some(self.cycle),
+            held_outputs: BusAssertions::default(),
         });
     }
 
@@ -239,7 +262,8 @@ impl BusPeripheral {
     ///
     #[must_use]
     pub fn poll_all(&mut self, assertions: BusAssertions) -> BusAssertions {
-        self.cycle = self.cycle + 1;
+        let now = self.cycle;
+        self.cycle = now + 1;
         let master_assertions = if self
             .reset_unit
             .should_reset(assertions, &mut *self.bus_master)
@@ -260,35 +284,51 @@ impl BusPeripheral {
                 response
             }
         };
-        let segments = &mut self.segments;
-        let out = segments
-            .iter_mut()
-            .map(|segment| {
-                let selected = segment.address_is_in_segment_range(master_assertions.address);
-                if selected
-                    && master_assertions.bus_access_strobe
-                    && matches!(master_assertions.op, BusOperation::Write)
-                    && !segment.writable
-                {
-                    // A mapped, disallowed write signals BPER in both privilege modes.
-                    // Keep clocking the device for unrelated signals, but with no request
-                    // or chip select, so even side-effectful MMIO cannot observe the write.
-                    let idle = BusAssertions {
-                        bus_access_strobe: false,
-                        ..master_assertions
-                    };
-                    let response = segment.device.poll(idle, false);
-                    response
-                        | BusAssertions {
-                            bus_protection_error: true,
-                            device_was_activated: true,
-                            ..BusAssertions::default()
-                        }
-                } else {
-                    segment.device.poll(master_assertions, selected)
+        let force_eager = self.force_eager;
+        let mut out = master_assertions;
+        for segment in &mut self.segments {
+            let selected = segment.address_is_in_segment_range(master_assertions.address);
+            // A lazy device runs when it is addressed, when it has an event due, or when the reset
+            // pin needs to reach it. Otherwise it contributes what it was holding asserted. Any
+            // other device is polled on every cycle with no scheduling.
+            if segment.lazy && !force_eager {
+                let due = segment.next_event_cycle.is_some_and(|event| event <= now);
+                if !(selected || due || master_assertions.reset_devices_on_bus) {
+                    out = out | segment.held_outputs;
+                    continue;
                 }
-            })
-            .fold(master_assertions, BitOr::bitor);
+                if segment.caught_up_to < now {
+                    segment.device.catch_up_to(now);
+                }
+            }
+            let response = if selected
+                && master_assertions.bus_access_strobe
+                && matches!(master_assertions.op, BusOperation::Write)
+                && !segment.writable
+            {
+                // A mapped, disallowed write signals BPER in both privilege modes.
+                // Keep clocking the device for unrelated signals, but with no request
+                // or chip select, so even side-effectful MMIO cannot observe the write.
+                let idle = BusAssertions {
+                    bus_access_strobe: false,
+                    ..master_assertions
+                };
+                segment.device.poll(idle, false)
+                    | BusAssertions {
+                        bus_protection_error: true,
+                        device_was_activated: true,
+                        ..BusAssertions::default()
+                    }
+            } else {
+                segment.device.poll(master_assertions, selected)
+            };
+            if segment.lazy {
+                segment.caught_up_to = now + 1;
+                segment.next_event_cycle = segment.device.next_event_cycle(now);
+                segment.held_outputs = segment.device.held_outputs();
+            }
+            out = out | response;
+        }
         if out.bus_access_strobe && !out.device_was_activated {
             warn!("No device was mapped for address [0x{:X}]", out.address);
             return BusAssertions {

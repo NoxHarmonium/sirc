@@ -1,0 +1,245 @@
+//! A device that opts in with `lazy_polling` is polled only when it is addressed, when it has an
+//! event due, or when the reset pin needs to reach it. Any other device is polled every cycle and
+//! the bus does no scheduling for it.
+
+use std::{any::Any, cell::RefCell, rc::Rc};
+
+use peripheral_bus::{
+    device::{BusAccessType, BusAssertions, BusOperation, Cycle, Device},
+    memory_mapped_device::{MemoryMapped, MemoryMappedDevice},
+    new_bus_peripheral, BusPeripheral,
+};
+
+const DEVICE_ADDRESS: u32 = 0x1000;
+const ELSEWHERE: u32 = 0x2000;
+
+/// Plays back one `BusAssertions` per poll, then goes quiet.
+struct ScriptedMaster {
+    script: Vec<BusAssertions>,
+    next: usize,
+}
+
+impl Device for ScriptedMaster {
+    fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+        let response = self.script.get(self.next).copied().unwrap_or_default();
+        self.next += 1;
+        response
+    }
+    fn as_any(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// What the test sets up and observes about the probe device.
+#[derive(Default)]
+struct Probe {
+    polls: u32,
+    catch_ups: Vec<Cycle>,
+    next_event_cycle: Option<Cycle>,
+    held: BusAssertions,
+    default_schedule: bool,
+    lazy: bool,
+    schedule_queries: u32,
+}
+
+impl Probe {
+    fn lazy() -> Self {
+        Self {
+            lazy: true,
+            ..Self::default()
+        }
+    }
+}
+
+struct ProbeDevice(Rc<RefCell<Probe>>);
+
+impl Device for ProbeDevice {
+    fn lazy_polling(&self) -> bool {
+        self.0.borrow().lazy
+    }
+    fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+        let mut probe = self.0.borrow_mut();
+        probe.polls += 1;
+        // A device that holds a level returns it from `poll` as well, as the terminal does, so
+        // the pin looks the same whether the cycle was polled or skipped.
+        probe.held
+    }
+    fn catch_up_to(&mut self, now: Cycle) {
+        self.0.borrow_mut().catch_ups.push(now);
+    }
+    fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
+        self.0.borrow_mut().schedule_queries += 1;
+        let probe = self.0.borrow();
+        if probe.default_schedule {
+            Some(now + 1)
+        } else {
+            probe.next_event_cycle
+        }
+    }
+    fn held_outputs(&self) -> BusAssertions {
+        self.0.borrow().held
+    }
+    fn as_any(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+impl MemoryMapped for ProbeDevice {
+    fn read_address(&self, _: u32) -> u16 {
+        0
+    }
+    fn write_address(&mut self, _: u32, _: u16) {}
+}
+
+impl MemoryMappedDevice for ProbeDevice {}
+
+fn idle_on(address: u32) -> BusAssertions {
+    BusAssertions {
+        address,
+        ..BusAssertions::default()
+    }
+}
+
+fn read_from(address: u32) -> BusAssertions {
+    BusAssertions {
+        address,
+        bus_access_strobe: true,
+        op: BusOperation::Read,
+        bus_access_type: BusAccessType::DataRead,
+        ..BusAssertions::default()
+    }
+}
+
+fn setup(script: Vec<BusAssertions>, probe: &Rc<RefCell<Probe>>) -> BusPeripheral {
+    let mut bus = new_bus_peripheral(Box::new(ScriptedMaster { script, next: 0 }));
+    bus.map_segment(
+        "PROBE",
+        DEVICE_ADDRESS,
+        0xF,
+        true,
+        Box::new(ProbeDevice(Rc::clone(probe))),
+    );
+    bus
+}
+
+fn run(bus: &mut BusPeripheral, cycles: u32) -> Vec<BusAssertions> {
+    (0..cycles)
+        .map(|_| bus.poll_all(BusAssertions::default()))
+        .collect()
+}
+
+#[test]
+fn a_quiet_unselected_device_is_polled_once_to_report_its_schedule_and_then_skipped() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 10], &probe);
+    let _ = run(&mut bus, 10);
+    assert_eq!(probe.borrow().polls, 1);
+}
+
+#[test]
+fn a_selected_device_is_caught_up_to_the_cycle_and_then_polled() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut script = vec![idle_on(ELSEWHERE); 6];
+    script.push(read_from(DEVICE_ADDRESS));
+    let mut bus = setup(script, &probe);
+    let _ = run(&mut bus, 7);
+    let probe = probe.borrow();
+    // Polled on cycle 0 (first poll), then caught up through the quiet cycles and polled on 6.
+    assert_eq!(probe.catch_ups, vec![Cycle(6)]);
+    assert_eq!(probe.polls, 2);
+}
+
+#[test]
+fn a_device_is_polled_on_the_cycle_its_event_is_due_and_not_before() {
+    let probe = Rc::new(RefCell::new(Probe {
+        next_event_cycle: Some(Cycle(4)),
+        ..Probe::lazy()
+    }));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 8], &probe);
+    let _ = run(&mut bus, 4);
+    // Cycle 0 only; the event is due on cycle 4.
+    assert_eq!(probe.borrow().polls, 1);
+    probe.borrow_mut().next_event_cycle = None;
+    let _ = run(&mut bus, 1);
+    assert_eq!(probe.borrow().polls, 2);
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(4)]);
+    let _ = run(&mut bus, 3);
+    assert_eq!(probe.borrow().polls, 2);
+}
+
+#[test]
+fn held_outputs_look_the_same_whether_the_cycle_was_polled_or_skipped() {
+    let held = BusAssertions {
+        interrupt_assertion: 0x2,
+        ..BusAssertions::default()
+    };
+    let trace = |force_eager: bool| {
+        let probe = Rc::new(RefCell::new(Probe {
+            held,
+            ..Probe::lazy()
+        }));
+        let mut bus = setup(vec![idle_on(ELSEWHERE); 6], &probe);
+        bus.set_force_eager(force_eager);
+        let interrupts: Vec<u8> = run(&mut bus, 6)
+            .iter()
+            .map(|response| response.interrupt_assertion)
+            .collect();
+        let polls = probe.borrow().polls;
+        (interrupts, polls)
+    };
+    let (eager, eager_polls) = trace(true);
+    let (lazy, lazy_polls) = trace(false);
+    // Every clock, including the first, which is a polled one.
+    assert_eq!(eager, vec![0x2; 6]);
+    assert_eq!(lazy, eager);
+    assert_eq!(eager_polls, 6);
+    assert_eq!(lazy_polls, 1);
+}
+
+#[test]
+fn the_reset_pin_reaches_a_device_that_is_not_due() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut script = vec![idle_on(ELSEWHERE); 3];
+    script.push(BusAssertions {
+        reset_devices_on_bus: true,
+        ..BusAssertions::default()
+    });
+    let mut bus = setup(script, &probe);
+    let _ = run(&mut bus, 3);
+    assert_eq!(probe.borrow().polls, 1);
+    let _ = run(&mut bus, 1);
+    assert_eq!(probe.borrow().polls, 2);
+}
+
+#[test]
+fn forcing_eager_polls_every_cycle_whatever_the_device_says() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 10], &probe);
+    bus.set_force_eager(true);
+    let _ = run(&mut bus, 10);
+    assert_eq!(probe.borrow().polls, 10);
+}
+
+#[test]
+fn a_lazy_device_with_the_default_schedule_is_polled_every_cycle() {
+    let probe = Rc::new(RefCell::new(Probe {
+        default_schedule: true,
+        ..Probe::lazy()
+    }));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 10], &probe);
+    let _ = run(&mut bus, 10);
+    assert_eq!(probe.borrow().polls, 10);
+    // It was polled on every cycle, so there were no gaps to catch up on.
+    assert!(probe.borrow().catch_ups.is_empty());
+}
+
+#[test]
+fn a_device_that_does_not_opt_in_is_polled_every_cycle_with_no_scheduling() {
+    let probe = Rc::new(RefCell::new(Probe::default()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 10], &probe);
+    let _ = run(&mut bus, 10);
+    let probe = probe.borrow();
+    assert_eq!(probe.polls, 10);
+    assert_eq!(probe.schedule_queries, 0);
+    assert!(probe.catch_ups.is_empty());
+}
