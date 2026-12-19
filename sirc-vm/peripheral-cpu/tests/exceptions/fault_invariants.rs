@@ -971,16 +971,13 @@ fn run_all(cases: &[Case]) {
     );
 }
 
-/// Violations of the manual's promise that are confirmed bugs (tracked in issue #660). Kept
-/// runnable but ignored so the suite stays green; remove the `#[ignore]` when the bug is fixed.
-fn known_violation_cases() -> Vec<Case> {
+/// Faults on the high word of the instruction fetch. The error is delivered one poll later, at
+/// the decode poll, and must still record the faulting instruction's own address (#660).
+fn instruction_fetch_cases() -> Vec<Case> {
     let add = imm(Instruction::AddImmediate, r(&RegisterName::R1), 0x00FA, &A);
     vec![
-        // #660: the high-word fetch completes at the decode poll, where `poll_internal` takes
-        // the "later phase" branch and reads the *previous* instruction's address from
-        // `decoded_instruction` instead of the unadvanced PC.
         case(
-            "#660: bus fault on instruction fetch (high word)",
+            "bus fault on instruction fetch (high word)",
             add.clone(),
             Faults::Bus,
             setup_plain,
@@ -993,7 +990,7 @@ fn known_violation_cases() -> Vec<Case> {
             check_nothing,
         ),
         case(
-            "#660: bus protection fault on instruction fetch (high word)",
+            "bus protection fault on instruction fetch (high word)",
             add,
             Faults::BusProtection,
             setup_plain,
@@ -1009,9 +1006,8 @@ fn known_violation_cases() -> Vec<Case> {
 }
 
 #[test]
-#[ignore = "#660: bus fault on the high instruction word records the previous instruction's address"]
-fn known_violations() {
-    run_all(&known_violation_cases());
+fn instruction_fetch_faults_record_the_faulting_instruction() {
+    run_all(&instruction_fetch_cases());
 }
 
 #[test]

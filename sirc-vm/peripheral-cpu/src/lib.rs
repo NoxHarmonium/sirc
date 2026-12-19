@@ -515,20 +515,23 @@ impl CpuPeripheral {
             }
 
             // An instruction-fetch bus error means the fetch itself is what's failing, so `pl`
-            // is still the faulting address. Any later phase means the error came from a bus
-            // request issued during this instruction's own execution (in practice only a
-            // `MemoryAccessExecutor` data read/write) -- by then `pl` has already been advanced
-            // to the next instruction, so recover this instruction's own fetch address instead.
-            let fault_pc = match phase {
-                ExecutionPhase::InstructionFetchLow | ExecutionPhase::InstructionFetchHigh => {
+            // is still the faulting address (the pending fault aborts decode, which is what
+            // advances it). Decide on the type of the request that completed, not on the phase
+            // of this poll: the error for the high-word fetch is delivered one poll later, in
+            // `InstructionDecode`. Any other request was issued during this instruction's own
+            // execution (in practice only a `MemoryAccessExecutor` data read/write) -- by then
+            // `pl` has already been advanced to the next instruction, so recover this
+            // instruction's own fetch address instead.
+            let fault_pc =
+                if fault_bus_assertions.bus_access_type == BusAccessType::InstructionFetch {
                     self.registers.get_full_pc_address()
-                }
-                _ => (
-                    self.processing_unit_executor.decoded_instruction.pc_h_,
-                    self.processing_unit_executor.decoded_instruction.pc_l_,
-                )
-                    .to_full_address(),
-            };
+                } else {
+                    (
+                        self.processing_unit_executor.decoded_instruction.pc_h_,
+                        self.processing_unit_executor.decoded_instruction.pc_l_,
+                    )
+                        .to_full_address()
+                };
 
             // TODO: Reduce number of mutable references in `CpuPeripheral` poll
             // category=Refactoring
