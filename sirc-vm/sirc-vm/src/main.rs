@@ -20,7 +20,7 @@ use log::{error, info, Level};
 
 use sirc_vm::debug_adapter::debug_map::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
-use sirc_vm::{run_vm, run_vm_debug, Vm};
+use sirc_vm::{run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
 use device_debug::new_debug_device;
 use device_ram::{
@@ -124,6 +124,8 @@ impl std::str::FromStr for OptionalHardware {
     }
 }
 
+// Command line flags are naturally a handful of independent booleans.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Parser, Debug, Clone)]
 #[clap(author, version, about, long_about = None)]
 pub struct Args {
@@ -145,6 +147,19 @@ pub struct Args {
 
     #[clap(short, long)]
     debug: bool,
+
+    /// Poll every device on every clock, ignoring what devices say about when they next need to
+    /// run. This is the reference behaviour that lazy polling has to reproduce.
+    #[clap(long, env = "SIRC_FORCE_EAGER")]
+    force_eager: bool,
+
+    /// Write one line per clock with the whole bus state, for comparing two runs.
+    #[clap(long, value_name = "FILE", env = "SIRC_TRACE_FILE")]
+    trace_file: Option<PathBuf>,
+
+    /// Write every pin in the trace instead of a hash of them. Large; for finding what differs.
+    #[clap(long, env = "SIRC_TRACE_FULL", requires = "trace_file")]
+    trace_full: bool,
 
     /// Comma-separated optional hardware to install (dma, math or none); defaults to none.
     #[arg(long, value_delimiter = ',')]
@@ -220,6 +235,13 @@ fn main() {
         run_vm_debug(&vm, dump_file, channels.vm);
         info!("Waiting on debugger thread...");
         debugger_join_handle.join().unwrap();
+    } else if let Some(trace_file) = &args.trace_file {
+        let detail = if args.trace_full {
+            TraceDetail::Full
+        } else {
+            TraceDetail::Hash
+        };
+        run_vm_traced(&vm, dump_file, trace_file, detail);
     } else {
         run_vm(&vm, dump_file);
     }
@@ -247,6 +269,7 @@ fn setup_vm(args: &Args) -> Vm {
     cpu_peripheral.reset();
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
+    bus_peripheral.set_force_eager(args.force_eager);
     let program_ram_device = new_ram_device_with_latency(2);
     let terminal_device = new_terminal_device(master_clock_freq);
     let debug_device = new_debug_device();
