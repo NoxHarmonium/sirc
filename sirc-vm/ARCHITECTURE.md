@@ -1,0 +1,154 @@
+# sirc-vm architecture
+
+How the simulator is built today, and where it is going. "Today" statements were checked against the code at the
+time of writing (December 2026, `main` at the merge of PR 534). "Direction" statements come from the roadmap epics
+(E0 to E13 in the GitHub Project) and may change; check them before relying on them.
+
+## Crates
+
+All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 everywhere except `libsirc` (2024).
+
+| Crate | Kind | Role |
+| --- | --- | --- |
+| `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
+| `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
+| `device-ram` | lib | RAM devices (standard, with latency, file-mapped) |
+| `device-video` | lib | The current video device (SIRCADA precursor), uses `minifb` for the window |
+| `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
+| `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
+| `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
+| `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
+| `libsirc` | cdylib/staticlib | C API (via cargo-c) for `sirc-tiledit` to print assembly data |
+
+Dependency direction: `peripheral-bus` knows nothing about the CPU. `peripheral-cpu` depends on the bus.
+Devices depend on the bus only. `sirc-vm` depends on everything. `toolchain` depends on `peripheral-cpu`
+(for instruction encodings) and `sirc-vm`.
+
+Direction: new crates for the audio device (`device-audio`), `sirc-umf` and `erence` (from the
+`claude/sircas-sfx-players` branch), a host `Frontend` crate, and a window-free core crate that builds for wasm32.
+
+## The simulation model
+
+### One poll per clock
+
+The whole machine advances by calling `BusPeripheral::poll_all(assertions)` once per clock
+(`peripheral-bus/src/lib.rs`). It:
+
+1. Polls the bus master (the CPU) with the bus state from the previous poll.
+2. Polls every mapped device with the master's output.
+3. Merges all the returned `BusAssertions` with `|` (`BitOr`), which becomes the bus state for the next poll.
+4. Raises `bus_error` if the CPU strobed and no device answered.
+
+`sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all`, paced to the video device's vsync rate by
+`utils/frame_reporter.rs`.
+
+### `BusAssertions`
+
+One struct holds every pin and simulator-only signal (`peripheral-bus/src/device.rs`): `address` (A0 to A23), `data`,
+`op` (BRW), `bus_access_strobe` (BAS), `bus_acknowledge` (BACK), `bus_error` (BERR), `bus_protection_error` (BPER),
+`bus_access_type` (BAT0 to BAT2), `interrupt_assertion`, reset, halt, trace, sync and PROT pins, plus
+simulator-only fields (`device_was_activated`, `exit_simulation`).
+
+- **Pins are named after the manuals' signals** and documented with the pin name.
+- **All signals are active high in the simulator** (true means asserted), whatever the electrical polarity.
+- **Adding a field means updating the `BitOr` impl.** The comment in it says so; forgetting makes the signal vanish.
+- Nothing stops a device asserting a master-only signal. This is deliberate, so conflicts can be simulated.
+
+### Devices
+
+```
+trait Device                      // peripheral-bus/src/device.rs
+    poll(&mut self, BusAssertions, selected: bool) -> BusAssertions
+    reset(), take_reset_request(), dump_diagnostic(), as_any()
+
+trait MemoryMapped                // read_address(u32) -> u16, write_address(u32, u16)
+trait MemoryMappedDevice: MemoryMapped + Device
+    perform_bus_io(...)           // the standard "if selected and BAS, read/write and ACK" step
+    read_raw_bytes / write_raw_bytes   // host-side shortcuts for loading and dumping, not hardware
+```
+
+A memory-mapped device implements `read_address` and `write_address`, calls `perform_bus_io` from `poll`, and
+does its own per-clock work in `poll`. See `device-debug` for the smallest real one and `device-ram` for a memory.
+Addresses passed to a device are **word offsets within its segment**, and data is 16 bits wide. The machine is
+big endian, and `read_raw_bytes` and `write_raw_bytes` convert between host bytes and words (`conversion.rs`).
+
+Constructors are free functions returning the concrete type: `new_ram_device_standard()`, `new_video_device(..)`.
+
+### The bus and address decoding
+
+`map_segment(label, address, size, writable, device)` pushes onto a `Vec<Segment>`; lookup is a linear scan
+(`get_segment_for_address`, issue 93). A write to a read-only segment raises BPER. `run_vm` setup is in
+`sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length[:file]:writable` for extra RAM and files.
+
+Today's map does **not** match the system manual (RAM at 0, terminal at `0x0A`, debug at `0x0B`, video at `0x0C`).
+Direction (E2): an 8-region decoder on A23 to A21 with 32 repeating segments per region, BERR for regions 6 and 7,
+wait states per region, boot overlay, and the debug and terminal devices moved to a `--dev-devices` region.
+
+### The CPU
+
+`CpuPeripheral` (`peripheral-cpu/src/lib.rs`) is the control unit. Each instruction takes **six phases**, one per
+`poll`; `phase` counts 0 to 5 and `advance_phase` moves it. At phase 0 the CU chooses who owns the slot
+(`SlotOwner`): a fetched processing-unit instruction, a queued exception-unit command, an automatic fault or
+interrupt, or an aborted vector fetch.
+
+- **Processing unit (coprocessor 0)** `coprocessors/processing_unit/`: `definitions.rs` (instruction types and
+  enums), `encoding.rs` (encode and decode between words and `InstructionData`), `execution.rs` (runs the stages),
+  `stages/` (`fetch_and_decode`, `execution_effective_address`, `alu`, `memory_access`, `write_back`; one executor
+  per file).
+- **Exception unit (coprocessor 1)** `coprocessors/exception_unit/`: faults, interrupts, vectors, RTE and the
+  link registers; same four-file split.
+- **Optional coprocessors (IDs 2 to 15)** `coprocessors/optional.rs` defines the plugin trait
+  (`start`, `step`, `complete_access`, `is_finished`, `reset`); `dma.rs` and `maths.rs` implement it. They share
+  the CU's phase clock and bus handling rather than polling the bus themselves. Selected with
+  `--optional-coprocessors` or `CpuConfig`.
+- **Registers** `registers.rs`: `Registers`, `RegisterName`, segmented addresses (24-bit physical, `FullAddress`).
+- Bus faults, protection faults, alignment and double faults all flow through `raise_fault`, with metadata
+  recorded in `FaultMetadataRegister`.
+- Hardware behaviour is documented in the code with the chapter of the manual that specifies it. Follow that.
+
+### Video (current)
+
+`device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and writes to a
+`minifb` window through a small `Window` trait (so tests use `MockWindow`). `tile_data.rs` and `types.rs` define
+formats with `modular-bitfield`. Tests use `insta` snapshots with PNGs. It follows the older design and does not
+match the SIRCADA manual (see the manual's `STATUS.md`). Reference code for sprites and isometric mode exists on
+the branch `claude/video-chip-reference-impl`.
+
+### Toolchain
+
+`toolchain/src`: `parsers/` (nom, with `opcodes/` one file per instruction family), `types/` (tokens), `data/`
+(object file and linker), `printers/` (token to text, also used by `libsirc`), `utils/` (error formatting with source
+spans). Binaries are `assembler` and `linker`. Programs are `.sasm` files, assembled to `.o`, linked to `.bin` with a
+segment offset.
+
+### Debugger
+
+`sirc-vm/src/debug_adapter/` implements the Debug Adapter Protocol server (`dap` crate) over TCP; `debugger.rs`
+and `debug_map.rs` map PCs to source lines using the linker's debug info. `vscode-sirc` is the client. The VM thread
+and the DAP thread share state through channels and a mutex.
+
+## How the pieces are tested
+
+- **Unit tests** inline in modules (`#[cfg(test)]`).
+- **Integration tests** in each crate's `tests/` with a `mod.rs`. CPU tests are in `peripheral-cpu/tests/`:
+  `instructions/` (property tests with `quickcheck`) and `exceptions/` (cycle-by-cycle bus expectations built with
+  `common.rs`, `run_expectations`). Bus devices in tests are `BusPeripheral` plus stub devices.
+- **Snapshot tests** with `insta` (YAML) in `toolchain` and `device-video`.
+- **Examples** in `examples/*/`: each has a Makefile with `all`, `run`, `debug` and `check`, where `check` diffs a
+  register dump (or hex dump) against an `expected` file. CI runs the list in `.github/workflows/sirc-vm.yml`.
+- **Benchmark** `sirc-vm/sirc-vm/benches/byte_sieve.rs` (criterion), notes in `performance-notes.md`.
+
+## Where it is going
+
+The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant intentions:
+
+1. **Lazy synchronisation (E3, issue 527).** Devices will not be polled every clock. A device is advanced to the
+   current cycle (`catch_up`) when the CPU accesses it, or at its next scheduled event, and reports when that
+   event is. The per-clock `poll` model above remains until the epic lands. New devices should keep their state
+   as a function of the cycle count, so converting them is easy.
+2. **Clock model (E2).** Master clock, CLKI (= master / 2), NTSC and PAL, CPU stepping one phase per CLKI.
+3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
+   (winit, pixels, cpal and gilrs), with a headless implementation for tests. `minifb` and `spin_sleep` go.
+4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
+5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
+   compile for `wasm32-unknown-unknown`. File-mapped RAM (`memmap`) and `spin_sleep` are on the way out.
