@@ -70,24 +70,24 @@ Two methods are added to `Device`, with defaults that reproduce today's behaviou
 ```rust
 /// Brings the device up to date with `now`, assuming nothing happened to it since it was last
 /// synchronised except the passing of time. Only called for cycles the device was not polled on.
-fn sync_to(&mut self, now: Cycle) {}
+fn catch_up_to(&mut self, now: Cycle) {}
 
 /// The next cycle at which this device must be polled even if it is not selected, or `None` if it
 /// will stay quiet until it is accessed. The default, `Some(now + 1)`, means "poll me every clock",
 /// so a device that implements neither method behaves exactly as before.
-fn next_event(&self, now: Cycle) -> Option<Cycle> { Some(now + 1) }
+fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> { Some(now + 1) }
 ```
 
-The default for `next_event` is what makes the migration safe. Nothing is lazy until a device opts in, and a device that
+The default for `next_event_cycle` is what makes the migration safe. Nothing is lazy until a device opts in, and a device that
 has not been converted keeps its per-clock behaviour with no change to the device or its tests.
 
-`poll` stays as it is. It handles one cycle with the real bus state. `sync_to` covers the cycles in between, which by
+`poll` stays as it is. It handles one cycle with the real bus state. `catch_up_to` covers the cycles in between, which by
 construction were idle for this device.
 
 A lazy device makes one promise: **in a cycle where it is not selected and not at an event, nothing on the bus can change
 its state, except RSTO, which the bus delivers to every device (see below).** The other broadcast pins (HALT, TRCE, SYNC,
 PROT, the address and data lines, other devices' acknowledge and error pins) are not seen by a lazy device unless it
-returns `Some(now + 1)` from `next_event` to ask for every cycle. A device that really does watch the bus, for example a
+returns `Some(now + 1)` from `next_event_cycle` to ask for every cycle. A device that really does watch the bus, for example a
 logic analyser or a bus monitor, asks for every cycle. Nothing planned for SIRCLE needs to.
 
 ### Outputs that persist
@@ -101,25 +101,25 @@ output exist today:
   device that is not polled does not return it.
 
 For levels, the device exposes `held_outputs(&self) -> BusAssertions`: the pins it holds high until its next event. The
-bus caches the value from each device's last `poll` or `sync_to` and ORs the cached values into every cycle it skips the
+bus caches the value from each device's last `poll` or `catch_up_to` and ORs the cached values into every cycle it skips the
 device. The cache is refreshed whenever the device runs, so a level changes only at an event or an access, which are
 exactly the points the device is run. The default is an empty `BusAssertions`.
 
 ### The bus loop
 
-Each segment carries `synced_to: Cycle` and `next_event: Option<Cycle>`. For cycle `t`:
+Each segment carries `caught_up_to: Cycle` and `next_event_cycle: Option<Cycle>`. For cycle `t`:
 
 1. Poll the CPU, as now. The reset-unit logic is unchanged.
-2. Decode the address once. For the selected segment, call `sync_to(t)` if `synced_to < t`, then `poll(master, true)`, then
-   set `synced_to = t + 1` and refresh `next_event` and the cached held outputs. This is where an access happens.
-3. For every other segment: if `next_event <= t`, do the same with `selected = false`. Otherwise skip it and OR in its
+2. Decode the address once. For the selected segment, call `catch_up_to(t)` if `caught_up_to < t`, then `poll(master, true)`, then
+   set `caught_up_to = t + 1` and refresh `next_event_cycle` and the cached held outputs. This is where an access happens.
+3. For every other segment: if `next_event_cycle <= t`, do the same with `selected = false`. Otherwise skip it and OR in its
    cached held outputs.
 4. If RSTO is in the master's output, treat every device as having an event this cycle, so every device is synchronised
    and polled with the reset pin visible.
 5. Merge, and raise BERR for an unmapped strobe, as now.
 
 Cost per cycle for an idle device: one comparison and one cached OR, which replaces a virtual call and a full
-`BusAssertions` return. The `next_event` scan is linear, because SIRCLE has fewer than ten devices. A heap would not pay
+`BusAssertions` return. The `next_event_cycle` scan is linear, because SIRCLE has fewer than ten devices. A heap would not pay
 for itself; revisit if that stops being true.
 
 ### Bus errors and `device_was_activated`
@@ -135,18 +135,18 @@ acknowledged. RAM with a wait state therefore behaves exactly as it does now. On
 ### Interrupts
 
 An interrupt raised by a device is an event. A device that will raise one at a known cycle (a timer, vsync, a serial
-transmit finishing) returns that cycle from `next_event` and asserts the line from `poll` at that cycle. A device that
+transmit finishing) returns that cycle from `next_event_cycle` and asserts the line from `poll` at that cycle. A device that
 raises one in response to an access does so from the `poll` of that access. The CPU samples the interrupt pins on every
 poll, as it does today, so Level 5 edge detection is unchanged.
 
 ### Accurate mode, and devices that watch the bus
 
 A device that needs to see traffic not addressed to it (a bus monitor, a logic analyser, or in a future general purpose
-machine a device that snoops) returns `next_event = now + 1` and is polled every clock with the full bus state. The cost
+machine a device that snoops) returns `next_event_cycle = now + 1` and is polled every clock with the full bus state. The cost
 lands on that device alone. Separately, the bus has a switch that polls every device every clock; the equivalence test
 needs it, so a global "accurate mode" costs nothing extra to provide.
 
-A snooping device also blocks the CPU shortcuts below. They only run up to the earliest `next_event`, so a device that
+A snooping device also blocks the CPU shortcuts below. They only run up to the earliest `next_event_cycle`, so a device that
 asks for every cycle caps them at one cycle, and they are off whenever per-cycle tracing is on. This is deliberate:
 tracing and snooping are the cases that need every cycle on the bus, so they take the slow path.
 
@@ -180,7 +180,7 @@ for that access is not produced. A whole instruction can be fetched in one call 
 is. Devices with side effects, protection or events (MMIO, the debug device, anything that is not plain RAM) do not offer
 it and are always reached through the bus.
 
-**Run-ahead.** Every device's next event is known in advance (`next_event`). The CPU may therefore run several clocks in
+**Run-ahead.** Every device's next event is known in advance (`next_event_cycle`). The CPU may therefore run several clocks in
 one call, up to the earliest deadline, without polling the bus: while the CPU is stalled on a wait state, through phases
 that do not touch memory, and through accesses that use the fast path. This is not speculation and needs no rewind,
 because nothing unknown can interrupt it: device events are the deadlines, and host events (the debugger, input) are
@@ -219,9 +219,9 @@ up the next time it is polled.
 ### The debugger
 
 The debug adapter reads and writes device state through the host paths `read_address`, `write_address` and the register
-dump. Each of those first calls `BusPeripheral::sync_all()`, which runs `sync_to(now)` on every lazy device, so a read
+dump. Each of those first calls `BusPeripheral::catch_up_all()`, which runs `catch_up_to(now)` on every lazy device, so a read
 shows the state the hardware would have at this cycle and not at its last event. Pausing and single-stepping call it
-once per stop. Breakpoints and stepping are CPU-driven, so they are unaffected. Host writes also refresh `next_event`,
+once per stop. Breakpoints and stepping are CPU-driven, so they are unaffected. Host writes also refresh `next_event_cycle`,
 because a register write can start a timer.
 
 ## How equivalence is checked
@@ -231,31 +231,31 @@ Two checks, because they fail in different ways.
 1. **Whole-system trace (E3.6).** A bus option forces every device to be polled each cycle (the eager path), and a trace
    records, per cycle, the CPU's output and the merged bus state. Every example is run both ways and the traces are
    compared cycle for cycle. This catches a device that skips a cycle it should not have.
-2. **Per-device property test.** For a device with a `sync_to`, drive a random access trace into one copy by polling idle
-   cycles one at a time, and into another with `sync_to` for the gaps. The state and every later response must match. This
-   catches a closed-form `sync_to` that disagrees with the per-clock logic it replaced.
+2. **Per-device property test.** For a device with a `catch_up_to`, drive a random access trace into one copy by polling idle
+   cycles one at a time, and into another with `catch_up_to` for the gaps. The state and every later response must match. This
+   catches a closed-form `catch_up_to` that disagrees with the per-clock logic it replaced.
 
 The prototype above passed the whole test suite and every example check without either, which is good evidence for RAM and
 the debug device. It is not enough for devices with real timers, which is why both checks are in the plan.
 
 ## Migration plan
 
-The default `next_event` keeps every step small and behaviour-neutral until a device opts in.
+The default `next_event_cycle` keeps every step small and behaviour-neutral until a device opts in.
 
 | Issue | Step | Behaviour change |
 | --- | --- | --- |
-| E3.2 #577 | `Cycle`, the counter, `sync_to`, `next_event`, `held_outputs` with eager defaults | None |
-| E3.3 #578 | Per-segment `synced_to` and `next_event`, the bus loop above, the eager-path switch | None while every device keeps the default |
+| E3.2 #577 | `Cycle`, the counter, `catch_up_to`, `next_event_cycle`, `held_outputs` with eager defaults | None |
+| E3.3 #578 | Per-segment `caught_up_to` and `next_event_cycle`, the bus loop above, the eager-path switch | None while every device keeps the default |
 | E3.4 #579 | Profile the CPU poll. If it justifies it: fast memory path and run-ahead | None, checked by E3.6 |
 | E3.5 #580 | RAM, debug, reset unit and DMA converted | None, checked by the tests below |
 | E3.6 #581 | Trace equivalence test and the per-device property test | Tests only |
-| E3.7 #582 | `sync_all` in the debugger paths | Debug views only |
+| E3.7 #582 | `catch_up_all` in the debugger paths | Debug views only |
 | E3.8 #583 | Re-run `benches/full_system.rs`, record the result, close #527 | None |
 | E3.9 #584 | Remove the eager path once SIRCADA, SIRCAS and SIRCULAR are written lazy-first | Removes code |
 
 Two notes on ordering. E3.6 lands before E3.5 (the owner has agreed), so each conversion is checked as it is made. The
 issue order is not a dependency order. And DMA is part of the CPU, not a bus device: it uses the CPU's bus slots and is unaffected apart from
-needing `sync_to` on the devices it touches, which the selected-device path already does.
+needing `catch_up_to` on the devices it touches, which the selected-device path already does.
 
 The legacy video device is not converted. Its per-clock renderer is a prototype that SIRCADA (E4) replaces, and a closed
 form for it would be thrown away.
