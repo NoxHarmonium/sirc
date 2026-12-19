@@ -179,6 +179,9 @@ pub struct CpuPeripheral {
     // Last sampled Level 5 pin value, retained across reset. Sampling is
     // disabled during reset; only a later observed 0->1 transition queues L5.
     l5_interrupt_pin_previously_asserted: bool,
+    // Whether BERR or BPER was asserted at the previous poll. A device may hold the line for
+    // several cycles after the access it failed, and only the first of those cycles is a fault.
+    bus_fault_pins_previously_asserted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -317,6 +320,7 @@ pub fn new_cpu_peripheral() -> CpuPeripheral {
         is_halted: false,
         reset_state: CpuResetState::Running,
         l5_interrupt_pin_previously_asserted: false,
+        bus_fault_pins_previously_asserted: false,
     }
 }
 
@@ -401,6 +405,15 @@ impl CpuPeripheral {
             self.raise_hardware_interrupt(bus_assertions.interrupt_assertion);
         }
 
+        // BERR and BPER are edge triggered for faults. A fault is raised when one of them
+        // completes a request, or when the line rises. A line merely held from the previous poll
+        // is ignored, so a device that is slow to release it cannot cause a second fault.
+        let bus_fault_pins_asserted =
+            bus_assertions.bus_error || bus_assertions.bus_protection_error;
+        let bus_fault_pins_rose =
+            bus_fault_pins_asserted && !self.bus_fault_pins_previously_asserted;
+        self.bus_fault_pins_previously_asserted = bus_fault_pins_asserted;
+
         // If we have a pending bus request, stall until the device acknowledges (or errors).
         // Bus errors and protection errors also release the stall so fault handling can proceed.
         let mut completed_bus_request = if let Some(pending_request) = self.pending_bus_request {
@@ -418,11 +431,7 @@ impl CpuPeripheral {
         } else {
             None
         };
-
-        // BERR and BPER report that a requested read or write was unsuccessful, so they only mean
-        // something against the request this poll completed. A device may keep them asserted for
-        // several cycles after the access that faulted; those extra cycles are not new faults.
-        let bus_request_completed = completed_bus_request.is_some();
+        let bus_fault_is_new = completed_bus_request.is_some() || bus_fault_pins_rose;
 
         let phase: ExecutionPhase =
             FromPrimitive::from_u8(self.phase).expect("Expected phase to be between 0-5");
@@ -502,7 +511,7 @@ impl CpuPeripheral {
             });
 
         if let Some(bus_fault) = Self::fault_from_bus_assertions(fault_bus_assertions)
-            .filter(|_| bus_request_completed && !optional_completion)
+            .filter(|_| bus_fault_is_new && !optional_completion)
         {
             if self.slot_owner == SlotOwner::CsrCommand {
                 self.clear_coprocessor_select_register();
