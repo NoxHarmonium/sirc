@@ -1,4 +1,4 @@
-use super::support::{Machine, DMAR, DMAT, DMAW, FAULT_METADATA_LINK};
+use super::support::{dma_cycles, Machine, DMAR, DMAT, DMAW, FAULT_METADATA_LINK};
 use peripheral_bus::device::{BusAccessType, BusAssertions, BusOperation};
 use peripheral_cpu::coprocessors::exception_unit::definitions::Faults;
 
@@ -22,7 +22,11 @@ fn request_at(m: &mut Machine, index: usize) -> BusAssertions {
 fn every_wait_holds_outputs_and_progress_and_adds_one_cycle_without_slot_rounding() {
     for command in [(DMAR | 5), (DMAW | 5), (DMAT | 8)] {
         let accesses = if command == (DMAT | 8) { 16 } else { 5 };
-        let baseline = if command == (DMAT | 8) { 24 } else { 12 };
+        let baseline = if command == (DMAT | 8) {
+            dma_cycles(DMAT, 8)
+        } else {
+            dma_cycles(DMAR, 5)
+        };
         for index in [0, accesses / 2, accesses - 1] {
             for waits in [1, 2] {
                 let mut m = Machine::new(command, false);
