@@ -148,7 +148,7 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
 1. **Lazy synchronisation (E3, issue 527).** Devices will not be polled every clock. A device is advanced to the
    current cycle (`catch_up`) when the CPU accesses it, or at its next scheduled event, and reports when that
    event is. The per-clock `poll` model above remains until the epic lands. New devices should keep their state
-   as a function of the cycle count, so converting them is easy.
+   as a function of the cycle count, so converting them is easy. The design is in [design/lazy-synchronisation.md](design/lazy-synchronisation.md).
 2. **Clock model (E2).** Master clock, CLKI (= master / 2), NTSC and PAL, CPU stepping one phase per CLKI.
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
    (winit, pixels, cpal and gilrs), with a headless implementation for tests. `minifb` and `spin_sleep` go.
