@@ -269,7 +269,6 @@ Decided:
   above, which is per device and costs nothing for devices that do not use it.
 - **Run-ahead stays in E3 as E3.4.** It is still gated on profiling the CPU poll, and is dropped if the profile says it
   will not pay.
+- **Time unit: master clocks.**
 
-Still open:
-
-1. **Time unit.** Master clocks, with the reasoning above. The alternative is CPU clocks.
+Nothing is open.
