@@ -405,9 +405,11 @@ impl CpuPeripheral {
             self.raise_hardware_interrupt(bus_assertions.interrupt_assertion);
         }
 
-        // BERR and BPER are edge triggered for faults. A fault is raised when one of them
-        // completes a request, or when the line rises. A line merely held from the previous poll
-        // is ignored, so a device that is slow to release it cannot cause a second fault.
+        // BERR and BPER are edge triggered. Only a rising edge reports an error, whether it
+        // completes the request that is outstanding or arrives with no request outstanding. A line
+        // merely held from the previous poll is the earlier error still being released by a slow
+        // device: it neither raises a second fault nor ends the next request, so an acknowledged
+        // access (such as the first fault-vector read) completes normally.
         let bus_fault_pins_asserted =
             bus_assertions.bus_error || bus_assertions.bus_protection_error;
         let bus_fault_pins_rose =
@@ -417,9 +419,7 @@ impl CpuPeripheral {
         // If we have a pending bus request, stall until the device acknowledges (or errors).
         // Bus errors and protection errors also release the stall so fault handling can proceed.
         let mut completed_bus_request = if let Some(pending_request) = self.pending_bus_request {
-            let bus_access_complete = bus_assertions.bus_acknowledge
-                || bus_assertions.bus_error
-                || bus_assertions.bus_protection_error;
+            let bus_access_complete = bus_assertions.bus_acknowledge || bus_fault_pins_rose;
             if !bus_access_complete {
                 // Hold every output from the presented request, including SYNC.
                 // self.phase already points to the phase after this request.
@@ -431,7 +431,7 @@ impl CpuPeripheral {
         } else {
             None
         };
-        let bus_fault_is_new = completed_bus_request.is_some() || bus_fault_pins_rose;
+        let bus_fault_is_new = bus_fault_pins_rose;
 
         let phase: ExecutionPhase =
             FromPrimitive::from_u8(self.phase).expect("Expected phase to be between 0-5");
