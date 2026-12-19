@@ -13,7 +13,7 @@ use crate::exceptions::common::{
     run_idle_dispatch, run_return_from_exception,
 };
 
-use super::common::build_test_instruction;
+use super::common::{build_rete_instruction, build_test_instruction};
 
 pub fn build_software_exception_instruction() -> InstructionData {
     InstructionData::Immediate(ImmediateInstructionData {
@@ -142,6 +142,68 @@ fn test_software_exception_is_ignored_during_fault_handler() {
         ExceptionPriorities::Fault as u8,
         cpu_peripheral.eu_registers.current_exception_level
     );
+}
+
+#[test]
+fn test_software_exception_is_ignored_during_hardware_interrupt_handler() {
+    // The manual accepts a software exception only at exception level 0, whichever kind of
+    // handler is running: it is discarded, not queued and not turned into a fault.
+    let mut cpu_peripheral = new_cpu_peripheral();
+    let mut clocks = 0;
+
+    let software_exception: InstructionData = build_software_exception_instruction();
+    let test_instruction: InstructionData = build_test_instruction();
+    cpu_peripheral.eu_registers.current_exception_level =
+        ExceptionPriorities::LevelOneHardware as u8;
+
+    run_expectations(
+        &mut cpu_peripheral,
+        &expect_main_program_cycle_with_instruction(0x0000_0000, &software_exception),
+        &mut clocks,
+    );
+    run_idle_dispatch(&mut cpu_peripheral, &mut clocks);
+    run_expectations(
+        &mut cpu_peripheral,
+        &expect_main_program_cycle_with_instruction(0x0000_0002, &test_instruction),
+        &mut clocks,
+    );
+
+    assert_eq_hex!(0x0000_0004, cpu_peripheral.registers.get_full_pc_address());
+    assert_eq!(None, cpu_peripheral.eu_registers.pending_fault);
+    assert_eq!(
+        ExceptionPriorities::LevelOneHardware as u8,
+        cpu_peripheral.eu_registers.current_exception_level
+    );
+}
+
+#[test]
+fn test_rete_outside_a_handler_does_nothing() {
+    // RETE at exception level 0 is architecturally undefined. The simulator ignores it: no
+    // arithmetic overflow, no jump, and the level stays at 0.
+    let mut cpu_peripheral = new_cpu_peripheral();
+    let mut clocks = 0;
+
+    let rete: InstructionData = build_rete_instruction();
+    let test_instruction: InstructionData = build_test_instruction();
+
+    run_expectations(
+        &mut cpu_peripheral,
+        &expect_main_program_cycle_with_instruction(0x0000_0000, &rete),
+        &mut clocks,
+    );
+    run_idle_dispatch(&mut cpu_peripheral, &mut clocks);
+    run_expectations(
+        &mut cpu_peripheral,
+        &expect_main_program_cycle_with_instruction(0x0000_0002, &test_instruction),
+        &mut clocks,
+    );
+
+    assert_eq_hex!(0x0000_0004, cpu_peripheral.registers.get_full_pc_address());
+    assert_eq!(0, cpu_peripheral.eu_registers.current_exception_level);
+    assert!(!sr_bit_is_set(
+        StatusRegisterFields::ExceptionActive,
+        &cpu_peripheral.registers
+    ));
 }
 
 // TODO: Unit test software exception priorities

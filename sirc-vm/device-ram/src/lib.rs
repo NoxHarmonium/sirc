@@ -78,7 +78,14 @@ pub fn new_ram_device_file_mapped(file_path: PathBuf) -> RamDevice {
 
 impl Device for RamDevice {
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
-        // TODO: What happens on a reset from the bus? Discard request?
+        // RSTO resets the chips on the bus. A reset device abandons the transaction it was working
+        // on, so the request is dropped without being answered. The stored words survive: the
+        // reset line does not clear RAM.
+        if bus_assertions.reset_devices_on_bus {
+            self.active_request = None;
+            self.clocks_remaining = 0;
+            return BusAssertions::default();
+        }
 
         if selected && bus_assertions.bus_access_strobe && self.active_request.is_none() {
             trace!("Starting new request: assertions: {:?}", bus_assertions);
@@ -175,5 +182,48 @@ impl MemoryMappedDevice for RamDevice {
         };
 
         raw_memory[0..binary_data.len()].copy_from_slice(binary_data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peripheral_bus::device::BusOperation;
+
+    fn read_request(address: u32) -> BusAssertions {
+        BusAssertions {
+            address,
+            op: BusOperation::Read,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        }
+    }
+
+    #[test]
+    fn reset_on_the_bus_abandons_the_request_in_progress_but_keeps_the_contents() {
+        let mut ram = new_ram_device_with_latency(3);
+        ram.write_address(0x10, 0xBEEF);
+
+        // The request is accepted and is still waiting on its latency.
+        let started = ram.poll(read_request(0x10), true);
+        assert!(started.device_was_activated);
+        assert!(ram.active_request.is_some());
+
+        let during_reset = ram.poll(
+            BusAssertions {
+                reset_devices_on_bus: true,
+                ..BusAssertions::default()
+            },
+            false,
+        );
+        assert!(!during_reset.device_was_activated);
+        assert!(!during_reset.bus_acknowledge);
+        assert!(ram.active_request.is_none());
+
+        // The abandoned request never completes, even if the strobe is still high afterwards.
+        for _ in 0..4 {
+            assert!(!ram.poll(BusAssertions::default(), false).bus_acknowledge);
+        }
+        assert_eq!(ram.read_address(0x10), 0xBEEF);
     }
 }

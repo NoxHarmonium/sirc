@@ -319,8 +319,9 @@ fn handle_exception(
 
     // Store current PC in windowed link register and jump to vector
     if !accepts_exception_entry(current_exception_level, exception_level) {
-        // TODO: Should this just be done when selecting the pending EU event?
-        // Ignore lower priority exceptions
+        // Hardware interrupts and faults are filtered when the event is selected. This check
+        // is for software exceptions, which arrive as commands in the CSR and so cannot be
+        // filtered at selection; the manual says to discard them without fetching a vector.
         return;
     }
 
@@ -450,10 +451,17 @@ impl ExceptionUnitExecutor {
                         debug!("Setting waiting_for_exception flag. CPU will go into low power mode until an interrupt is triggered.");
                         eu_registers.waiting_for_exception = true;
                     }
+                    // RETE outside any handler is architecturally undefined (reference manual,
+                    // RETE entry), so the simulator does nothing rather than index a link
+                    // register that does not exist.
+                    ExceptionUnitOpCodes::ReturnFromException if current_exception_level == 0 => {
+                        debug!("RETE executed at exception level 0; ignored.");
+                    }
                     ExceptionUnitOpCodes::ReturnFromException => {
-                        // Store current windowed link register to PC and jump to vector
-                        // TODO: Is it safe to use the current_exception_level here? Could that be user editable? Does that matter?
-                        // TODO: Overflow error when current_exception_level is zero. What should actually happen on hardware if you try to RTE when you're not in an exception
+                        // Restore PC and SR from the link register of the current level. The level
+                        // is internal to the exception unit: only the saved return address and
+                        // status register can be edited (with ETTR), never the level, so it is
+                        // safe to index with it.
                         let ExceptionLinkRegister {
                             return_address,
                             return_status_register,
