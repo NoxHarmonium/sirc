@@ -131,10 +131,11 @@ manual says are present on every SIRC-1 model.
 ## Verification
 
 `make inspect` runs the program and hexdumps the start of `report_file.bin`.
-There is **deliberately no committed `expected.hex`** for this example --
-figuring out what the correct output *should* be from the manual (and your
-own arithmetic) is part of the exercise, not something to diff against. Once
-you're done, report what you expected at each stage above, what the
+The original exercise deliberately had no committed expected output: working out what the
+correct result should be from the manual (and your own arithmetic) was part of it. Now that the
+value is settled (`NOTES.md`, "CRC-16/XMODEM expected value"), `make check` compares the first
+ten bytes of the report file with `report_file.expected`, so CI can run this example.
+Once you're done, report what you expected at each stage above, what the
 simulator actually produced, and flag anything that didn't match (or
 anything the manual didn't give you enough information to be sure about) in
 `NOTES.md`.
