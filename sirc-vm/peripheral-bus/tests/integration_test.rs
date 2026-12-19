@@ -22,6 +22,7 @@ use std::{fs::OpenOptions, io::Write, path::Path};
 use peripheral_bus::{
     conversion::{bytes_to_words, words_to_bytes},
     device::new_stub_device,
+    device::{BusAssertions, Cycle, Device},
     memory_mapped_device::{new_stub_memory_mapped_device, MemoryMappedDevice},
     new_bus_peripheral,
 };
@@ -372,4 +373,24 @@ fn host_memory_helpers_ignore_tags_for_both_lookup_and_offset() {
     assert_eq!(bus.read_address(0xef12_3456), 0xcafe);
     bus.write_address(0x0012_3456, 0xbeef);
     assert_eq!(bus.read_address(0xab12_3456), 0xbeef);
+}
+
+#[test]
+fn bus_counts_one_cycle_per_poll() {
+    let mut bus = new_bus_peripheral(Box::new(new_stub_device()));
+    assert_eq!(bus.cycle(), Cycle(0));
+    for expected in 1..=5 {
+        let _ = bus.poll_all(BusAssertions::default());
+        assert_eq!(bus.cycle(), Cycle(expected));
+    }
+}
+
+#[test]
+fn devices_are_polled_every_cycle_unless_they_opt_out() {
+    // The defaults are what keep every existing device on the eager path.
+    let device = new_stub_device();
+    let now = Cycle(40);
+    assert_eq!(device.next_event_cycle(now), Some(Cycle(41)));
+    assert!(!device.held_outputs().bus_error);
+    assert_eq!(Cycle(41) - now, 1);
 }
