@@ -109,9 +109,11 @@ fn criterion_benchmark(c: &mut Criterion) {
         let clocks = run_to_exit(&mut setup_bus(&program, devices));
         group.throughput(Throughput::Elements(clocks));
         group.bench_function(name, |b| {
-            b.iter_batched(
+            // The _ref variant drops the machine after the timer stops, so tearing down the
+            // devices is not counted.
+            b.iter_batched_ref(
                 || setup_bus(&program, devices),
-                |mut bus| black_box(run_to_exit(&mut bus)),
+                |bus| black_box(run_to_exit(bus)),
                 BatchSize::LargeInput,
             );
         });
