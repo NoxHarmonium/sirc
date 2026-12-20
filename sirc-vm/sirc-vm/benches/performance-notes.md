@@ -38,6 +38,48 @@ What the numbers say:
 
 When comparing after #527, run the same command on the same machine, and record the new figures here with the commit.
 
+## Where the time goes (E3.4, #579)
+
+Measured on 20 December 2026, on the byte-sieve program (96,103 clocks), with RAM, work RAM and the debug device on the
+bus, after devices became lazy (E3.5). Compare numbers within this section only.
+
+**What the CPU does each clock.** Classifying every clock by the merged bus output:
+
+| Clock | Share |
+| --- | --- |
+| No bus access: the CPU is running an internal phase (runs of 1, 2 or 4 clocks) | 47.1% |
+| A request is presented and not yet acknowledged (the first clock of a 2-clock program RAM access) | 25.0% |
+| A request is acknowledged: the access completes | 27.9% |
+
+**Where the time goes.** `sample` on the release benchmark binary (`full_system --bench --profile-time 25`), by time at
+the top of the stack:
+
+| Function | Share |
+| --- | --- |
+| `BusPeripheral::poll_all`, the loop itself (merging, the segment loop, bookkeeping inlined into it) | 39% |
+| `CpuPeripheral::poll` | 33% |
+| the processing unit's `Executor::step` | 17% |
+| `RamDevice::poll` | 5% |
+| `RamDevice::next_event_cycle`, `held_outputs` and the CPU's `take_reset_request` | 3.5% |
+
+**What the bus costs in total.** Driving the CPU and the same three devices directly, with no bus (no segment loop, no
+scheduling, no merging beyond OR-ing the outputs together), runs the same 96,103 clocks in 1.59 ms. Through the bus the same
+run takes 2.72 ms. The bus machinery is therefore about 42% of the run, and that is the most any scheme can take out while the
+CPU still runs every phase.
+
+**An upper bound for run-ahead.** A throwaway prototype returned the CPU's output straight away on any clock where the CPU
+makes no bus access and every device is idle, skipping the segment loop entirely. That is more than run-ahead could skip,
+because it still polls the CPU each clock. It ran in 2.72 ms against 2.80 to 2.84 ms for the plain bus in the same session,
+a saving of 3 to 4%, and was slower with the terminal and video on the bus (5.29 ms against 4.55 ms) because the check is
+paid on every clock and never pays back while a device is polled eagerly. The idle-clock segment loop is therefore cheap; the
+bus cost sits elsewhere, most likely on the access clocks and in the per-clock fixed work (the reset unit checks, the two
+dynamic calls into the CPU, the 17-field merge). The profile does not break `poll_all` down further. A line-level profile
+(samply or Instruments) is the next step if this is worth pursuing.
+
+How to repeat it: `cargo bench -p sirc_vm --bench full_system --no-run`, run the binary it names with
+`--bench --profile-time 25 "ram and debug"` and `sample <pid> 12 -file out.txt` from another terminal. The clock census
+and the no-bus loop were throwaway programs that drove `poll_all` and the devices directly.
+
 ## Speed Improvement Log
 
 ### 29th May 2024
