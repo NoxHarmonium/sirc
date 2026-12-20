@@ -76,7 +76,7 @@ fn setup_bus(program: &[u8], devices: DeviceSet) -> BusPeripheral {
     bus
 }
 
-/// Polls until the program asks the simulation to exit. Returns the master clocks it took.
+/// Polls until the program asks the simulation to exit. Returns the CLKI cycles it took.
 fn run_to_exit(bus: &mut BusPeripheral) -> u64 {
     let mut assertions = BusAssertions::default();
     let mut clocks = 0u64;

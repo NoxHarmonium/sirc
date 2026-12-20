@@ -31,7 +31,7 @@ impl Add<u64> for Cycle {
 
 impl Sub for Cycle {
     type Output = u64;
-    /// The number of master clocks from `rhs` to `self`. Panics if `rhs` is later.
+    /// The number of CLKI cycles from `rhs` to `self`. Panics if `rhs` is later.
     fn sub(self, rhs: Self) -> u64 {
         self.0 - rhs.0
     }
