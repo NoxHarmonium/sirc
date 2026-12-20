@@ -9,5 +9,6 @@ mod ldea_test;
 mod ldel_test;
 mod ljmp_test;
 mod load_test;
+mod memory_control_manual_test;
 mod protected_mode_test;
 mod store_test;
