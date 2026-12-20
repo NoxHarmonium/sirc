@@ -28,12 +28,13 @@ use device_ram::{
 };
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use peripheral_bus::clock::Region;
-use peripheral_bus::new_bus_peripheral;
 use peripheral_bus::timing::WORKING_MEMORY_CYCLES;
+use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
     new_cpu_peripheral_with_config, CpuConfig,
 };
+use sirc_vm::machine::{ExtraRam, Sircle};
 
 #[cfg(feature = "video")]
 use device_video::new_video_device;
@@ -104,6 +105,21 @@ struct SegmentArg {
     pub writeable: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum Machine {
+    Legacy,
+    Sircle,
+}
+
+impl std::fmt::Display for Machine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Legacy => "legacy",
+            Self::Sircle => "sircle",
+        })
+    }
+}
+
 // These are built-in hardware implementations, selected once at VM startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum OptionalHardware {
@@ -131,8 +147,31 @@ impl std::str::FromStr for OptionalHardware {
 #[derive(Parser, Debug, Clone)]
 #[clap(author, version, about, long_about = None)]
 pub struct Args {
+    /// The program, loaded at address 0 of the original memory map. Not used with `--machine sircle`,
+    /// which takes `--cartridge`.
     #[clap(short, long, value_parser, value_name = "FILE")]
-    program_file: PathBuf,
+    program_file: Option<PathBuf>,
+
+    /// The memory map: `legacy` (the original, which the examples still use) or `sircle`, the
+    /// console of the system manual (working memory in region 0, the system ROM in 1, the cartridge
+    /// in 2, a bus error in 6 and 7, and a boot overlay).
+    #[arg(long, default_value_t = Machine::Legacy, value_enum)]
+    machine: Machine,
+
+    /// The cartridge image (`--machine sircle`). While the boot overlay is set it answers in region
+    /// 0, which is where the reset vector is read from.
+    #[clap(long, value_parser, value_name = "FILE")]
+    cartridge: Option<PathBuf>,
+
+    /// The system ROM image (`--machine sircle`). It answers in region 0 instead of the cartridge
+    /// if there is none, and a write to it clears the boot overlay.
+    #[clap(long, value_parser, value_name = "FILE")]
+    rom: Option<PathBuf>,
+
+    /// Map the simulator's own devices, the terminal and the debug device, in region 7
+    /// (`--machine sircle`; the original map always has them).
+    #[clap(long)]
+    dev_devices: bool,
 
     #[clap(short, long, value_parser = segment_arg_parser)]
     segment: Vec<SegmentArg>,
@@ -235,7 +274,17 @@ fn main() {
     if args.debug {
         let channels = create_server_channels();
 
-        let program_debug_info = read_debug_map(args.program_file).unwrap();
+        let program_debug_info = debug_image_path(&args)
+            .and_then(|path| {
+                read_debug_map(path.clone()).map_err(|error| {
+                    format!("could not read debug info for {}: {error}", path.display())
+                })
+            })
+            .unwrap_or_else(|message| {
+                Args::command()
+                    .error(clap::error::ErrorKind::Io, message)
+                    .exit()
+            });
         let debugger_join_handle = thread::spawn(move || {
             let result = start_server(channels.debugger, &program_debug_info);
             if let Err(error) = result {
@@ -279,6 +328,18 @@ fn setup_vm(args: &Args) -> Vm {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
+    let vsync_frequency = match args.machine {
+        Machine::Legacy => map_legacy(args, &mut bus_peripheral),
+        Machine::Sircle => map_sircle(args, &mut bus_peripheral),
+    };
+
+    Vm {
+        bus_peripheral: RefCell::new(bus_peripheral),
+        vsync_frequency,
+    }
+}
+
+fn map_legacy(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     let program_ram_device = new_ram_device_with_latency(WORKING_MEMORY_CYCLES);
     let terminal_device = if args.preload_stdin {
         new_terminal_device_with_preloaded_stdin(args.region.clki_hz())
@@ -330,7 +391,15 @@ fn setup_vm(args: &Args) -> Vm {
     #[cfg(not(feature = "video"))]
     let vsync_frequency = 60f64;
 
-    bus_peripheral.load_binary_data_into_segment_from_file(PROGRAM_SEGMENT, &args.program_file);
+    let program_file = args.program_file.as_ref().unwrap_or_else(|| {
+        Args::command()
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "--program-file is required with --machine legacy",
+            )
+            .exit()
+    });
+    bus_peripheral.load_binary_data_into_segment_from_file(PROGRAM_SEGMENT, program_file);
 
     for segment in args.segment.clone() {
         if let Some(mapped_file) = segment.mapped_file {
@@ -354,10 +423,80 @@ fn setup_vm(args: &Args) -> Vm {
         }
     }
 
-    Vm {
-        bus_peripheral: RefCell::new(bus_peripheral),
-        vsync_frequency,
+    vsync_frequency
+}
+
+/// The image whose debug info (`<image>.dbg`) the debugger uses: the program of the original map,
+/// or the cartridge of SIRCLE, or the ROM if it boots from that alone.
+fn debug_image_path(args: &Args) -> Result<PathBuf, String> {
+    match args.machine {
+        Machine::Legacy => args.program_file.clone(),
+        Machine::Sircle => args.cartridge.clone().or_else(|| args.rom.clone()),
     }
+    .ok_or_else(|| "--debug needs a program to read debug info from".to_string())
+}
+
+fn read_image(path: &PathBuf) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|error| {
+        Args::command()
+            .error(
+                clap::error::ErrorKind::Io,
+                format!("could not read {}: {error}", path.display()),
+            )
+            .exit()
+    })
+}
+
+/// SIRCLE's address map (see `sirc_vm::machine`), with what the command line asks for in it.
+fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
+    let region = args.region;
+    let mut machine = Sircle {
+        rom: args.rom.as_ref().map(read_image),
+        cartridge: args.cartridge.as_ref().map(read_image),
+        ..Sircle::default()
+    };
+    if args.dev_devices {
+        machine.terminal = Some(if args.preload_stdin {
+            Box::new(new_terminal_device_with_preloaded_stdin(region.clki_hz()))
+        } else {
+            Box::new(new_terminal_device(region.clki_hz()))
+        });
+        machine.debug = Some(Box::new(new_debug_device()));
+    }
+    for segment in &args.segment {
+        if segment.mapped_file.is_some() {
+            Args::command()
+                .error(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "--segment with a mapped file is only for --machine legacy",
+                )
+                .exit();
+        }
+        machine.extra_ram.push(ExtraRam {
+            label: segment.label.clone(),
+            address: segment.offset,
+            size: segment.length,
+            writable: segment.writeable,
+        });
+    }
+    #[cfg(feature = "video")]
+    let vsync_frequency = if args.enable_video {
+        let video_device = new_video_device(region);
+        let vsync_frequency = video_device.vsync_frequency;
+        machine.video = Some(Box::new(video_device));
+        vsync_frequency
+    } else {
+        60f64
+    };
+    #[cfg(not(feature = "video"))]
+    let vsync_frequency = 60f64;
+
+    if let Err(message) = machine.map_onto(bus_peripheral) {
+        Args::command()
+            .error(clap::error::ErrorKind::InvalidValue, message)
+            .exit();
+    }
+    vsync_frequency
 }
 
 #[cfg(test)]
@@ -371,6 +510,57 @@ mod hardware_tests {
                 .chain(selection.iter().copied()),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_sircle_machine_takes_a_cartridge_and_a_rom_instead_of_a_program_file() {
+        let args = Args::try_parse_from([
+            "sirc-vm",
+            "--machine",
+            "sircle",
+            "--cartridge",
+            "game.bin",
+            "--rom",
+            "rom.bin",
+            "--dev-devices",
+        ])
+        .unwrap();
+        assert_eq!(args.machine, Machine::Sircle);
+        assert_eq!(args.cartridge, Some(PathBuf::from("game.bin")));
+        assert_eq!(args.rom, Some(PathBuf::from("rom.bin")));
+        assert!(args.dev_devices);
+        assert!(args.program_file.is_none());
+    }
+
+    #[test]
+    fn the_debugger_reads_the_info_of_the_image_the_machine_boots() {
+        let path = |arguments: &[&str]| {
+            debug_image_path(
+                &Args::try_parse_from(std::iter::once("sirc-vm").chain(arguments.iter().copied()))
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            path(&["--program-file", "p.bin"]),
+            Ok(PathBuf::from("p.bin"))
+        );
+        let sircle = ["--machine", "sircle"];
+        assert_eq!(
+            path(&[&sircle[..], &["--cartridge", "c.bin", "--rom", "r.bin"]].concat()),
+            Ok(PathBuf::from("c.bin"))
+        );
+        assert_eq!(
+            path(&[&sircle[..], &["--rom", "r.bin"]].concat()),
+            Ok(PathBuf::from("r.bin"))
+        );
+        assert!(path(&sircle).is_err());
+        assert!(path(&[]).is_err());
+    }
+
+    #[test]
+    fn the_original_map_is_the_default() {
+        assert_eq!(parse(&[]).machine, Machine::Legacy);
+        assert!(Args::try_parse_from(["sirc-vm", "--machine", "snes"]).is_err());
     }
 
     #[test]

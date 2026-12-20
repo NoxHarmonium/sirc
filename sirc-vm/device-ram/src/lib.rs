@@ -26,6 +26,8 @@ pub struct RamDevice {
     pub mem_cell: RefCell<SegmentMemCell>,
     /// How many clock cycles a bus access takes (1 = respond immediately, 2+ = wait states).
     access_latency_clocks: u32,
+    /// A ROM answers a write like a read, after the same wait, but keeps what it holds.
+    read_only: bool,
     /// Saved bus assertions from when the current operation started. `Some` means an operation
     /// is in progress and the countdown runs every poll regardless of external bus state.
     active_request: Option<BusAssertions>,
@@ -46,8 +48,23 @@ pub fn new_ram_device_with_latency(access_latency_clocks: u32) -> RamDevice {
     RamDevice {
         mem_cell: RefCell::new(SegmentMemCell::RawMemory(Box::new([0; (0xFFFF * 2) + 2]))),
         access_latency_clocks,
+        read_only: false,
         active_request: None,
         clocks_remaining: 0,
+    }
+}
+
+/// A read-only memory, for the system ROM and a cartridge. It answers every cycle like a RAM
+/// with the same latency, but a write is acknowledged and ignored, as the system manual has the
+/// ROM do (a write to its region is what clears the boot overlay). Load it with the host loader.
+///
+/// # Panics
+/// Will panic if the latency is 0.
+#[must_use]
+pub fn new_rom_device_with_latency(access_latency_clocks: u32) -> RamDevice {
+    RamDevice {
+        read_only: true,
+        ..new_ram_device_with_latency(access_latency_clocks)
     }
 }
 
@@ -71,6 +88,7 @@ pub fn new_ram_device_file_mapped(file_path: PathBuf) -> RamDevice {
     RamDevice {
         mem_cell: RefCell::new(SegmentMemCell::FileMapped(Box::new(file), Box::new(mmap))),
         access_latency_clocks: 1,
+        read_only: false,
         active_request: None,
         clocks_remaining: 0,
     }
@@ -108,6 +126,14 @@ impl Device for RamDevice {
                 trace!("clocks_remaining == 0, finishing request...");
 
                 self.active_request = None;
+                if self.read_only && matches!(saved.op, peripheral_bus::device::BusOperation::Write)
+                {
+                    return BusAssertions {
+                        bus_acknowledge: true,
+                        device_was_activated: true,
+                        ..BusAssertions::default()
+                    };
+                }
                 return self.perform_bus_io(saved, true);
             } else {
                 self.clocks_remaining -= 1;
@@ -240,5 +266,55 @@ mod tests {
             assert!(!ram.poll(BusAssertions::default(), false).bus_acknowledge);
         }
         assert_eq!(ram.read_address(0x10), 0xBEEF);
+    }
+
+    fn write_request(address: u32, data: u16) -> BusAssertions {
+        BusAssertions {
+            address,
+            data,
+            op: BusOperation::Write,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        }
+    }
+
+    /// Runs a request to its answer and returns the polls it took.
+    fn polls_to_answer(device: &mut RamDevice, request: BusAssertions) -> (usize, BusAssertions) {
+        let mut response = device.poll(request, true);
+        let mut polls = 1;
+        while !response.bus_acknowledge {
+            response = device.poll(request, true);
+            polls += 1;
+            assert!(polls < 20, "no answer");
+        }
+        (polls, response)
+    }
+
+    #[test]
+    fn a_rom_reads_like_a_ram_with_the_same_wait_states() {
+        for latency in [1, 2, 3] {
+            let mut rom = new_rom_device_with_latency(latency);
+            rom.write_raw_bytes(&[0x12, 0x34]);
+            let (polls, response) = polls_to_answer(&mut rom, read_request(0));
+            assert_eq!(polls, latency as usize);
+            assert_eq!(response.data, 0x1234);
+        }
+    }
+
+    #[test]
+    fn a_rom_acknowledges_a_write_after_the_same_wait_and_keeps_what_it_holds() {
+        let mut rom = new_rom_device_with_latency(3);
+        rom.write_raw_bytes(&[0x12, 0x34]);
+        let (polls, response) = polls_to_answer(&mut rom, write_request(0, 0xFFFF));
+        assert_eq!(polls, 3);
+        assert!(response.device_was_activated);
+        assert_eq!(rom.read_address(0), 0x1234);
+    }
+
+    #[test]
+    fn a_ram_stores_a_write() {
+        let mut ram = new_ram_device_with_latency(2);
+        let _ = polls_to_answer(&mut ram, write_request(4, 0xBEEF));
+        assert_eq!(ram.read_address(4), 0xBEEF);
     }
 }
