@@ -10,6 +10,9 @@ use std::{fmt, str::FromStr};
 /// CLKI cycles in one video line, in both regions.
 pub const CYCLES_PER_LINE: u32 = 682;
 
+/// Lines of picture in a frame, in both regions. The rest of the lines are vertical blanking.
+pub const VISIBLE_LINES: u16 = 224;
+
 /// The television standard of the console, which fixes the oscillator and the number of lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Region {
@@ -47,6 +50,12 @@ impl Region {
     #[must_use]
     pub const fn cycles_per_frame(self) -> u32 {
         CYCLES_PER_LINE * self.lines_per_frame() as u32
+    }
+
+    /// CLKI cycles of vertical blanking in one frame.
+    #[must_use]
+    pub const fn vertical_blanking_cycles(self) -> u32 {
+        CYCLES_PER_LINE * (self.lines_per_frame() - VISIBLE_LINES) as u32
     }
 
     /// Frames per second, to the precision of the oscillator.
