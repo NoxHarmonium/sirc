@@ -93,6 +93,16 @@ impl Segment {
         }
     }
 
+    /// How many words a binary may be loaded into the segment. A segment mapped with `map_segment`
+    /// has always taken `size + 1` (its `size` is the last offset), a region takes its whole 65,536.
+    fn load_capacity_words(&self) -> u32 {
+        if self.region.is_some() {
+            self.size
+        } else {
+            self.size + 1
+        }
+    }
+
     /// The word offset in the device that `address` selects.
     fn offset_of(&self, address: u32) -> u32 {
         if self.region.is_some() {
@@ -192,19 +202,12 @@ impl BusPeripheral {
         assert!(
             !self.segments.iter().any(|s| {
                 let start = s.address & ADDRESS_MASK;
-                start < end && start + s.size >= first
+                start < end && start + s.size > first
             }),
             "Region {region} overlaps a segment that is already mapped"
         );
         self.regions[region] = Some(self.segments.len());
-        self.push_segment(
-            label,
-            first,
-            SEGMENT_WORDS - 1,
-            writable,
-            Some(region),
-            device,
-        );
+        self.push_segment(label, first, SEGMENT_WORDS, writable, Some(region), device);
     }
 
     pub fn map_segment(
@@ -223,7 +226,7 @@ impl BusPeripheral {
                 .enumerate()
                 .any(|(region, device)| device.is_some()
                     && start < region_base(region + 1)
-                    && start + size >= region_base(region)),
+                    && start + size > region_base(region)),
             "Segment {label} overlaps a region that is already mapped"
         );
         self.push_segment(label, address, size, writable, None, device);
@@ -295,12 +298,12 @@ impl BusPeripheral {
                 // The load can change what the device does next, behind its cached schedule.
                 segment.catch_up(now);
                 segment.wake_at(now);
-                (segment.size, &mut segment.device)
+                (segment.load_capacity_words(), &mut segment.device)
             },
         );
 
         assert!(
-            binary_data.len() <= ((segment_size + 1) * 2) as usize,
+            binary_data.len() <= (segment_size * 2) as usize,
             "Loaded binary data is {} bytes long but segment has size of {} words",
             binary_data.len(),
             segment_size

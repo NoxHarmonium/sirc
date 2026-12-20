@@ -542,3 +542,65 @@ fn a_bus_cycle_in_any_segment_of_a_region_selects_the_device() {
         assert_eq!(master.seen, Some(0x4242), "address {address:#010x}");
     }
 }
+
+#[test]
+fn a_segment_may_end_exactly_where_a_region_starts() {
+    // Region 2 starts at 0x0040_0000, and a segment that ends there does not overlap it.
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_segment(
+        "before",
+        0x003F_0000,
+        0x1_0000,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.write_address(0x003F_FFFF, 1);
+    mem.write_address(0x0040_0000, 2);
+    assert_eq!(mem.read_address(0x003F_FFFF), 1);
+    assert_eq!(mem.read_address(0x0040_0000), 2);
+
+    // The other order, and a segment that starts where the region ends.
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.map_segment(
+        "before",
+        0x003F_0000,
+        0x1_0000,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.map_segment(
+        "after",
+        0x0060_0000,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+}
+
+#[test]
+fn a_region_dumps_and_loads_all_65536_words() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    // The last word, written through another segment of the region.
+    mem.write_address(0x005F_FFFF, 0xABCD);
+    let dump = mem.dump_segment("r");
+    assert_eq!(dump.len(), 0x1_0000 * 2);
+    assert_eq!(&dump[dump.len() - 2..], &[0xAB, 0xCD]);
+
+    // A binary of exactly that size loads, and the last word is the last two bytes.
+    let mut binary = vec![0_u8; 0x1_0000 * 2];
+    let end = binary.len();
+    binary[end - 2..].copy_from_slice(&[0x12, 0x34]);
+    mem.load_binary_data_into_segment("r", &binary);
+    assert_eq!(mem.read_address(0x0040_FFFF), 0x1234);
+}
+
+#[test]
+#[should_panic(expected = "Loaded binary data is 131074 bytes long")]
+fn a_region_does_not_load_more_than_its_segment() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.load_binary_data_into_segment("r", &vec![0_u8; 0x1_0000 * 2 + 2]);
+}
