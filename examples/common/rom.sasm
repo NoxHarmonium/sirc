@@ -1,0 +1,13 @@
+; A minimal system ROM for the examples, enough to be there. The real one is described in the SIRCLE
+; system manual ("The System ROM"): its start-up routine, logo, error screens and monitor are not
+; written yet. This one has a reset vector that sends the CPU to a routine that waits, which is
+; what the console does when no cartridge is fitted, and a region that answers (and ignores) the
+; write that clears the boot overlay.
+
+; The reset vector, used when there is no cartridge
+.ORG 0x0000
+.DQ @no_cartridge
+
+.ORG 0x0200
+:no_cartridge
+BRAN @no_cartridge

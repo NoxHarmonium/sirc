@@ -1,16 +1,16 @@
 ; Reserved space for 256x32 bit exception vectors
 
 .ORG 0x0000
-.DQ @init
+.DQ @boot
 
 .ORG 0x0200
 
-:init
+:main
 MOVI    r1, #0xCAFE
 MOVI    r3, #0xBEEF
 MOVI    r5, #0x000A
 
-MOVI    ah, #0x0008
+MOVI    ah, #0x0008   ; Mirrors working memory, which is a single 64K word segment
 MOVI    al, #0xAAF0
 
 STOR    (#0x000F, a), r1
@@ -31,10 +31,10 @@ LOAD    r4, (r5, a)
 ; r7 will store the test result
 MOVI r7, #0
 ; Use the stack address register pair to store fail address
-MOVI sh, #0x0
+MOVI sh, @fail.u
 MOVI sl, @fail
 ; Address register pair used as part of test
-MOVI ah, #0x0
+MOVI ah, @ljmp_register_offset.u
 MOVI al, #0x0
 
 BRAN #12            ; Step 1
@@ -131,7 +131,7 @@ LJSR s              ; FAIL!
 :finish
 MOVI r7, #0x0FAB
 
-MOVI sh, #0x0
+MOVI sh, @pass.u
 MOVI sl, @pass
 LJMP s
 
@@ -143,7 +143,7 @@ MOVI r7, #0xFA11
 :pass
 
 ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] ll, #1     ; request data; the address is in a, not l
 STOR (a), ll      ; memory[a] = 1; keep the checked GPR results intact

@@ -1,0 +1,39 @@
+; The start-up code every SIRCLE example shares: the part of the system ROM's start-up routine
+; (SIRCLE system manual, "The Start-Up Sequence") that an example needs, without the logo, the
+; cartridge check or the monitor.
+;
+; A cartridge points its reset vector (words 0 and 1) here. At reset the boot overlay is set and the
+; cartridge answers in region 0, so the CPU reads the vector from it. This routine:
+;
+;   1. writes a word to region 1, which clears the overlay, so working memory answers in region 0;
+;   2. copies the 512 words of the vector table from the cartridge (region 2) into working memory;
+;   3. leaves the registers as it found them (all clear), and branches to the program's `main`.
+;
+; The program is linked into the cartridge (`--segment-offset 0x400000`) and runs from there.
+; Link this file after the program, which defines `main`.
+
+.EQU $ROM_REGION_HIGH               #0x0020      ; Region 1, the system ROM: 0x20_0000
+.EQU $CARTRIDGE_REGION_HIGH         #0x0040      ; Region 2, the cartridge: 0x40_0000
+.EQU $VECTOR_TABLE_WORDS            #0x0200
+
+:boot
+; Any write to region 1 clears the overlay. The ROM itself ignores it.
+MOVI    ah, $ROM_REGION_HIGH
+STOR    (a), r1
+
+; Copy the vector table from the cartridge (a) into working memory (l, which is 0x00_0000).
+MOVI    ah, $CARTRIDGE_REGION_HIGH
+MOVI    r1, #0
+:copy_vector_table
+LOAD    r2, (r1, a)
+STOR    (r1, l), r2
+ADDI    r1, #1
+CMPI    r1, $VECTOR_TABLE_WORDS
+BRAN|<< @copy_vector_table
+
+; Leave the registers clear, as they were at reset.
+MOVI    ah, #0
+MOVI    r1, #0
+MOVI    r2, #0
+
+BRAN    @main
