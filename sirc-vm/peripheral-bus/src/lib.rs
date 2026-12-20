@@ -157,7 +157,7 @@ impl BusPeripheral {
         self.force_eager = force_eager;
     }
 
-    /// The cycle that the next call to `poll_all` will run: the number of master clocks that have
+    /// The cycle that the next call to `poll_all` will run: the number of CLKI cycles that have
     /// been run so far.
     #[must_use]
     pub const fn cycle(&self) -> Cycle {

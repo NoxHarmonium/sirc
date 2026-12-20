@@ -105,9 +105,11 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
         }
     };
 
-    // TODO: CPU should clock every n master clocks
-    // category=Hardware
-    // E.g. in the SNES the CPU ran 6 times slower than the master clock
+    // Every poll is one CLKI cycle, the only clock the chips see (the master clock is twice that and
+    // nothing in the machine runs from it), and the CPU does one phase per poll. An ordinary
+    // instruction with no bus waits is six polls; a wait state holds the phase for more polls, so
+    // the clock's cadence is fixed and an instruction's duration is not. There is no divider to
+    // model.
     start_loop(vm.vsync_frequency, execute);
 
     if let Some(register_dump_file) = register_dump_file {
