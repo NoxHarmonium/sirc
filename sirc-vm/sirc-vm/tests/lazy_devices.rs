@@ -76,7 +76,8 @@ fn script_cycle((kind, value): (u8, u16)) -> BusAssertions {
     }
 }
 
-fn run(script: &[BusAssertions], force_eager: bool) -> Vec<String> {
+/// Runs the script on a bus, and returns the bus as well as what it looked like on every cycle.
+fn run_on_bus(script: &[BusAssertions], force_eager: bool) -> (BusPeripheral, Vec<String>) {
     let mut bus: BusPeripheral = new_bus_peripheral(Box::new(ScriptedMaster {
         script: script.to_vec(),
         next: 0,
@@ -85,22 +86,27 @@ fn run(script: &[BusAssertions], force_eager: bool) -> Vec<String> {
         "FAST_RAM",
         FAST_RAM,
         0xFFFF,
-        false,
+        true,
         Box::new(new_ram_device_standard()),
     );
     bus.map_segment(
         "SLOW_RAM",
         SLOW_RAM,
         0xFFFF,
-        false,
+        true,
         Box::new(new_ram_device_with_latency(4)),
     );
     bus.map_segment("DEBUG", DEBUG, 0xF, true, Box::new(new_debug_device()));
     bus.set_force_eager(force_eager);
-    script
+    let trace = script
         .iter()
         .map(|_| format!("{:?}", bus.poll_all(BusAssertions::default())))
-        .collect()
+        .collect();
+    (bus, trace)
+}
+
+fn run(script: &[BusAssertions], force_eager: bool) -> Vec<String> {
+    run_on_bus(script, force_eager).1
 }
 
 #[quickcheck]
@@ -126,4 +132,54 @@ fn a_ram_with_wait_states_finishes_its_request_when_nothing_else_is_selected() {
     assert!(lazy
         .iter()
         .any(|cycle| cycle.contains("bus_acknowledge: true")));
+}
+
+fn idle(cycles: usize) -> impl Iterator<Item = BusAssertions> {
+    std::iter::repeat_n(
+        BusAssertions {
+            address: ELSEWHERE,
+            ..BusAssertions::default()
+        },
+        cycles,
+    )
+}
+
+#[test]
+fn a_delayed_write_finishes_while_the_ram_is_not_selected_and_is_stored() {
+    let mut script = vec![access(SLOW_RAM + 3, BusOperation::Write, 0xBEEF)];
+    script.extend(idle(10));
+    let (mut eager_bus, eager) = run_on_bus(&script, true);
+    let (mut lazy_bus, lazy) = run_on_bus(&script, false);
+    assert_eq!(lazy, eager);
+    assert!(lazy
+        .iter()
+        .any(|cycle| cycle.contains("bus_acknowledge: true")));
+    assert_eq!(eager_bus.read_address(SLOW_RAM + 3), 0xBEEF);
+    assert_eq!(lazy_bus.read_address(SLOW_RAM + 3), 0xBEEF);
+}
+
+#[test]
+fn a_host_write_to_an_idle_debug_device_is_acted_on_next_clock() {
+    // The debug device has nothing to do, so the lazy bus stops polling it. The host then asks it
+    // to exit; the request must come out on the next clock even though the guest is elsewhere.
+    let run_with_host_write = |force_eager: bool| {
+        let mut bus = new_bus_peripheral(Box::new(ScriptedMaster {
+            script: idle(10).collect(),
+            next: 0,
+        }));
+        bus.map_segment("DEBUG", DEBUG, 0xF, true, Box::new(new_debug_device()));
+        bus.set_force_eager(force_eager);
+        (0..10)
+            .map(|clock| {
+                if clock == 5 {
+                    bus.write_address(DEBUG + 7, 1);
+                }
+                format!("{:?}", bus.poll_all(BusAssertions::default()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let eager = run_with_host_write(true);
+    let lazy = run_with_host_write(false);
+    assert_eq!(lazy, eager);
+    assert!(eager[5].contains("exit_simulation: true"));
 }
