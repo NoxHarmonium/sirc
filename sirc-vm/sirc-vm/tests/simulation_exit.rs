@@ -14,7 +14,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
 };
-use sirc_vm::{run_vm_traced, TraceDetail, Vm};
+use sirc_vm::{next_trace_path, run_vm_traced, TraceDetail, Vm};
 
 #[test]
 fn protected_mode_store_reaches_debug_exit_through_the_bus() {
@@ -143,4 +143,16 @@ fn a_hash_trace_has_the_same_clocks_and_changes_when_the_bus_changes() {
         .map(|l| l.split_once(' ').unwrap().1)
         .collect();
     assert!(distinct.len() > 3);
+}
+
+#[test]
+fn each_vm_start_gets_its_own_numbered_trace_file() {
+    let dir = tempfile::tempdir().unwrap();
+    // The directory does not have to exist yet.
+    let traces = dir.path().join("traces");
+    for expected in ["001.trace", "002.trace", "003.trace"] {
+        let path = next_trace_path(&traces);
+        assert_eq!(path.file_name().unwrap(), expected);
+        std::fs::write(path, "").unwrap();
+    }
 }

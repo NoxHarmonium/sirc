@@ -49,6 +49,24 @@ fn spawn_stdin_channel() -> Receiver<String> {
     rx
 }
 
+/// Reads all of stdin now and hands it over as if it had already arrived. A reader thread delivers
+/// input on whatever clock it happens to win the race for, so the same input can reach the program
+/// at different times from run to run. Reading it first makes the run repeatable, at the cost that
+/// stdin must end (it blocks until it does).
+fn preloaded_stdin_channel() -> Receiver<String> {
+    let (tx, rx) = mpsc::channel::<String>();
+    loop {
+        // The same reads as the background thread, so the bytes are identical either way.
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        tx.send(line).expect("the receiver is still held here");
+    }
+    // Dropping the sender closes the channel, which the device reads as end of input.
+    rx
+}
+
 #[derive(Default, Debug)]
 pub struct TerminalDeviceControlRegisters {
     baud: u16,
@@ -68,9 +86,23 @@ pub struct TerminalDevice {
     control_registers: TerminalDeviceControlRegisters,
 }
 
+/// A terminal that reads stdin as it arrives, on a background thread.
 #[must_use]
 pub fn new_terminal_device(master_clock_freq: u32) -> TerminalDevice {
-    let stdin_channel = spawn_stdin_channel();
+    new_terminal_device_with_input(master_clock_freq, spawn_stdin_channel())
+}
+
+/// A terminal whose input is all read before the first clock, so that a run is repeatable. Blocks
+/// until stdin reaches the end.
+#[must_use]
+pub fn new_terminal_device_with_preloaded_stdin(master_clock_freq: u32) -> TerminalDevice {
+    new_terminal_device_with_input(master_clock_freq, preloaded_stdin_channel())
+}
+
+fn new_terminal_device_with_input(
+    master_clock_freq: u32,
+    stdin_channel: Receiver<String>,
+) -> TerminalDevice {
     TerminalDevice {
         reading_finished: false,
         clock_counter: 0,

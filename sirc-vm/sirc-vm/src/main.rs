@@ -20,13 +20,13 @@ use log::{error, info, Level};
 
 use sirc_vm::debug_adapter::debug_map::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
-use sirc_vm::{run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
+use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
 use device_debug::new_debug_device;
 use device_ram::{
     new_ram_device_file_mapped, new_ram_device_standard, new_ram_device_with_latency,
 };
-use device_terminal::new_terminal_device;
+use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use peripheral_bus::new_bus_peripheral;
 use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
@@ -154,12 +154,17 @@ pub struct Args {
     force_eager: bool,
 
     /// Write one line per clock with the whole bus state, for comparing two runs.
-    #[clap(long, value_name = "FILE", env = "SIRC_TRACE_FILE")]
-    trace_file: Option<PathBuf>,
+    #[clap(long, value_name = "DIR", env = "SIRC_TRACE_DIR")]
+    trace_dir: Option<PathBuf>,
 
     /// Write every pin in the trace instead of a hash of them. Large; for finding what differs.
-    #[clap(long, env = "SIRC_TRACE_FULL", requires = "trace_file")]
+    #[clap(long, env = "SIRC_TRACE_FULL", requires = "trace_dir")]
     trace_full: bool,
+
+    /// Read all of stdin before the first clock, so that input arrives on the same clock every run.
+    /// Blocks until stdin ends.
+    #[clap(long, env = "SIRC_PRELOAD_STDIN")]
+    preload_stdin: bool,
 
     /// Comma-separated optional hardware to install (dma, math or none); defaults to none.
     #[arg(long, value_delimiter = ',')]
@@ -235,13 +240,13 @@ fn main() {
         run_vm_debug(&vm, dump_file, channels.vm);
         info!("Waiting on debugger thread...");
         debugger_join_handle.join().unwrap();
-    } else if let Some(trace_file) = &args.trace_file {
+    } else if let Some(trace_dir) = &args.trace_dir {
         let detail = if args.trace_full {
             TraceDetail::Full
         } else {
             TraceDetail::Hash
         };
-        run_vm_traced(&vm, dump_file, trace_file, detail);
+        run_vm_traced(&vm, dump_file, &next_trace_path(trace_dir), detail);
     } else {
         run_vm(&vm, dump_file);
     }
@@ -271,7 +276,11 @@ fn setup_vm(args: &Args) -> Vm {
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
     let program_ram_device = new_ram_device_with_latency(2);
-    let terminal_device = new_terminal_device(master_clock_freq);
+    let terminal_device = if args.preload_stdin {
+        new_terminal_device_with_preloaded_stdin(master_clock_freq)
+    } else {
+        new_terminal_device(master_clock_freq)
+    };
     let debug_device = new_debug_device();
 
     bus_peripheral.map_segment(

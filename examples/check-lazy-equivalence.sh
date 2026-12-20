@@ -6,6 +6,9 @@ IFS=$'\n\t'
 # normally, and compares the per-clock bus traces. They must be identical: lazy polling is only an
 # optimisation. See sirc-vm/design/lazy-synchronisation.md.
 #
+# An example's `make run` can start the VM more than once (one per hardware configuration, say).
+# Each start writes its own numbered trace, and the traces are compared in pairs.
+#
 # Usage: ./check-lazy-equivalence.sh [example ...]   (default: every example with a Makefile)
 
 cd "$(dirname "$0")"
@@ -19,21 +22,51 @@ else
     done
 fi
 
-TRACE_DIR="$(mktemp -d)"
-trap 'rm -rf "$TRACE_DIR"' EXIT
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
+# run_traced EXAMPLE TRACE_DIR [env args...]
+# SIRC_PRELOAD_STDIN makes terminal input arrive on the same clock every run, and stdin is closed
+# so that a recipe that does not pipe anything in gets end of input rather than waiting on a keyboard.
 run_traced() {
-    local example="$1" trace="$2" log="$3"
-    shift 3
-    if ! env "$@" SIRC_TRACE_FILE="$trace" make -C "$example" run >"$log" 2>&1; then
+    local example="$1" trace_dir="$2"
+    shift 2
+    mkdir -p "$trace_dir"
+    if ! env "$@" SIRC_PRELOAD_STDIN=true SIRC_TRACE_DIR="$trace_dir" make -C "$example" run \
+        >"$trace_dir.log" 2>&1 </dev/null; then
         echo "FAIL $example: 'make run' failed. Last lines of the log:"
-        tail -n 20 "$log"
+        tail -n 20 "$trace_dir.log"
         exit 1
     fi
-    if [ ! -s "$trace" ]; then
+    if [ -z "$(ls -A "$trace_dir")" ]; then
         echo "FAIL $example: the run wrote no trace"
         exit 1
     fi
+}
+
+# first_difference A B: prints the number of the first clock at which two traces differ, or nothing
+# if they are the same. A trace that is a strict prefix of the other differs at the clock after its
+# last one.
+first_difference() {
+    local a="$1" b="$2" report
+    if report="$(cmp "$a" "$b" 2>&1)"; then
+        return 0
+    fi
+    if [[ "$report" == *EOF* ]]; then
+        local lines_a lines_b
+        lines_a="$(wc -l <"$a" | tr -d ' ')"
+        lines_b="$(wc -l <"$b" | tr -d ' ')"
+        echo $(( (lines_a < lines_b ? lines_a : lines_b) + 1 ))
+    else
+        echo "$report" | sed -E 's/.*line ([0-9]+).*/\1/'
+    fi
+}
+
+# line_or_end FILE N: line N of FILE, or a note that the trace had already ended.
+line_or_end() {
+    local line
+    line="$(sed -n "${2}p" "$1")"
+    echo "${line:-<the trace ended before this clock>}"
 }
 
 for EXAMPLE in "${EXAMPLES[@]}"; do
@@ -41,20 +74,31 @@ for EXAMPLE in "${EXAMPLES[@]}"; do
         echo "skip $EXAMPLE (it does not run the VM)"
         continue
     fi
-    EAGER="$TRACE_DIR/$EXAMPLE.eager"
-    LAZY="$TRACE_DIR/$EXAMPLE.lazy"
-    run_traced "$EXAMPLE" "$EAGER" "$TRACE_DIR/$EXAMPLE.eager.log" SIRC_FORCE_EAGER=true
-    run_traced "$EXAMPLE" "$LAZY" "$TRACE_DIR/$EXAMPLE.lazy.log" -u SIRC_FORCE_EAGER
-    if cmp -s "$EAGER" "$LAZY"; then
-        echo "ok   $EXAMPLE ($(wc -l <"$EAGER" | tr -d ' ') clocks)"
-    else
-        # cmp exits non-zero because the files differ, which is what we are here to report.
-        LINE="$(cmp "$EAGER" "$LAZY" | sed -E 's/.*line ([0-9]+).*/\1/' || true)"
-        echo "FAIL $EXAMPLE: the traces first differ at clock $LINE. Running again with every pin written out..."
-        run_traced "$EXAMPLE" "$EAGER.full" "$TRACE_DIR/$EXAMPLE.eager.full.log" SIRC_FORCE_EAGER=true SIRC_TRACE_FULL=true
-        run_traced "$EXAMPLE" "$LAZY.full" "$TRACE_DIR/$EXAMPLE.lazy.full.log" -u SIRC_FORCE_EAGER SIRC_TRACE_FULL=true
-        echo "  eager: $(sed -n "${LINE}p" "$EAGER.full")"
-        echo "  lazy:  $(sed -n "${LINE}p" "$LAZY.full")"
+    EAGER="$WORK_DIR/$EXAMPLE.eager"
+    LAZY="$WORK_DIR/$EXAMPLE.lazy"
+    run_traced "$EXAMPLE" "$EAGER" SIRC_FORCE_EAGER=true
+    run_traced "$EXAMPLE" "$LAZY" -u SIRC_FORCE_EAGER
+
+    if [ "$(ls "$EAGER" | wc -l)" -ne "$(ls "$LAZY" | wc -l)" ]; then
+        echo "FAIL $EXAMPLE: the VM started $(ls "$EAGER" | wc -l | tr -d ' ') times when every device was polled and $(ls "$LAZY" | wc -l | tr -d ' ') times when not"
         exit 1
     fi
+
+    CLOCKS=0
+    RUNS=0
+    for TRACE in "$EAGER"/*; do
+        NAME="$(basename "$TRACE")"
+        RUNS=$((RUNS + 1))
+        LINE="$(first_difference "$TRACE" "$LAZY/$NAME")"
+        if [ -n "$LINE" ]; then
+            echo "FAIL $EXAMPLE: VM run $RUNS: the traces first differ at clock $LINE. Running again with every pin written out..."
+            run_traced "$EXAMPLE" "$EAGER.full" SIRC_FORCE_EAGER=true SIRC_TRACE_FULL=true
+            run_traced "$EXAMPLE" "$LAZY.full" -u SIRC_FORCE_EAGER SIRC_TRACE_FULL=true
+            echo "  eager: $(line_or_end "$EAGER.full/$NAME" "$LINE")"
+            echo "  lazy:  $(line_or_end "$LAZY.full/$NAME" "$LINE")"
+            exit 1
+        fi
+        CLOCKS=$((CLOCKS + $(wc -l <"$TRACE" | tr -d ' ')))
+    done
+    echo "ok   $EXAMPLE ($CLOCKS clocks in $RUNS VM runs)"
 done

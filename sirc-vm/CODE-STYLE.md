@@ -39,7 +39,7 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
   `make -C examples/faults check`, or `examples/check-all.sh` for all of them.
 - `examples/check-lazy-equivalence.sh [example ...]` runs examples with every device polled every clock and again
   normally, and compares the per-clock bus traces. They must match; CI runs it for every example. If one differs it
-  prints the first differing clock. Use `--trace-file` and `--trace-full` on `sirc_vm` to look at a trace yourself.
+  prints the first differing clock. Use `--trace-dir` and `--trace-full` on `sirc_vm` to look at a trace yourself.
 - `sirc-tiledit` uses meson, clang-tidy and clang-format (see its README). `vscode-sirc` uses npm.
 
 ## Rust conventions seen throughout

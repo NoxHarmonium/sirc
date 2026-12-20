@@ -167,6 +167,26 @@ pub fn run_vm_traced(
     trace.flush().expect("could not flush trace");
 }
 
+/// Where the next trace in `dir` goes: `001.trace`, `002.trace` and so on.
+///
+/// Creates `dir` if it is missing. One run of an example can start the VM several times (once per hardware configuration,
+/// say), and each needs its own trace so that every one of them can be compared.
+///
+/// # Panics
+/// Panics if the directory cannot be created.
+#[must_use]
+pub fn next_trace_path(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("could not create the trace directory");
+    let mut number = 1;
+    loop {
+        let path = dir.join(format!("{number:03}.trace"));
+        if !path.exists() {
+            return path;
+        }
+        number += 1;
+    }
+}
+
 /// Feeds formatted text straight into an FNV-1a hash, so hashing a line does not allocate.
 struct Fnv1a(u64);
 
