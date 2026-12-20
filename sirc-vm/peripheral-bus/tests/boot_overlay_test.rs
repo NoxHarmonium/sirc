@@ -256,7 +256,7 @@ fn a_segment_mapped_inside_the_replaced_region_is_replaced_too() {
         true,
         Box::new(new_stub_memory_mapped_device()),
     );
-    bus.write_address(WORD, 0x1111);
+    bus.write_address(WORD, 0x4444);
     bus.map_region(
         "CARTRIDGE",
         CARTRIDGE,
@@ -267,12 +267,13 @@ fn a_segment_mapped_inside_the_replaced_region_is_replaced_too() {
     bus.map_region("ROM", ROM, true, Box::new(new_stub_memory_mapped_device()));
     bus.set_boot_overlay(RAM, &[CARTRIDGE, ROM], ROM);
     let mut machine = Machine { bus, pins };
-    // The CPU gets the cartridge's word alone, not the two ORed together, and the host agrees.
+    // The CPU gets the cartridge's word alone, not the two ORed together (0x4444 and 0x3333 share
+    // no bits), and the host agrees.
     assert_eq!(machine.read(WORD).data, CARTRIDGE_VALUE);
     assert_eq!(machine.bus.read_address(WORD), CARTRIDGE_VALUE);
     // Once the overlay is clear, the legacy device answers.
     let _ = machine.write(ROM_WRITE, 0);
-    assert_eq!(machine.read(WORD).data, 0x1111);
+    assert_eq!(machine.read(WORD).data, 0x4444);
 }
 
 #[test]
