@@ -29,8 +29,12 @@ const INSTRUCTION_CYCLES: u32 = 6;
 
 /// The cycles one access takes in a region whose devices all answer at the same speed.
 ///
-/// Regions 3 and 4 hold the video and audio chips, whose speed depends on the address, and regions 6 and 7
-/// have no device (the access ends in a bus error), so they have no figure.
+/// Regions 3 and 4 hold the video and audio chips, whose speed depends on the address, and
+/// regions 6 and 7 have no device (the access ends in a bus error), so they have no figure.
+///
+/// Region 0 is the figure for working memory, which is what it selects once the boot overlay is
+/// cleared. While the overlay is set, the cartridge answers region 0 instead and takes
+/// [`CARTRIDGE_CYCLES`], as does the system ROM if it is what the overlay selects.
 #[must_use]
 pub const fn region_access_cycles(region: usize) -> Option<u32> {
     match region {
@@ -50,6 +54,10 @@ pub const fn ordinary_instruction_cycles(access_cycles: u32) -> u32 {
 }
 
 /// The cycles of an ordinary instruction fetched from the given address.
+///
+/// This is for the map after the boot overlay has been cleared. During the overlay, region 0 is answered by the cartridge or
+/// the ROM, so an instruction fetched from it takes [`ordinary_instruction_cycles`] of that
+/// device's figure (10), not the 8 given here.
 #[must_use]
 pub const fn ordinary_instruction_cycles_at(address: u32) -> Option<u32> {
     match region_access_cycles(region_of(address)) {
@@ -69,6 +77,12 @@ mod tests {
         assert_eq!(ordinary_instruction_cycles(SYSTEM_ROM_CYCLES), 10);
         assert_eq!(ordinary_instruction_cycles(CARTRIDGE_CYCLES), 10);
         assert_eq!(ordinary_instruction_cycles(1), 6);
+    }
+
+    #[test]
+    fn region_0_is_slower_while_the_boot_overlay_selects_the_cartridge() {
+        assert_eq!(ordinary_instruction_cycles_at(0), Some(8));
+        assert_eq!(ordinary_instruction_cycles(CARTRIDGE_CYCLES), 10);
     }
 
     #[test]
