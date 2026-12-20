@@ -49,6 +49,15 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// Runs a lazy device forward to the start of cycle `now`, if it is behind. For a host access,
+    /// which sees the device between two polls and must see it as the hardware would be at that time.
+    fn catch_up(&mut self, now: Cycle) {
+        if self.lazy && self.caught_up_to < now {
+            self.device.catch_up_to(now);
+            self.caught_up_to = now;
+        }
+    }
+
     /// Makes a lazy device be polled on the cycle `now`, the next one, whatever it last said about
     /// its schedule. For when something other than the bus has changed its state.
     fn wake_at(&mut self, now: Cycle) {
@@ -178,6 +187,7 @@ impl BusPeripheral {
             || panic!("Could not find segment with name: {label}"),
             |segment| {
                 // The load can change what the device does next, behind its cached schedule.
+                segment.catch_up(now);
                 segment.wake_at(now);
                 (segment.size, &mut segment.device)
             },
@@ -199,11 +209,15 @@ impl BusPeripheral {
     /// Will panic if the specified segment is not found
     #[must_use]
     pub fn dump_segment(&mut self, label: &str) -> Vec<u8> {
+        let now = self.cycle;
         let maybe_segment = self.get_segment_for_label(label);
 
         let (segment_size, device) = maybe_segment.map_or_else(
             || panic!("Could not find segment with name: {label}"),
-            |segment| (segment.size, &segment.device),
+            |segment| {
+                segment.catch_up(now);
+                (segment.size, &segment.device)
+            },
         );
 
         device.read_raw_bytes(segment_size)
@@ -217,6 +231,7 @@ impl BusPeripheral {
     pub fn read_address(&mut self, address: u32) -> u16 {
         // Host accesses alias tags exactly like the CPU's physical address pins.
         let address = address & ADDRESS_MASK;
+        let now = self.cycle;
         self.get_segment_for_address(address).map_or_else(
             || {
                 warn!(
@@ -228,6 +243,7 @@ impl BusPeripheral {
             |segment| {
                 let relative_address = address - (segment.address & ADDRESS_MASK);
 
+                segment.catch_up(now);
                 segment.device.read_address(relative_address)
             },
         )
@@ -267,11 +283,23 @@ impl BusPeripheral {
             );
 
             let relative_address = address - (segment.address & ADDRESS_MASK);
+            segment.catch_up(now);
             segment.device.write_address(relative_address , value);
             // A device that was idle may have been given something to do. It cannot say so until
             // it is polled, so poll it on the next cycle and let it report its schedule then.
             segment.wake_at(now);
         });
+    }
+
+    /// Brings every lazy device up to date with the current cycle, so that what a person looking at
+    /// the machine from outside sees is what the hardware would show now, not as of each device's
+    /// last event. The host paths on this type do this for the one device they touch; this is for a
+    /// debugger that is about to look at several. It does nothing to a device that is not lazy.
+    pub fn catch_up_all(&mut self) {
+        let now = self.cycle;
+        for segment in &mut self.segments {
+            segment.catch_up(now);
+        }
     }
 
     ///

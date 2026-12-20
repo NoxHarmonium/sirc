@@ -226,10 +226,11 @@ up the next time it is polled.
 
 ### The debugger
 
-The debug adapter reads and writes device state through the host paths `read_address`, `write_address` and the register
-dump. Each of those first calls `BusPeripheral::catch_up_all()`, which runs `catch_up_to(now)` on every lazy device, so a read
-shows the state the hardware would have at this cycle and not at its last event. Pausing and single-stepping call it
-once per stop. Breakpoints and stepping are CPU-driven, so they are unaffected. Host writes also refresh `next_event_cycle`,
+The host paths `read_address`, `write_address`, `dump_segment` and `load_binary_data_into_segment` first run `catch_up_to`
+on the one segment they touch, so a read shows the state the hardware would have at this cycle and not at its last event,
+and a write lands on that state. A register can only be read through its own device, so catching up the others would be
+wasted work for a per-word memory view. A pause or single-step, where the debugger is about to look at several devices, calls
+`BusPeripheral::catch_up_all()` once per stop (in `yield_to_debugger`). Breakpoints and stepping are CPU-driven, so they are unaffected. Host writes also refresh `next_event_cycle`,
 because a register write can start a timer.
 
 ## How equivalence is checked

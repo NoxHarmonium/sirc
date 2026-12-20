@@ -296,3 +296,83 @@ fn the_lazy_bus_polls_the_timer_far_less_often() {
         "lazy bus polled the timer {lazy_polls} times"
     );
 }
+
+/// A bus with the timer on it that the test can reach into between polls, as a debugger would.
+fn timer_bus(force_eager: bool) -> BusPeripheral {
+    let mut bus = new_bus_peripheral(Box::new(ScriptedMaster {
+        script: vec![
+            BusAssertions {
+                address: ELSEWHERE,
+                ..BusAssertions::default()
+            };
+            200
+        ],
+        next: 0,
+    }));
+    bus.map_segment(
+        "TIMER",
+        TIMER_ADDRESS,
+        0xF,
+        true,
+        Box::new(Timer::new(Rc::new(RefCell::new(0)))),
+    );
+    bus.set_force_eager(force_eager);
+    bus
+}
+
+fn poll_n(bus: &mut BusPeripheral, cycles: usize) -> Vec<String> {
+    (0..cycles)
+        .map(|_| format!("{:?}", bus.poll_all(BusAssertions::default())))
+        .collect()
+}
+
+#[test]
+fn a_host_read_sees_the_counter_as_of_now_not_as_of_the_last_poll() {
+    let read_after_idling = |force_eager: bool| {
+        let mut bus = timer_bus(force_eager);
+        bus.write_address(TIMER_ADDRESS + COUNTER_REGISTER, 7);
+        poll_n(&mut bus, 40);
+        bus.read_address(TIMER_ADDRESS + COUNTER_REGISTER)
+    };
+    assert_eq!(read_after_idling(false), read_after_idling(true));
+    assert_eq!(read_after_idling(false), 47);
+}
+
+#[test]
+fn a_host_write_lands_on_the_counter_as_of_now_and_the_run_goes_on_from_there() {
+    // Writing the counter or compare value from outside must not be combined with the time that
+    // passed before it. The lazy bus is behind the eager one until the write catches it up.
+    let run_with_host_writes = |force_eager: bool| {
+        let mut bus = timer_bus(force_eager);
+        let mut trace = poll_n(&mut bus, 30);
+        bus.write_address(TIMER_ADDRESS + COUNTER_REGISTER, 3);
+        bus.write_address(TIMER_ADDRESS + COMPARE_REGISTER, 10);
+        trace.extend(poll_n(&mut bus, 30));
+        trace
+    };
+    let eager = run_with_host_writes(true);
+    let lazy = run_with_host_writes(false);
+    assert_eq!(first_difference(&eager, &lazy), None);
+    // The counter was set to 3, so it reaches 10 seven polls after the write.
+    assert!(eager[30..]
+        .iter()
+        .position(|cycle| cycle.contains("interrupt_assertion: 3"))
+        .is_some());
+}
+
+#[test]
+fn catching_up_all_devices_brings_them_to_the_present_and_changes_nothing_else() {
+    let run = |catch_up: bool| {
+        let mut bus = timer_bus(false);
+        bus.write_address(TIMER_ADDRESS + COMPARE_REGISTER, 50);
+        let mut trace = poll_n(&mut bus, 20);
+        if catch_up {
+            bus.catch_up_all();
+            // A second one has nothing to do.
+            bus.catch_up_all();
+        }
+        trace.extend(poll_n(&mut bus, 60));
+        trace
+    };
+    assert_eq!(first_difference(&run(false), &run(true)), None);
+}

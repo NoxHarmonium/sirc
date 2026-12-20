@@ -243,3 +243,69 @@ fn a_device_that_does_not_opt_in_is_polled_every_cycle_with_no_scheduling() {
     assert_eq!(probe.schedule_queries, 0);
     assert!(probe.catch_ups.is_empty());
 }
+
+#[test]
+fn host_accesses_catch_the_device_up_to_the_present_once() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 10);
+    assert!(probe.borrow().catch_ups.is_empty());
+
+    // Cycle 10 is next. A host read sees the device as of then.
+    let _ = bus.read_address(DEVICE_ADDRESS);
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+
+    // Nothing has passed since, so there is nothing more to catch up on.
+    let _ = bus.read_address(DEVICE_ADDRESS);
+    bus.write_address(DEVICE_ADDRESS, 1);
+    let _ = bus.dump_segment("PROBE");
+    bus.catch_up_all();
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+
+    // The next poll does not repeat it, and later gaps start from the present.
+    run(&mut bus, 5);
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+    bus.catch_up_all();
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10), Cycle(15)]);
+}
+
+#[test]
+fn catching_up_all_reaches_devices_that_nothing_else_touches() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 7);
+    bus.catch_up_all();
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(7)]);
+}
+
+#[test]
+fn an_eager_device_is_never_asked_to_catch_up_by_the_host() {
+    let probe = Rc::new(RefCell::new(Probe::default()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 7);
+    let _ = bus.read_address(DEVICE_ADDRESS);
+    bus.catch_up_all();
+    assert!(probe.borrow().catch_ups.is_empty());
+}
+
+#[test]
+fn a_bulk_load_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 10);
+    assert!(probe.borrow().catch_ups.is_empty());
+
+    bus.load_binary_data_into_segment("PROBE", &[0, 1, 0, 2]);
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+}
+
+#[test]
+fn a_dump_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 10);
+    assert!(probe.borrow().catch_ups.is_empty());
+
+    let _ = bus.dump_segment("PROBE");
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+}
