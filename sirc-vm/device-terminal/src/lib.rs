@@ -115,6 +115,14 @@ impl Device for TerminalDevice {
     /// Will panic if there is an unexpected error in the channel that reads from stdin
     #[allow(clippy::cast_possible_truncation)]
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        // RSTO resets the chip: the registers return to their power-up values (the baud is zero,
+        // so nothing is received) and the bit timer restarts. Input the host has already supplied
+        // is not the chip's state and stays queued.
+        if bus_assertions.reset_devices_on_bus {
+            self.control_registers = TerminalDeviceControlRegisters::default();
+            self.clock_counter = 0;
+            return BusAssertions::default();
+        }
         let io_assertions = self.perform_bus_io(bus_assertions, selected);
 
         // Pull any pending data from stdin into the virtual buffer
@@ -216,3 +224,27 @@ impl MemoryMapped for TerminalDevice {
 }
 
 impl MemoryMappedDevice for TerminalDevice {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_returns_the_registers_to_their_power_up_values() {
+        let mut device = new_terminal_device(10_000_000);
+        for address in [0x0, 0x1, 0x4, 0x5, 0x6] {
+            device.write_address(address, 1);
+        }
+        let response = device.poll(
+            BusAssertions {
+                reset_devices_on_bus: true,
+                ..BusAssertions::default()
+            },
+            false,
+        );
+        assert!(!response.bus_acknowledge && response.interrupt_assertion == 0);
+        for address in 0..=6 {
+            assert_eq!(device.read_address(address), 0, "register {address}");
+        }
+    }
+}

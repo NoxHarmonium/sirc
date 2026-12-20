@@ -86,6 +86,12 @@ scan (`get_segment_for_address`, issue 93); the two cannot overlap. The VM still
 the map moves (E2.7, E2.10). A write to a read-only segment raises BPER. `run_vm` setup is in
 `sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length[:file]:writable` for extra RAM and files.
 
+`set_boot_overlay(replaces, sources, cleared_by_write_to)` sets up a boot overlay, which is generic: until a write to
+the region `cleared_by_write_to`, the region `replaces` is answered by the device of the first of `sources` that is
+mapped (and that device still answers in its own region), and the device of `replaces` does not answer. Resetting the
+devices on the bus (RSTO) sets it again. The bus knows only regions: what is in them, and which is which, is the
+machine's configuration. A device that has state of its own drops it when it sees `reset_devices_on_bus`.
+
 Today's map does **not** match the system manual (RAM at 0, terminal at `0x0A`, debug at `0x0B`, video at `0x0C`).
 Direction (E2): an 8-region decoder on A23 to A21 with 32 repeating segments per region, BERR for regions 6 and 7,
 wait states per region, boot overlay, and the debug and terminal devices moved to a `--dev-devices` region.
