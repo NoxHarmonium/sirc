@@ -210,8 +210,9 @@ impl BusPeripheral {
     /// `cleared_by_write_to` clears the overlay. Resetting the devices on the bus sets it again.
     ///
     /// # Panics
-    /// Will panic if a region is not 0 to 7, `sources` is empty or holds `replaces`, or an overlay
-    /// has already been set up.
+    /// Will panic if a region is not 0 to 7, `sources` is empty or holds `replaces`,
+    /// `cleared_by_write_to` is `replaces` (the clearing write would reach two devices), or an
+    /// overlay has already been set up.
     pub fn set_boot_overlay(
         &mut self,
         replaces: usize,
@@ -226,6 +227,11 @@ impl BusPeripheral {
         for region in sources.iter().chain([&replaces, &cleared_by_write_to]) {
             assert!(*region < REGION_COUNT, "There is no region {region}");
         }
+        assert!(
+            cleared_by_write_to != replaces,
+            "The write that clears a boot overlay cannot be to the region it replaces: it would \
+             reach two devices"
+        );
         assert!(
             !sources.contains(&replaces),
             "A boot overlay cannot be answered by the region it replaces"
@@ -555,7 +561,13 @@ impl BusPeripheral {
         let mut out = master_assertions;
         for segment in &mut self.segments {
             let selected = segment.region.map_or_else(
-                || segment.address_is_in_segment_range(master_assertions.address),
+                // A device mapped with `map_segment` inside the replaced region is replaced too.
+                || {
+                    segment.address_is_in_segment_range(master_assertions.address)
+                        && overlay.is_none_or(|overlay| {
+                            region_of(master_assertions.address) != overlay.replaces
+                        })
+                },
                 |region| ActiveOverlay::selects(overlay, region, master_assertions.address),
             );
             // A lazy device runs when it is addressed with the access strobe up (the chip select of

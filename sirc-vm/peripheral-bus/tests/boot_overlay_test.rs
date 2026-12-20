@@ -243,3 +243,41 @@ fn a_region_cannot_replace_itself() {
     let mut bus = new_bus_peripheral(Box::new(Pins(Rc::new(Cell::new(BusAssertions::default())))));
     bus.set_boot_overlay(RAM, &[RAM], ROM);
 }
+
+#[test]
+fn a_segment_mapped_inside_the_replaced_region_is_replaced_too() {
+    // A device mapped with `map_segment` instead of `map_region`, in the overlaid region.
+    let pins = Rc::new(Cell::new(BusAssertions::default()));
+    let mut bus = new_bus_peripheral(Box::new(Pins(pins.clone())));
+    bus.map_segment(
+        "LEGACY",
+        0,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    bus.write_address(WORD, 0x1111);
+    bus.map_region(
+        "CARTRIDGE",
+        CARTRIDGE,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    bus.write_address((CARTRIDGE as u32) << 21 | WORD, CARTRIDGE_VALUE);
+    bus.map_region("ROM", ROM, true, Box::new(new_stub_memory_mapped_device()));
+    bus.set_boot_overlay(RAM, &[CARTRIDGE, ROM], ROM);
+    let mut machine = Machine { bus, pins };
+    // The CPU gets the cartridge's word alone, not the two ORed together, and the host agrees.
+    assert_eq!(machine.read(WORD).data, CARTRIDGE_VALUE);
+    assert_eq!(machine.bus.read_address(WORD), CARTRIDGE_VALUE);
+    // Once the overlay is clear, the legacy device answers.
+    let _ = machine.write(ROM_WRITE, 0);
+    assert_eq!(machine.read(WORD).data, 0x1111);
+}
+
+#[test]
+#[should_panic(expected = "cannot be to the region it replaces")]
+fn the_clearing_write_cannot_be_to_the_replaced_region() {
+    let mut bus = new_bus_peripheral(Box::new(Pins(Rc::new(Cell::new(BusAssertions::default())))));
+    bus.set_boot_overlay(RAM, &[CARTRIDGE], RAM);
+}
