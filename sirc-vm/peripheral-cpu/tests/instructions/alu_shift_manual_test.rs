@@ -294,36 +294,51 @@ fn compare_and_test_instructions_compute_flags_but_discard_the_result() {
     for (op, family) in [
         (AluOp::Add, Instruction::CompareNegativeRegister),
         (AluOp::Subtract, Instruction::CompareRegister),
+        (
+            AluOp::AddWithCarry,
+            Instruction::CompareNegativeRegisterWithCarry,
+        ),
+        (
+            AluOp::SubtractWithCarry,
+            Instruction::CompareRegisterWithCarry,
+        ),
         (AluOp::And, Instruction::TestAndRegister),
         (AluOp::Or, Instruction::TestOrRegister),
         (AluOp::Xor, Instruction::TestXorRegister),
     ] {
-        let (a, b) = (0x8001_u16, 0x7fff_u16);
-        let (_, previous_flags, current) = run_register(
-            family,
-            ShiftType::None,
-            ShiftOperand::Immediate,
-            0,
-            StatusRegisterUpdateSource::Alu,
-            ConditionFlags::Always,
-            a,
-            b,
-            Flags::from_sr(0),
-        );
-        assert_eq!(previous_flags, Flags::from_sr(0));
-        // The destination register keeps its value; the flags are those of the family's ALU op.
-        assert_eq!(
-            current.registers.get_at_index(DEST),
-            0xdead,
-            "{family:?} wrote its result"
-        );
-        assert_eq!(current.registers.get_at_index(SOURCE_1), a);
-        let (_, expected) = model_alu(&op, a, b, false);
-        assert_eq!(
-            Flags::from_registers(&current.registers),
-            expected,
-            "{family:?}"
-        );
+        // The carry-in only matters to the with-carry forms, so run every family both ways.
+        for carry_in in [false, true] {
+            let (a, b) = (0x8001_u16, 0x7fff_u16);
+            let initial = Flags {
+                c: carry_in,
+                ..Flags::from_sr(0)
+            };
+            let (_, previous_flags, current) = run_register(
+                family,
+                ShiftType::None,
+                ShiftOperand::Immediate,
+                0,
+                StatusRegisterUpdateSource::Alu,
+                ConditionFlags::Always,
+                a,
+                b,
+                initial,
+            );
+            assert_eq!(previous_flags, initial);
+            // The destination register keeps its value; the flags are those of the family's ALU op.
+            assert_eq!(
+                current.registers.get_at_index(DEST),
+                0xdead,
+                "{family:?} wrote its result"
+            );
+            assert_eq!(current.registers.get_at_index(SOURCE_1), a);
+            let (_, expected) = model_alu(&op, a, b, carry_in);
+            assert_eq!(
+                Flags::from_registers(&current.registers),
+                expected,
+                "{family:?} with carry in {carry_in}"
+            );
+        }
     }
 }
 
@@ -503,7 +518,7 @@ fn a_false_condition_changes_no_flag_and_no_register_whatever_the_update_source(
 fn a_register_supplied_shift_count_uses_the_whole_register() {
     for shift_type in SHIFT_TYPES {
         for first in [0x8001_u16, 0x7fff, 0x00f0] {
-            for count in [0_u16, 1, 15, 16, 17, 31, 32, 255, 0xffff] {
+            for count in [0_u16, 1, 15, 16, 17, 31, 32, 255, 0x0100, 0xffff] {
                 let instruction = InstructionData::Register(RegisterInstructionData {
                     op_code: Instruction::AddRegister,
                     r1: DEST,
