@@ -17,6 +17,29 @@
 // Only use the 24 bits to match segments
 const ADDRESS_MASK: u32 = 0x00FF_FFFF;
 
+/// The number of regions the address decoder selects between. The decoder takes A23, A22 and A21
+/// (system manual, The Bus and the Address Map).
+pub const REGION_COUNT: usize = 8;
+/// The address bit that the region number starts at (A21).
+const REGION_SHIFT: u32 = 21;
+/// A segment is 65,536 words, A0 to A15. A device sees nothing above them, so its segment repeats
+/// through the 32 segments of its region.
+const SEGMENT_WORDS: u32 = 0x1_0000;
+
+/// The address of the first word of a region.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+const fn region_base(region: usize) -> u32 {
+    // A region is 0 to 7, so this cannot truncate.
+    (region as u32) << REGION_SHIFT
+}
+
+/// The region (0 to 7) that a 24-bit address selects.
+#[must_use]
+pub const fn region_of(address: u32) -> usize {
+    ((address & ADDRESS_MASK) >> REGION_SHIFT) as usize
+}
+
 pub mod clock;
 pub mod conversion;
 pub mod device;
@@ -37,6 +60,9 @@ pub struct Segment {
     pub address: u32,
     pub size: u32,
     pub writable: bool,
+    /// For a device mapped with `map_region`, the region that selects it. Its `address` and `size`
+    /// are then those of the first segment of the region, and it answers every segment of it.
+    region: Option<usize>,
     device: Box<dyn MemoryMappedDevice>,
     /// The device has been run for every cycle before this one.
     caught_up_to: Cycle,
@@ -67,7 +93,29 @@ impl Segment {
         }
     }
 
+    /// How many words a binary may be loaded into the segment. A segment mapped with `map_segment`
+    /// has always taken `size + 1` (its `size` is the last offset), a region takes its whole 65,536.
+    fn load_capacity_words(&self) -> u32 {
+        if self.region.is_some() {
+            self.size
+        } else {
+            self.size + 1
+        }
+    }
+
+    /// The word offset in the device that `address` selects.
+    fn offset_of(&self, address: u32) -> u32 {
+        if self.region.is_some() {
+            address & (SEGMENT_WORDS - 1)
+        } else {
+            address - (self.address & ADDRESS_MASK)
+        }
+    }
+
     fn address_is_in_segment_range(&self, address: u32) -> bool {
+        if let Some(region) = self.region {
+            return region_of(address) == region;
+        }
         let masked_segment_address = self.address & ADDRESS_MASK;
         let masked_input_address = address & ADDRESS_MASK;
         masked_input_address >= masked_segment_address
@@ -78,6 +126,9 @@ impl Segment {
 pub struct BusPeripheral {
     pub bus_master: Box<dyn Device>,
     segments: Vec<Segment>,
+    /// The index in `segments` of the device each region selects. The decoder is a table lookup, so
+    /// a host access does not search for the device.
+    regions: [Option<usize>; REGION_COUNT],
     reset_unit: ResetUnit,
     /// The cycle that the next call to `poll_all` runs.
     cycle: Cycle,
@@ -91,6 +142,7 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
     BusPeripheral {
         bus_master,
         segments: vec![],
+        regions: [None; REGION_COUNT],
         reset_unit: ResetUnit::new(),
         cycle: Cycle(0),
         force_eager: false,
@@ -118,12 +170,44 @@ impl BusPeripheral {
 
     #[must_use]
     pub fn get_segment_for_address(&mut self, address: u32) -> Option<&mut Segment> {
-        // TODO: Use a faster lookup for segments
-        // category=Performance
-        // I guess a `BTreeMap` would be ideal, but maybe overkill depending on number of segments
+        if let Some(index) = self.regions[region_of(address)] {
+            return self.segments.get_mut(index);
+        }
         self.segments
             .iter_mut()
             .find(|s| s.address_is_in_segment_range(address))
+    }
+
+    /// Maps a device to a whole region of the address map, as the decoder of the hardware does:
+    /// A23 to A21 select the device, and its 64K-word segment repeats through the region's 32
+    /// segments because nothing decodes A16 to A20.
+    ///
+    /// # Panics
+    /// Will panic if `region` is not 0 to 7, the region already has a device, or a segment mapped
+    /// with `map_segment` overlaps the region.
+    pub fn map_region(
+        &mut self,
+        label: &str,
+        region: usize,
+        writable: bool,
+        device: Box<dyn MemoryMappedDevice>,
+    ) {
+        assert!(region < REGION_COUNT, "There is no region {region}");
+        assert!(
+            self.regions[region].is_none(),
+            "Region {region} already has a device"
+        );
+        let first = region_base(region);
+        let end = region_base(region + 1);
+        assert!(
+            !self.segments.iter().any(|s| {
+                let start = s.address & ADDRESS_MASK;
+                start < end && start + s.size > first
+            }),
+            "Region {region} overlaps a segment that is already mapped"
+        );
+        self.regions[region] = Some(self.segments.len());
+        self.push_segment(label, first, SEGMENT_WORDS, writable, Some(region), device);
     }
 
     pub fn map_segment(
@@ -132,6 +216,29 @@ impl BusPeripheral {
         address: u32,
         size: u32,
         writable: bool,
+        device: Box<dyn MemoryMappedDevice>,
+    ) {
+        let start = address & ADDRESS_MASK;
+        assert!(
+            !self
+                .regions
+                .iter()
+                .enumerate()
+                .any(|(region, device)| device.is_some()
+                    && start < region_base(region + 1)
+                    && start + size > region_base(region)),
+            "Segment {label} overlaps a region that is already mapped"
+        );
+        self.push_segment(label, address, size, writable, None, device);
+    }
+
+    fn push_segment(
+        &mut self,
+        label: &str,
+        address: u32,
+        size: u32,
+        writable: bool,
+        region: Option<usize>,
         device: Box<dyn MemoryMappedDevice>,
     ) {
         let lazy = device.lazy_polling();
@@ -147,6 +254,7 @@ impl BusPeripheral {
             address,
             size,
             writable,
+            region,
             device,
             caught_up_to: self.cycle,
             lazy,
@@ -190,12 +298,12 @@ impl BusPeripheral {
                 // The load can change what the device does next, behind its cached schedule.
                 segment.catch_up(now);
                 segment.wake_at(now);
-                (segment.size, &mut segment.device)
+                (segment.load_capacity_words(), &mut segment.device)
             },
         );
 
         assert!(
-            binary_data.len() <= ((segment_size + 1) * 2) as usize,
+            binary_data.len() <= (segment_size * 2) as usize,
             "Loaded binary data is {} bytes long but segment has size of {} words",
             binary_data.len(),
             segment_size
@@ -242,7 +350,7 @@ impl BusPeripheral {
                 0x0000
             },
             |segment| {
-                let relative_address = address - (segment.address & ADDRESS_MASK);
+                let relative_address = segment.offset_of(address);
 
                 segment.catch_up(now);
                 segment.device.read_address(relative_address)
@@ -283,7 +391,7 @@ impl BusPeripheral {
                 segment.label
             );
 
-            let relative_address = address - (segment.address & ADDRESS_MASK);
+            let relative_address = segment.offset_of(address);
             segment.catch_up(now);
             segment.device.write_address(relative_address , value);
             // A device that was idle may have been given something to do. It cannot say so until

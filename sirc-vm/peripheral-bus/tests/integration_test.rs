@@ -24,7 +24,7 @@ use peripheral_bus::{
     device::new_stub_device,
     device::{BusAssertions, Cycle, Device},
     memory_mapped_device::{new_stub_memory_mapped_device, MemoryMappedDevice},
-    new_bus_peripheral,
+    new_bus_peripheral, region_of,
 };
 use quickcheck::TestResult;
 use tempfile::tempdir;
@@ -393,4 +393,214 @@ fn devices_are_polled_every_cycle_unless_they_opt_out() {
     assert_eq!(device.next_event_cycle(now), Some(Cycle(41)));
     assert!(!device.held_outputs().bus_error);
     assert_eq!(Cycle(41) - now, 1);
+}
+
+// The address decoder: A23 to A21 select a device, and its segment repeats 32 times -----------
+
+#[test]
+fn a_region_answers_in_all_32_of_its_segments() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region(
+        "region_5",
+        5,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+
+    // Region 5 is segments 0xA0 to 0xBF. A write in one is seen in every other.
+    mem.write_address(0x00A0_1234, 0xBEEF);
+    for segment in 0xA0..=0xBF_u32 {
+        assert_eq!(
+            mem.read_address((segment << 16) | 0x1234),
+            0xBEEF,
+            "segment {segment:#04x}"
+        );
+    }
+    // The words either side of the region are not the device.
+    assert_eq!(mem.read_address(0x009F_1234), 0);
+    assert_eq!(mem.read_address(0x00C0_1234), 0);
+}
+
+#[test]
+fn each_region_selects_its_own_device() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    for region in 0..8 {
+        mem.map_region(
+            &format!("region_{region}"),
+            region,
+            true,
+            Box::new(new_stub_memory_mapped_device()),
+        );
+    }
+    for region in 0..8_u16 {
+        mem.write_address(u32::from(region) << 21, 0x1000 + region);
+    }
+    for region in 0..8_u16 {
+        let first = u32::from(region) << 21;
+        assert_eq!(mem.read_address(first), 0x1000 + region);
+        // The last word of the region is the same device.
+        assert_eq!(mem.read_address(first | 0x1F_0000), 0x1000 + region);
+    }
+    assert_eq!(region_of(0x00E0_0000), 7);
+}
+
+#[test]
+#[should_panic(expected = "Region 2 already has a device")]
+fn a_region_cannot_have_two_devices() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("a", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.map_region("b", 2, true, Box::new(new_stub_memory_mapped_device()));
+}
+
+#[test]
+#[should_panic(expected = "overlaps a segment that is already mapped")]
+fn a_region_cannot_cover_a_mapped_segment() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_segment(
+        "s",
+        0x0045_0000,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+}
+
+#[test]
+#[should_panic(expected = "overlaps a region that is already mapped")]
+fn a_segment_cannot_be_placed_in_a_mapped_region() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.map_segment(
+        "s",
+        0x0045_0000,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+}
+
+#[test]
+fn a_segment_beside_a_region_still_works() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.map_segment(
+        "s",
+        0x00F0_0000,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.write_address(0x00F0_0001, 7);
+    assert_eq!(mem.read_address(0x00F0_0001), 7);
+    assert_eq!(mem.read_address(0x0040_0001), 0);
+}
+
+#[test]
+fn a_bus_cycle_in_any_segment_of_a_region_selects_the_device() {
+    use peripheral_bus::device::BusOperation;
+    use std::any::Any;
+
+    // A master that reads one address and records what came back.
+    struct Reader {
+        address: u32,
+        seen: Option<u16>,
+        started: bool,
+    }
+    impl Device for Reader {
+        fn poll(&mut self, previous: BusAssertions, _: bool) -> BusAssertions {
+            if previous.bus_acknowledge {
+                self.seen = Some(previous.data);
+            }
+            let strobe = !self.started;
+            self.started = true;
+            BusAssertions {
+                address: self.address,
+                op: BusOperation::Read,
+                bus_access_strobe: strobe,
+                ..BusAssertions::default()
+            }
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    for address in [0x00A0_0042, 0x00AF_0042, 0x00BF_0042] {
+        let mut mem = new_bus_peripheral(Box::new(Reader {
+            address,
+            seen: None,
+            started: false,
+        }));
+        mem.map_region("r", 5, true, Box::new(new_stub_memory_mapped_device()));
+        mem.write_address(0x00A0_0042, 0x4242);
+        let mut bus = BusAssertions::default();
+        for _ in 0..4 {
+            bus = mem.poll_all(bus);
+        }
+        let master = mem.bus_master.as_any().downcast_mut::<Reader>().unwrap();
+        assert_eq!(master.seen, Some(0x4242), "address {address:#010x}");
+    }
+}
+
+#[test]
+fn a_segment_may_end_exactly_where_a_region_starts() {
+    // Region 2 starts at 0x0040_0000, and a segment that ends there does not overlap it.
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_segment(
+        "before",
+        0x003F_0000,
+        0x1_0000,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.write_address(0x003F_FFFF, 1);
+    mem.write_address(0x0040_0000, 2);
+    assert_eq!(mem.read_address(0x003F_FFFF), 1);
+    assert_eq!(mem.read_address(0x0040_0000), 2);
+
+    // The other order, and a segment that starts where the region ends.
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.map_segment(
+        "before",
+        0x003F_0000,
+        0x1_0000,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.map_segment(
+        "after",
+        0x0060_0000,
+        0xFFFF,
+        true,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+}
+
+#[test]
+fn a_region_dumps_and_loads_all_65536_words() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    // The last word, written through another segment of the region.
+    mem.write_address(0x005F_FFFF, 0xABCD);
+    let dump = mem.dump_segment("r");
+    assert_eq!(dump.len(), 0x1_0000 * 2);
+    assert_eq!(&dump[dump.len() - 2..], &[0xAB, 0xCD]);
+
+    // A binary of exactly that size loads, and the last word is the last two bytes.
+    let mut binary = vec![0_u8; 0x1_0000 * 2];
+    let end = binary.len();
+    binary[end - 2..].copy_from_slice(&[0x12, 0x34]);
+    mem.load_binary_data_into_segment("r", &binary);
+    assert_eq!(mem.read_address(0x0040_FFFF), 0x1234);
+}
+
+#[test]
+#[should_panic(expected = "Loaded binary data is 131074 bytes long")]
+fn a_region_does_not_load_more_than_its_segment() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
+    mem.load_binary_data_into_segment("r", &vec![0_u8; 0x1_0000 * 2 + 2]);
 }
