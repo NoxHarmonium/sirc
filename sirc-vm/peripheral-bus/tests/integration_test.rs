@@ -707,3 +707,69 @@ fn a_bus_with_nothing_mapped_in_a_region_raises_the_error_for_that_region_too() 
     bus.map_region("r0", 0, true, Box::new(new_stub_memory_mapped_device()));
     assert!(bus.poll_all(BusAssertions::default()).bus_error);
 }
+
+/// A device with one wait state: it holds the cycle (selected, no BACK) for one poll, then
+/// acknowledges.
+struct OneWaitState {
+    waiting: bool,
+}
+
+impl Device for OneWaitState {
+    fn poll(&mut self, request: BusAssertions, selected: bool) -> BusAssertions {
+        if self.waiting {
+            self.waiting = false;
+            return BusAssertions {
+                data: 0x1234,
+                bus_acknowledge: true,
+                device_was_activated: true,
+                ..BusAssertions::default()
+            };
+        }
+        if selected && request.bus_access_strobe {
+            self.waiting = true;
+            return BusAssertions {
+                device_was_activated: true,
+                ..BusAssertions::default()
+            };
+        }
+        BusAssertions::default()
+    }
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn a_mapped_region_that_inserts_a_wait_state_does_not_raise_a_bus_error() {
+    use peripheral_bus::device::BusOperation;
+    for region in 0..=5_u32 {
+        let address = region << 21;
+        let mut bus = new_bus_peripheral(Box::new(RequestMaster(strobed(
+            address,
+            BusOperation::Read,
+        ))));
+        bus.map_region(
+            "slow",
+            region as usize,
+            true,
+            Box::new(OneWaitState { waiting: false }),
+        );
+        // The cycle is held: no BACK yet, but the region owns it, so no BERR.
+        let waiting = bus.poll_all(BusAssertions::default());
+        assert!(!waiting.bus_error, "region {region}: BERR while waiting");
+        assert!(!waiting.bus_acknowledge, "region {region}");
+        // BACK arrives on the next poll, with the data.
+        let answered = bus.poll_all(BusAssertions::default());
+        assert!(!answered.bus_error, "region {region}");
+        assert!(answered.bus_acknowledge, "region {region}");
+        assert_eq!(answered.data, 0x1234);
+    }
+}
+
+impl peripheral_bus::memory_mapped_device::MemoryMapped for OneWaitState {
+    fn read_address(&self, _: u32) -> u16 {
+        0x1234
+    }
+    fn write_address(&mut self, _: u32, _: u16) {}
+}
+impl MemoryMappedDevice for OneWaitState {}
