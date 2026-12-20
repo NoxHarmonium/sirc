@@ -202,6 +202,14 @@ or runs a phase that does not touch the bus. If those are a small share, run-ahe
 dropped. If they are most of the clocks, it is the biggest single improvement available, plausibly several times on loops
 that stay in RAM; that figure is a guess until measured.
 
+**Measured (E3.4).** On the byte-sieve program 47% of clocks are internal CPU phases with no bus access, and a further
+25% are the first clock of a 2-clock RAM access. But the CPU's own work (`CpuPeripheral::poll` and the processing unit) is
+half the run and run-ahead does not remove it. An upper bound for run-ahead, a prototype that skipped the whole segment loop
+on every clock with no bus access, saved only 3 to 4%. The bus machinery in total is about 42% of the run (1.59 ms without
+it, 2.72 ms with), so the headroom is real but it is not in the idle clocks. See `sirc-vm/benches/performance-notes.md`. On
+this evidence run-ahead as designed above is not worth its complexity and risk; the open question is the fixed per-clock cost
+of `poll_all` and the access clocks, which the fast memory path would address only in part.
+
 **Safety.** Every run-ahead behaviour is checked by the whole-system trace test: with tracing on the CPU uses the slow
 path, with tracing off it uses run-ahead, and the two runs must agree on the cycle count, the register state and every
 memory write, at every event boundary. A fault, an interrupt or a protection error that the fast path cannot reproduce
