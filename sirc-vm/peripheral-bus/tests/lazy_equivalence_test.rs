@@ -249,6 +249,34 @@ fn a_counter_that_wraps_raises_its_event_a_full_lap_later() {
 }
 
 #[test]
+fn a_timer_that_has_matched_is_scheduled_for_its_next_match_a_lap_later() {
+    // A match must not be the last event the timer ever asks for: with the compare value left in
+    // place it fires again every 0x1_0000 clocks. Idle for two full laps and a bit, so that the lazy
+    // bus has to remember to come back after a match as well as before one.
+    let mut script = vec![access(COMPARE_REGISTER, BusOperation::Write, 5)];
+    script.extend(std::iter::repeat_n(
+        BusAssertions {
+            address: ELSEWHERE,
+            ..BusAssertions::default()
+        },
+        140_000,
+    ));
+    let (eager, _) = run(&script, true);
+    let (lazy, _) = run(&script, false);
+    assert_eq!(first_difference(&eager, &lazy), None);
+
+    let pulses: Vec<usize> = eager
+        .iter()
+        .enumerate()
+        .filter(|(_, cycle)| cycle.contains("interrupt_assertion: 3"))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(pulses.len(), 3, "pulses at {pulses:?}");
+    assert_eq!(pulses[1] - pulses[0], 0x1_0000);
+    assert_eq!(pulses[2] - pulses[1], 0x1_0000);
+}
+
+#[test]
 fn the_lazy_bus_polls_the_timer_far_less_often() {
     // Without this the equivalence test could pass because nothing was ever skipped.
     let mut script = vec![access(COMPARE_REGISTER, BusOperation::Write, 50)];
