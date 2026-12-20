@@ -464,6 +464,9 @@ fn traced_rset_requests_reset_instead_of_scheduling_trace() {
     let command = construct_exception_unit_command(&ExceptionUnitOpCodes::Reset, 0);
     let response = run_instruction(&mut cpu, &call(command), false, 0);
     assert!(!response.reset_requested);
+    // The request reaches the bus on the cycle after the write-back that commits it.
+    assert!(!cpu.take_reset_request());
+    tick(&mut cpu, 0, false, 0);
     assert!(cpu.take_reset_request());
     assert!(!cpu.take_reset_request());
     assert!(cpu.eu_registers.pending_fault.is_none());
