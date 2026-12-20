@@ -17,6 +17,7 @@
 // Only use the 24 bits to match segments
 const ADDRESS_MASK: u32 = 0x00FF_FFFF;
 
+pub mod clock;
 pub mod conversion;
 pub mod device;
 pub mod helpers;

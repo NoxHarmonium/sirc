@@ -17,6 +17,7 @@ mod types;
 use crate::types::{PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, PIXEL_BUFFER_SIZE};
 use log::info;
 use minifb::WindowOptions;
+use peripheral_bus::clock::Region;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
     device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
@@ -43,10 +44,8 @@ const PALETTE_SIZE: usize = 256;
 const WIDTH_PIXELS: u16 = 256;
 const HEIGHT_PIXELS: u16 = 224;
 
-const TOTAL_LINES: u16 = 262; // NTSC
-                              // This just refers to the lines the TV can technically display
-                              // the console will output less than this
-                              // Number of vsync lines = TOTAL_LINES - VSYNC_LINE
+// The lines in a frame depend on the region (`Region::lines_per_frame`). This is the lines the TV
+// can technically display, and the console will output less than this.
 
 pub const VSYNC_INTERRUPT: u8 = 0x1 << 3; // l4 - 1
 fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -162,6 +161,7 @@ pub struct VideoDevice {
     pub frame_count: usize,
     pub line_clock: u16,
     pub line: u16,
+    pub total_lines: u16,
     pub clocks_per_line: u16,
     pub clocks_per_pixel: u16,
     pub line_preamble_clocks: u16,
@@ -259,7 +259,7 @@ fn resolve_tile_line(
 }
 
 #[must_use]
-pub fn new_video_device(master_clock_freq: usize) -> VideoDevice {
+pub fn new_video_device(region: Region) -> VideoDevice {
     let window: Box<dyn Renderer> = if cfg!(test) {
         Box::new(MockWindow {})
     } else {
@@ -273,19 +273,19 @@ pub fn new_video_device(master_clock_freq: usize) -> VideoDevice {
             .unwrap(),
         })
     };
-    new_video_device_with_renderer(master_clock_freq, window)
+    new_video_device_with_renderer(region, window)
 }
 
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
 /// without opening a window.
 #[must_use]
-pub fn new_headless_video_device(master_clock_freq: usize) -> VideoDevice {
-    new_video_device_with_renderer(master_clock_freq, Box::new(MockWindow {}))
+pub fn new_headless_video_device(region: Region) -> VideoDevice {
+    new_video_device_with_renderer(region, Box::new(MockWindow {}))
 }
 
 #[must_use]
 pub fn new_video_device_with_renderer(
-    master_clock_freq: usize,
+    region: Region,
     mut window: Box<dyn Renderer>,
 ) -> VideoDevice {
     // For reference - the SNES NTSC scanline timing is:
@@ -306,9 +306,8 @@ pub fn new_video_device_with_renderer(
 
     // This is fixed, everything else can change based on PAL/NTSC
     let clocks_per_line = preamble_clocks + visible_clocks + postamble_clocks;
-    #[allow(clippy::cast_precision_loss)]
-    let vsync_frequency =
-        master_clock_freq as f64 / (f64::from(total_clocks_per_line) * f64::from(TOTAL_LINES));
+    let total_lines = region.lines_per_frame();
+    let vsync_frequency = region.frame_rate_hz();
 
     let total_pixels = WIDTH_PIXELS * HEIGHT_PIXELS;
     let clocks_per_pixel = visible_clocks / WIDTH_PIXELS;
@@ -341,6 +340,7 @@ pub fn new_video_device_with_renderer(
         frame_count: 0,
         line_clock: 0,
         line: 0,
+        total_lines,
         clocks_per_line,
         clocks_per_pixel: visible_clocks / WIDTH_PIXELS,
         line_preamble_clocks: preamble_clocks,
@@ -550,7 +550,7 @@ impl Device for VideoDevice {
             self.line += 1;
         }
 
-        if self.line >= TOTAL_LINES {
+        if self.line >= self.total_lines {
             self.frame_count += 1;
             self.line = 0;
             if self.window.is_open() {
@@ -610,11 +610,11 @@ mod tests {
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
     use crate::{
-        new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, TOTAL_LINES,
-        WIDTH_PIXELS,
+        new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, WIDTH_PIXELS,
     };
     use image::ImageFormat;
     use oxipng::{optimize_from_memory, Options, StripChunks};
+    use peripheral_bus::clock::Region;
     use peripheral_bus::device::{BusAssertions, Device};
     use std::io::Cursor;
 
@@ -705,10 +705,17 @@ mod tests {
     }
 
     #[test]
-    fn test_video_line_timing() {
-        let master_clock_freq = 21_477_272;
+    fn the_frame_follows_the_region() {
+        let ntsc = new_video_device(Region::Ntsc);
+        let pal = new_video_device(Region::Pal);
+        assert_eq!((ntsc.total_lines, pal.total_lines), (262, 312));
+        assert!((ntsc.vsync_frequency - 60.10).abs() < 0.005);
+        assert!((pal.vsync_frequency - 50.01).abs() < 0.005);
+    }
 
-        let mut video_device = new_video_device(master_clock_freq);
+    #[test]
+    fn test_video_line_timing() {
+        let mut video_device = new_video_device(Region::Ntsc);
 
         copy_palettes_to_vram(&mut video_device);
         copy_tiles_to_vram(&mut video_device);
@@ -730,7 +737,7 @@ mod tests {
             .with_palette_size(PaletteSize::Sixteen)
             .with_palette_offset(0);
 
-        for line in 0..TOTAL_LINES {
+        for line in 0..Region::Ntsc.lines_per_frame() {
             // Clocks are divided by two to turn master clocks into PPU clocks
             for clock in 0..video_device.line_preamble_clocks / 2 {
                 let assertions = video_device.poll(BusAssertions::default(), true);

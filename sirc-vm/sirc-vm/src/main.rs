@@ -27,6 +27,7 @@ use device_ram::{
     new_ram_device_file_mapped, new_ram_device_standard, new_ram_device_with_latency,
 };
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
+use peripheral_bus::clock::Region;
 use peripheral_bus::new_bus_peripheral;
 use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
@@ -148,6 +149,10 @@ pub struct Args {
     #[clap(short, long)]
     debug: bool,
 
+    /// The television standard, which fixes the oscillator and the lines in a frame (ntsc or pal).
+    #[arg(long, default_value_t = Region::Ntsc)]
+    region: Region,
+
     /// Poll every device on every clock, ignoring what devices say about when they next need to
     /// run. This is the reference behaviour that lazy polling has to reproduce.
     #[clap(long, env = "SIRC_FORCE_EAGER")]
@@ -260,8 +265,6 @@ fn main() {
 // Maybe make a public version of this that isn't coupled to command line argument parsing
 #[must_use]
 fn setup_vm(args: &Args) -> Vm {
-    let master_clock_freq = 21_477_272;
-
     let mut cpu_peripheral = args
         .cpu_config()
         .and_then(new_cpu_peripheral_with_config)
@@ -277,9 +280,9 @@ fn setup_vm(args: &Args) -> Vm {
     bus_peripheral.set_force_eager(args.force_eager);
     let program_ram_device = new_ram_device_with_latency(2);
     let terminal_device = if args.preload_stdin {
-        new_terminal_device_with_preloaded_stdin(master_clock_freq)
+        new_terminal_device_with_preloaded_stdin(args.region.clki_hz())
     } else {
-        new_terminal_device(master_clock_freq)
+        new_terminal_device(args.region.clki_hz())
     };
     let debug_device = new_debug_device();
 
@@ -307,11 +310,7 @@ fn setup_vm(args: &Args) -> Vm {
 
     #[cfg(feature = "video")]
     let vsync_frequency = if args.enable_video {
-        let video_device = new_video_device(
-            // TODO: Check mix of u32 and usize for the clock and video device
-            // category=Refactoring
-            master_clock_freq as usize,
-        );
+        let video_device = new_video_device(args.region);
         let vsync_frequency = video_device.vsync_frequency;
         bus_peripheral.map_segment(
             VIDEO_SEGMENT,

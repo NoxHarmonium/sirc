@@ -26,7 +26,7 @@ the video chip is the headless one, so no window opens.
 
 What the numbers say:
 
-- The real master clock is 21.477 MHz, so the full device set runs at about 99% of real time on this machine, with no
+- The simulator took one poll to be one 21.477 MHz master clock (but see the correction under E3.8), so the full device set runs at about 99% of real time on this machine, with no
   headroom. Anything the new devices (audio, serial, controllers) add to the per-clock cost makes it slower than the real
   console. That is the case for #527.
 - The terminal and video device cost a third of the speed (4.512 ms against 2.957 ms) while doing almost nothing: the
@@ -56,6 +56,10 @@ figures are lower, so compare these rows with each other and not with that table
 Against real time, a 96,103 clock run takes 4.475 ms on the real 21.477 MHz master clock. The RAM-and-debug set now runs at
 1.70 times real time (1.41 before). The full device set runs at 1.03 times real time (0.99 before), so it has about 3%
 headroom where it had none.
+
+*Correction (E2.1):* the real-time figures in this section took one poll to be one master clock (21.477 MHz). A poll is
+one CLKI cycle (10.74 MHz), twice as long, so each real-time ratio above is about twice as favourable as stated: the full
+device set runs at about 2 times real time, and the RAM-and-debug set at about 3.4 times.
 
 What happened, and what is left:
 

@@ -79,7 +79,7 @@ pub struct TerminalDeviceControlRegisters {
 }
 pub struct TerminalDevice {
     reading_finished: bool,
-    master_clock_freq: u32,
+    clki_hz: u32,
     clock_counter: usize,
     stdin_channel: Receiver<String>,
     stdin_buffer: VecDeque<u8>,
@@ -88,25 +88,22 @@ pub struct TerminalDevice {
 
 /// A terminal that reads stdin as it arrives, on a background thread.
 #[must_use]
-pub fn new_terminal_device(master_clock_freq: u32) -> TerminalDevice {
-    new_terminal_device_with_input(master_clock_freq, spawn_stdin_channel())
+pub fn new_terminal_device(clki_hz: u32) -> TerminalDevice {
+    new_terminal_device_with_input(clki_hz, spawn_stdin_channel())
 }
 
 /// A terminal whose input is all read before the first clock, so that a run is repeatable. Blocks
 /// until stdin reaches the end.
 #[must_use]
-pub fn new_terminal_device_with_preloaded_stdin(master_clock_freq: u32) -> TerminalDevice {
-    new_terminal_device_with_input(master_clock_freq, preloaded_stdin_channel())
+pub fn new_terminal_device_with_preloaded_stdin(clki_hz: u32) -> TerminalDevice {
+    new_terminal_device_with_input(clki_hz, preloaded_stdin_channel())
 }
 
-fn new_terminal_device_with_input(
-    master_clock_freq: u32,
-    stdin_channel: Receiver<String>,
-) -> TerminalDevice {
+fn new_terminal_device_with_input(clki_hz: u32, stdin_channel: Receiver<String>) -> TerminalDevice {
     TerminalDevice {
         reading_finished: false,
         clock_counter: 0,
-        master_clock_freq,
+        clki_hz,
         stdin_channel,
         stdin_buffer: VecDeque::new(),
         control_registers: TerminalDeviceControlRegisters::default(),
@@ -137,7 +134,7 @@ impl Device for TerminalDevice {
             }
         }
         let clocks_per_recv: Option<usize> = if self.control_registers.baud > 0 {
-            Some(self.master_clock_freq as usize / self.control_registers.baud as usize)
+            Some(self.clki_hz as usize / self.control_registers.baud as usize)
         } else {
             None
         };
