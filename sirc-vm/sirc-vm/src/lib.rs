@@ -106,8 +106,10 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
     };
 
     // Every poll is one CLKI cycle, the only clock the chips see (the master clock is twice that and
-    // nothing in the machine runs from it), and the CPU does one phase per poll, so an instruction
-    // is six polls. There is no divider to model.
+    // nothing in the machine runs from it), and the CPU does one phase per poll. An ordinary
+    // instruction with no bus waits is six polls; a wait state holds the phase for more polls, so
+    // the clock's cadence is fixed and an instruction's duration is not. There is no divider to
+    // model.
     start_loop(vm.vsync_frequency, execute);
 
     if let Some(register_dump_file) = register_dump_file {
