@@ -604,3 +604,106 @@ fn a_region_does_not_load_more_than_its_segment() {
     mem.map_region("r", 2, true, Box::new(new_stub_memory_mapped_device()));
     mem.load_binary_data_into_segment("r", &vec![0_u8; 0x1_0000 * 2 + 2]);
 }
+
+// Unmapped regions (system manual, "What Happens at an Unmapped Address") ----------------------
+
+/// A bus with the six populated regions (0 to 5) and a master that holds one request.
+fn bus_with_populated_regions(request: BusAssertions) -> peripheral_bus::BusPeripheral {
+    let mut bus = new_bus_peripheral(Box::new(RequestMaster(request)));
+    for region in 0..=5 {
+        bus.map_region(
+            "populated",
+            region,
+            true,
+            Box::new(new_stub_memory_mapped_device()),
+        );
+    }
+    bus
+}
+
+fn strobed(address: u32, op: peripheral_bus::device::BusOperation) -> BusAssertions {
+    BusAssertions {
+        address,
+        op,
+        bus_access_strobe: true,
+        ..BusAssertions::default()
+    }
+}
+
+#[test]
+fn a_cycle_to_region_6_or_7_raises_a_bus_error_in_the_same_poll() {
+    use peripheral_bus::device::BusOperation;
+    // The first, a middle and the last word of each unmapped region, and one in every one of the
+    // 32 segments the region would span if a device were there.
+    let mut addresses = vec![
+        0x00C0_0000,
+        0x00D0_1234,
+        0x00DF_FFFF,
+        0x00E0_0000,
+        0x00FF_FFFF,
+    ];
+    for segment in 0..32_u32 {
+        addresses.push(0x00C0_0000 + (segment << 16) + 0x0042);
+        addresses.push(0x00E0_0000 + (segment << 16) + 0x0042);
+    }
+    for address in addresses {
+        assert!(matches!(region_of(address), 6 | 7));
+        for op in [BusOperation::Read, BusOperation::Write] {
+            let mut bus = bus_with_populated_regions(strobed(address, op));
+            let response = bus.poll_all(BusAssertions::default());
+            assert!(response.bus_error, "{address:#010x} {op:?}");
+            assert!(!response.bus_acknowledge, "{address:#010x} {op:?}");
+            assert!(!response.bus_protection_error, "{address:#010x} {op:?}");
+        }
+    }
+}
+
+#[test]
+fn the_bus_error_is_held_for_every_cycle_the_strobe_is_held() {
+    use peripheral_bus::device::BusOperation;
+    // A master that waits for an acknowledge keeps its request up: each cycle is an error.
+    let mut bus = bus_with_populated_regions(strobed(0x00C0_0000, BusOperation::Read));
+    for _ in 0..4 {
+        assert!(bus.poll_all(BusAssertions::default()).bus_error);
+    }
+}
+
+#[test]
+fn populated_regions_never_raise_a_bus_error() {
+    use peripheral_bus::device::BusOperation;
+    for region in 0..=5_u32 {
+        for offset in [0, 0x1234, 0x1F_FFFF] {
+            for op in [BusOperation::Read, BusOperation::Write] {
+                let address = (region << 21) + offset;
+                let mut bus = bus_with_populated_regions(strobed(address, op));
+                let response = bus.poll_all(BusAssertions::default());
+                assert!(!response.bus_error, "{address:#010x} {op:?}");
+                assert!(response.bus_acknowledge, "{address:#010x} {op:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_address_in_region_6_or_7_without_the_strobe_is_not_a_cycle() {
+    // The CPU leaves the address on the bus through phases that make no access.
+    for address in [0x00C0_0000, 0x00E0_1234] {
+        let mut bus = bus_with_populated_regions(BusAssertions {
+            address,
+            ..BusAssertions::default()
+        });
+        assert!(!bus.poll_all(BusAssertions::default()).bus_error);
+    }
+}
+
+#[test]
+fn a_bus_with_nothing_mapped_in_a_region_raises_the_error_for_that_region_too() {
+    use peripheral_bus::device::BusOperation;
+    // The error is for any strobe nobody answers, not a special case of regions 6 and 7.
+    let mut bus = new_bus_peripheral(Box::new(RequestMaster(strobed(
+        0x0040_0000,
+        BusOperation::Read,
+    ))));
+    bus.map_region("r0", 0, true, Box::new(new_stub_memory_mapped_device()));
+    assert!(bus.poll_all(BusAssertions::default()).bus_error);
+}
