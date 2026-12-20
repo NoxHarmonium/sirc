@@ -51,8 +51,11 @@ const R_COUNT: u8 = 3;
 /// What a test sets before the instruction runs.
 #[derive(Clone, Copy)]
 struct Setup {
-    /// The low word of each address pair (the high word is the data segment for L, A and S).
+    /// The low word of each address pair (the high words are in `high`).
     low: [u16; 3],
+    /// The high word of each pair. The same segment for all three unless a test is about
+    /// which segment an address calculation carries over.
+    high: [u16; 3],
     offset: u16,
     count: u16,
     source: u16,
@@ -62,6 +65,7 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             low: [0x0100, 0x0200, 0x0300],
+            high: [DATA_SEGMENT; 3],
             offset: 0,
             count: 0,
             source: 0x1234,
@@ -108,6 +112,9 @@ fn register_form(
     })
 }
 
+/// Three different segments, so that a calculation that keeps the wrong pair's segment is noticed.
+const DISTINCT_SEGMENTS: [u16; 3] = [0x0011, 0x0022, 0x0033];
+
 const NO_SHIFT: (ShiftOperand, ShiftType, u8) = (ShiftOperand::Immediate, ShiftType::None, 0);
 
 /// Runs one instruction. Memory words 0x0000 to 0xFFFF of the data segment hold their own
@@ -116,11 +123,9 @@ fn run(instruction: &InstructionData, setup: Setup) -> (TestCpuState, TestCpuSta
     common::run_instruction(
         instruction,
         move |registers: &mut Registers, bus: &mut BusPeripheral| {
-            for (pair, low) in [L, A, S].into_iter().zip(setup.low) {
-                registers.set_address_register_at_index(
-                    pair,
-                    (u32::from(DATA_SEGMENT) << 16) | u32::from(low),
-                );
+            for ((pair, low), high) in [L, A, S].into_iter().zip(setup.low).zip(setup.high) {
+                registers
+                    .set_address_register_at_index(pair, (u32::from(high) << 16) | u32::from(low));
             }
             registers.set_at_index(R_OFFSET, setup.offset);
             registers.set_at_index(R_COUNT, setup.count);
@@ -666,7 +671,10 @@ fn ldea_writes_the_source_segment_and_the_low_word_plus_the_displacement_to_the_
                 continue;
             }
             for disp in [0_u16, 4, 0xFFFC, 0x7FFF, 0x8000] {
-                let setup = Setup::default();
+                let setup = Setup {
+                    high: DISTINCT_SEGMENTS,
+                    ..Setup::default()
+                };
                 let ldea = immediate(
                     Instruction::LoadEffectiveAddressFromIndirectImmediate,
                     dest,
@@ -695,6 +703,7 @@ fn ldea_writes_the_source_segment_and_the_low_word_plus_the_displacement_to_the_
 fn ldea_register_offset_uses_the_unshifted_register() {
     let setup = Setup {
         offset: 0x0030,
+        high: DISTINCT_SEGMENTS,
         ..Setup::default()
     };
     let ldea = register_form(
@@ -708,12 +717,19 @@ fn ldea_register_offset_uses_the_unshifted_register() {
     );
     let (_, after) = run(&ldea, setup);
     assert_eq!(pair_low(&after.registers, S), 0x0200 + 0x0030);
+    assert_eq!(
+        pair_high(&after.registers, S),
+        DISTINCT_SEGMENTS[usize::from(A)]
+    );
 }
 
 #[test]
 fn ldea_pre_decrement_decrements_the_source_before_adding_the_displacement() {
     for disp in [0_u16, 4, 0xFFFF] {
-        let setup = Setup::default();
+        let setup = Setup {
+            high: DISTINCT_SEGMENTS,
+            ..Setup::default()
+        };
         let ldea = immediate(
             Instruction::LoadEffectiveAddressFromIndirectImmediatePreDecrement,
             S,
@@ -732,11 +748,15 @@ fn ldea_pre_decrement_decrements_the_source_before_adding_the_displacement() {
             pair_low(&after.registers, S),
             decremented.wrapping_add(disp)
         );
-        assert_eq!(pair_high(&after.registers, S), DATA_SEGMENT);
+        assert_eq!(
+            pair_high(&after.registers, S),
+            DISTINCT_SEGMENTS[usize::from(A)]
+        );
     }
     // Register form, from a source low word of 0 (the decrement wraps).
     let mut setup = Setup {
         offset: 5,
+        high: DISTINCT_SEGMENTS,
         ..Setup::default()
     };
     setup.low[usize::from(A)] = 0;
@@ -752,13 +772,20 @@ fn ldea_pre_decrement_decrements_the_source_before_adding_the_displacement() {
     let (_, after) = run(&ldea, setup);
     assert_eq!(pair_low(&after.registers, A), 0xFFFF);
     assert_eq!(pair_low(&after.registers, S), 4);
+    assert_eq!(
+        pair_high(&after.registers, S),
+        DISTINCT_SEGMENTS[usize::from(A)]
+    );
 }
 
 #[test]
 fn ldel_saves_the_next_instruction_address_in_l_and_computes_from_the_source() {
     for dest in [A, S] {
         let src = if dest == A { S } else { A };
-        let setup = Setup::default();
+        let setup = Setup {
+            high: DISTINCT_SEGMENTS,
+            ..Setup::default()
+        };
         let ldel = immediate(
             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
             dest,
@@ -781,7 +808,10 @@ fn ldel_saves_the_next_instruction_address_in_l_and_computes_from_the_source() {
             pair_low(&after.registers, dest),
             setup.low[usize::from(src)] + 6
         );
-        assert_eq!(pair_high(&after.registers, dest), DATA_SEGMENT);
+        assert_eq!(
+            pair_high(&after.registers, dest),
+            DISTINCT_SEGMENTS[usize::from(src)]
+        );
     }
 }
 
@@ -799,6 +829,7 @@ fn ldel_post_increment_computes_from_the_original_source_then_increments_it() {
     ] {
         let setup = Setup {
             offset: 6,
+            high: DISTINCT_SEGMENTS,
             ..Setup::default()
         };
         let ldel = if register_form_used {
@@ -813,6 +844,10 @@ fn ldel_post_increment_computes_from_the_original_source_then_increments_it() {
             "from the original A"
         );
         assert_eq!(pair_low(&after.registers, A), 0x0201, "A incremented");
+        assert_eq!(
+            pair_high(&after.registers, S),
+            DISTINCT_SEGMENTS[usize::from(A)]
+        );
         assert_eq!(pair_low(&after.registers, L), NEXT_PC);
     }
 }
