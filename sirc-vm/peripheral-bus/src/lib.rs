@@ -46,6 +46,7 @@ pub mod device;
 pub mod helpers;
 pub mod memory_mapped_device;
 pub mod reset_unit;
+pub mod timing;
 
 use std::fs::read;
 use std::path::Path;

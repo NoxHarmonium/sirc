@@ -29,6 +29,7 @@ use device_ram::{
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use peripheral_bus::clock::Region;
 use peripheral_bus::new_bus_peripheral;
+use peripheral_bus::timing::WORKING_MEMORY_CYCLES;
 use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
     new_cpu_peripheral_with_config, CpuConfig,
@@ -278,7 +279,7 @@ fn setup_vm(args: &Args) -> Vm {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
-    let program_ram_device = new_ram_device_with_latency(2);
+    let program_ram_device = new_ram_device_with_latency(WORKING_MEMORY_CYCLES);
     let terminal_device = if args.preload_stdin {
         new_terminal_device_with_preloaded_stdin(args.region.clki_hz())
     } else {
