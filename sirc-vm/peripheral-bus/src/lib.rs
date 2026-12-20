@@ -49,6 +49,14 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// Makes a lazy device be polled on the cycle `now`, the next one, whatever it last said about
+    /// its schedule. For when something other than the bus has changed its state.
+    fn wake_at(&mut self, now: Cycle) {
+        if self.lazy {
+            self.next_event_cycle = Some(now);
+        }
+    }
+
     fn address_is_in_segment_range(&self, address: u32) -> bool {
         let masked_segment_address = self.address & ADDRESS_MASK;
         let masked_input_address = address & ADDRESS_MASK;
@@ -163,11 +171,16 @@ impl BusPeripheral {
     /// # Panics
     /// Will panic if the specified segment is not found, or if the binary data will not fit in the segment
     pub fn load_binary_data_into_segment(&mut self, label: &str, binary_data: &[u8]) {
+        let now = self.cycle;
         let maybe_segment = self.get_segment_for_label(label);
 
         let (segment_size, device) = maybe_segment.map_or_else(
             || panic!("Could not find segment with name: {label}"),
-            |segment| (segment.size, &mut segment.device),
+            |segment| {
+                // The load can change what the device does next, behind its cached schedule.
+                segment.wake_at(now);
+                (segment.size, &mut segment.device)
+            },
         );
 
         assert!(
@@ -240,6 +253,7 @@ impl BusPeripheral {
     /// Will panic if the segment is in use (unlikely), the segment is readonly or if the internal address calculation goes out of bounds.
     pub fn write_address(&mut self, address: u32, value: u16) {
         let address = address & ADDRESS_MASK;
+        let now = self.cycle;
         self.get_segment_for_address(address).map_or_else(|| {
              // If a segment isn't mapped, the value just goes into a black hole
              warn!(
@@ -254,6 +268,9 @@ impl BusPeripheral {
 
             let relative_address = address - (segment.address & ADDRESS_MASK);
             segment.device.write_address(relative_address , value);
+            // A device that was idle may have been given something to do. It cannot say so until
+            // it is polled, so poll it on the next cycle and let it report its schedule then.
+            segment.wake_at(now);
         });
     }
 

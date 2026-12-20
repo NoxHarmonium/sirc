@@ -9,7 +9,7 @@ use log::{trace, warn};
 use memmap::{MmapMut, MmapOptions};
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
-    device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
+    device::BusAssertions, device::Cycle, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 
 pub enum SegmentMemCell {
@@ -120,6 +120,21 @@ impl Device for RamDevice {
             BusAssertions::default()
         }
     }
+    fn lazy_polling(&self) -> bool {
+        true
+    }
+
+    // RAM has no state that changes with time while idle, so there is nothing to catch up. The
+    // default `catch_up_to` is right.
+
+    /// Only a request that is waiting out its latency needs the next clock. An idle RAM does
+    /// nothing until it is selected, and then it is polled anyway.
+    fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
+        self.active_request.map(|_| now + 1)
+    }
+
+    // An idle RAM asserts nothing, which is what the default `held_outputs` returns.
+
     fn as_any(&mut self) -> &mut dyn Any {
         self
     }
