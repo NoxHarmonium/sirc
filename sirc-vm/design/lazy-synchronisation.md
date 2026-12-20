@@ -91,7 +91,7 @@ and skipping that bookkeeping for devices that did not opt in brought the cost t
 `poll` stays as it is. It handles one cycle with the real bus state. `catch_up_to` covers the cycles in between, which by
 construction were idle for this device.
 
-A lazy device makes one promise: **in a cycle where it is not selected and not at an event, nothing on the bus can change
+A lazy device makes one promise: **in a cycle where it is not selected (addressed with the access strobe up) and not at an event, nothing on the bus can change
 its state, except RSTO, which the bus delivers to every device (see below).** The other broadcast pins (HALT, TRCE, SYNC,
 PROT, the address and data lines, other devices' acknowledge and error pins) are not seen by a lazy device unless it
 returns `Some(now + 1)` from `next_event_cycle` to ask for every cycle. A device that really does watch the bus, for example a
@@ -118,7 +118,9 @@ Each segment carries `lazy: bool` (from `lazy_polling`, read at map time), `caug
 `next_event_cycle: Option<Cycle>`. A segment that is not lazy is polled every cycle with none of the steps below. For cycle `t`:
 
 1. Poll the CPU, as now. The reset-unit logic is unchanged.
-2. Decode the address once. For the selected segment, call `catch_up_to(t)` if `caught_up_to < t`, then `poll(master, true)`, then
+2. Decode the address once. A segment is selected only if the address is in its range and the access strobe is up: the CPU
+   leaves the address on the bus through phases that make no access, and a chip select that ignored the strobe would poll
+   the device on all of them. For the selected segment, call `catch_up_to(t)` if `caught_up_to < t`, then `poll(master, true)`, then
    set `caught_up_to = t + 1` and refresh `next_event_cycle` and the cached held outputs. This is where an access happens.
 3. For every other segment: if `next_event_cycle <= t`, do the same with `selected = false`. Otherwise skip it and OR in its
    cached held outputs.

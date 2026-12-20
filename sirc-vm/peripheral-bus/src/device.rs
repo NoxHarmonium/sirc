@@ -246,7 +246,8 @@ pub trait Device {
     /// Whether this device takes part in lazy polling. The bus asks once, when the device is
     /// mapped. A device that returns false (the default) is polled on every cycle and the bus does
     /// no scheduling for it at all, so it costs exactly what it always did. A device that returns
-    /// true is polled only when it is addressed, when its `next_event_cycle` is due, or on reset,
+    /// true is polled only when it is addressed with the access strobe (BAS) up, when its
+    /// `next_event_cycle` is due, or on reset,
     /// and the bus calls `catch_up_to`, `next_event_cycle` and `held_outputs` on it.
     fn lazy_polling(&self) -> bool {
         false

@@ -333,12 +333,17 @@ impl BusPeripheral {
         let mut out = master_assertions;
         for segment in &mut self.segments {
             let selected = segment.address_is_in_segment_range(master_assertions.address);
-            // A lazy device runs when it is addressed, when it has an event due, or when the reset
-            // pin needs to reach it. Otherwise it contributes what it was holding asserted. Any
+            // A lazy device runs when it is addressed with the access strobe up (the chip select of
+            // real hardware includes the strobe, and the CPU leaves the address on the bus through
+            // phases that make no access), when it has an event due, or when the reset pin needs to
+            // reach it. Otherwise it contributes what it was holding asserted. Any
             // other device is polled on every cycle with no scheduling.
             if segment.lazy && !force_eager {
                 let due = segment.next_event_cycle.is_some_and(|event| event <= now);
-                if !(selected || due || master_assertions.reset_devices_on_bus) {
+                if !((selected && master_assertions.bus_access_strobe)
+                    || due
+                    || master_assertions.reset_devices_on_bus)
+                {
                     out = out | segment.held_outputs;
                     continue;
                 }

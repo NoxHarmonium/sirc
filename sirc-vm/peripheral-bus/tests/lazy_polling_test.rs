@@ -309,3 +309,28 @@ fn a_dump_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
     let _ = bus.dump_segment("PROBE");
     assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
 }
+
+#[test]
+fn a_lazy_device_is_not_polled_when_it_is_only_addressed() {
+    // The CPU leaves the address on the bus through phases that make no access. Only a cycle with
+    // the access strobe up selects the device.
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(
+        vec![
+            idle_on(DEVICE_ADDRESS),
+            idle_on(DEVICE_ADDRESS),
+            read_from(DEVICE_ADDRESS),
+            idle_on(DEVICE_ADDRESS),
+        ],
+        &probe,
+    );
+    // The device is polled once when it is mapped, to report its first event.
+    run(&mut bus, 1);
+    let polls_after_mapping = probe.borrow().polls;
+    run(&mut bus, 1);
+    assert_eq!(probe.borrow().polls, polls_after_mapping);
+    run(&mut bus, 1);
+    assert_eq!(probe.borrow().polls, polls_after_mapping + 1);
+    run(&mut bus, 1);
+    assert_eq!(probe.borrow().polls, polls_after_mapping + 1);
+}
