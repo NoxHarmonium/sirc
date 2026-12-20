@@ -3,7 +3,7 @@ use std::{any::Any, mem::take};
 use log::debug;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
-    device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
+    device::BusAssertions, device::Cycle, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 
 /// Word offset of the simulator-only exit register.
@@ -16,9 +16,9 @@ pub const EXIT_SIMULATION_VALUE: u16 = 1;
 /// Allows programs to assert interrupts etc. when they need to
 ///
 pub struct DebugDevice {
-    pub trigger_bus_error: bool,
-    pub trigger_protection_error: bool,
-    pub trigger_interrupt: u8,
+    trigger_bus_error: bool,
+    trigger_protection_error: bool,
+    trigger_interrupt: u8,
     exit_requested: bool,
 }
 
@@ -73,6 +73,22 @@ impl Device for DebugDevice {
         }
         io_assertions
     }
+    fn lazy_polling(&self) -> bool {
+        true
+    }
+
+    /// A trigger is a request that the next poll turns into a pin. A write is itself a poll, and
+    /// that poll consumes the trigger it just set, so nothing is normally pending between polls.
+    /// The check is still made, so that a trigger left over for any reason is raised on the next
+    /// clock whether or not the device is selected.
+    fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
+        let pending = self.trigger_bus_error
+            || self.trigger_protection_error
+            || self.trigger_interrupt > 0
+            || self.exit_requested;
+        pending.then_some(now + 1)
+    }
+
     fn as_any(&mut self) -> &mut dyn Any {
         self
     }
