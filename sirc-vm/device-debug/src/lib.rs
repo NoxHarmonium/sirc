@@ -34,6 +34,11 @@ pub const fn new_debug_device() -> DebugDevice {
 
 impl Device for DebugDevice {
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        // RSTO resets the chips on the bus: whatever was requested is dropped, unanswered.
+        if bus_assertions.reset_devices_on_bus {
+            *self = new_debug_device();
+            return BusAssertions::default();
+        }
         let io_assertions = self.perform_bus_io(bus_assertions, selected);
         // Consume the request once, preserving the store acknowledgment and any
         // independently pending debug signals returned below.

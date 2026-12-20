@@ -124,12 +124,47 @@ impl Segment {
     }
 }
 
+/// A boot overlay: while it is set, one region is answered by a different device than its own.
+///
+/// It is what lets a machine start from a ROM and then run from RAM at the same addresses. The
+/// region `replaces` is answered by the device in the first of `sources` that has one, as well as
+/// by the device's own region, and the device of `replaces` does not answer. The overlay is set
+/// when the machine is reset and is cleared by a write to the region `cleared_by_write_to`.
+#[derive(Clone, Debug)]
+struct BootOverlay {
+    replaces: usize,
+    sources: Vec<usize>,
+    cleared_by_write_to: usize,
+    active: bool,
+}
+
+/// What the overlay does on one cycle, resolved once so that the devices can be selected without
+/// borrowing the bus.
+#[derive(Clone, Copy)]
+struct ActiveOverlay {
+    replaces: usize,
+    /// The region whose device answers in place of `replaces`, if any is mapped.
+    source: Option<usize>,
+}
+
+impl ActiveOverlay {
+    /// Whether a device mapped to `region` is selected by `address`.
+    fn selects(overlay: Option<Self>, region: usize, address: u32) -> bool {
+        let selected = region_of(address);
+        match overlay {
+            Some(overlay) if selected == overlay.replaces => overlay.source == Some(region),
+            _ => selected == region,
+        }
+    }
+}
+
 pub struct BusPeripheral {
     pub bus_master: Box<dyn Device>,
     segments: Vec<Segment>,
     /// The index in `segments` of the device each region selects. The decoder is a table lookup, so
     /// a host access does not search for the device.
     regions: [Option<usize>; REGION_COUNT],
+    boot_overlay: Option<BootOverlay>,
     reset_unit: ResetUnit,
     /// The cycle that the next call to `poll_all` runs.
     cycle: Cycle,
@@ -144,6 +179,7 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         bus_master,
         segments: vec![],
         regions: [None; REGION_COUNT],
+        boot_overlay: None,
         reset_unit: ResetUnit::new(),
         cycle: Cycle(0),
         force_eager: false,
@@ -169,11 +205,73 @@ impl BusPeripheral {
         self.segments.iter_mut().find(|s| s.label == label)
     }
 
+    /// Sets up a boot overlay and sets it (see [`BootOverlay`]). The region `replaces` is answered
+    /// by the device of the first region in `sources` that has one until a write to the region
+    /// `cleared_by_write_to` clears the overlay. Resetting the devices on the bus sets it again.
+    ///
+    /// # Panics
+    /// Will panic if a region is not 0 to 7, `sources` is empty or holds `replaces`, or an overlay
+    /// has already been set up.
+    pub fn set_boot_overlay(
+        &mut self,
+        replaces: usize,
+        sources: &[usize],
+        cleared_by_write_to: usize,
+    ) {
+        assert!(
+            self.boot_overlay.is_none(),
+            "There is already a boot overlay"
+        );
+        assert!(!sources.is_empty(), "A boot overlay needs a source");
+        for region in sources.iter().chain([&replaces, &cleared_by_write_to]) {
+            assert!(*region < REGION_COUNT, "There is no region {region}");
+        }
+        assert!(
+            !sources.contains(&replaces),
+            "A boot overlay cannot be answered by the region it replaces"
+        );
+        self.boot_overlay = Some(BootOverlay {
+            replaces,
+            sources: sources.to_vec(),
+            cleared_by_write_to,
+            active: true,
+        });
+    }
+
+    /// Whether the boot overlay is set. False if there is no overlay.
+    #[must_use]
+    pub fn boot_overlay_active(&self) -> bool {
+        self.boot_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.active)
+    }
+
+    /// What the overlay does now, or `None` if there is none or it is clear.
+    fn active_overlay(&self) -> Option<ActiveOverlay> {
+        let overlay = self
+            .boot_overlay
+            .as_ref()
+            .filter(|overlay| overlay.active)?;
+        Some(ActiveOverlay {
+            replaces: overlay.replaces,
+            source: overlay
+                .sources
+                .iter()
+                .copied()
+                .find(|region| self.regions[*region].is_some()),
+        })
+    }
+
     #[must_use]
     pub fn get_segment_for_address(&mut self, address: u32) -> Option<&mut Segment> {
-        if let Some(index) = self.regions[region_of(address)] {
+        let region = match self.active_overlay() {
+            Some(overlay) if region_of(address) == overlay.replaces => overlay.source,
+            _ => Some(region_of(address)),
+        };
+        if let Some(index) = region.and_then(|region| self.regions[region]) {
             return self.segments.get_mut(index);
         }
+        region?;
         self.segments
             .iter_mut()
             .find(|s| s.address_is_in_segment_range(address))
@@ -439,10 +537,27 @@ impl BusPeripheral {
                 response
             }
         };
+        // A reset sets the overlay before the cycle's devices are selected, so the reset vector is
+        // fetched through it. A write to the clearing region clears it once the cycle is over.
+        if master_assertions.reset_devices_on_bus {
+            if let Some(overlay) = &mut self.boot_overlay {
+                overlay.active = true;
+            }
+        }
+        let overlay = self.active_overlay();
+        let clears_overlay = self.boot_overlay.as_ref().is_some_and(|overlay| {
+            overlay.active
+                && master_assertions.bus_access_strobe
+                && matches!(master_assertions.op, BusOperation::Write)
+                && region_of(master_assertions.address) == overlay.cleared_by_write_to
+        });
         let force_eager = self.force_eager;
         let mut out = master_assertions;
         for segment in &mut self.segments {
-            let selected = segment.address_is_in_segment_range(master_assertions.address);
+            let selected = segment.region.map_or_else(
+                || segment.address_is_in_segment_range(master_assertions.address),
+                |region| ActiveOverlay::selects(overlay, region, master_assertions.address),
+            );
             // A lazy device runs when it is addressed with the access strobe up (the chip select of
             // real hardware includes the strobe, and the CPU leaves the address on the bus through
             // phases that make no access), when it has an event due, or when the reset pin needs to
@@ -488,6 +603,11 @@ impl BusPeripheral {
                 segment.held_outputs = segment.device.held_outputs();
             }
             out = out | response;
+        }
+        if clears_overlay {
+            if let Some(overlay) = &mut self.boot_overlay {
+                overlay.active = false;
+            }
         }
         if out.bus_access_strobe && !out.device_was_activated {
             warn!("No device was mapped for address [0x{:X}]", out.address);

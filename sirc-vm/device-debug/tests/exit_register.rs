@@ -88,3 +88,25 @@ fn exit_does_not_suppress_other_pending_debug_signals() {
         }
     }
 }
+
+#[test]
+fn a_reset_drops_a_pending_request() {
+    let mut device = new_debug_device();
+    // A request that was set from outside the bus, so no poll has consumed it yet.
+    device.write_address(
+        u32::from(EXIT_SIMULATION_REGISTER as u16),
+        EXIT_SIMULATION_VALUE,
+    );
+    device.write_address(0x0, 1);
+    let response = device.poll(
+        BusAssertions {
+            reset_devices_on_bus: true,
+            ..BusAssertions::default()
+        },
+        false,
+    );
+    assert!(!response.exit_simulation);
+    assert!(!response.bus_error);
+    assert_eq!(device.read_address(EXIT_SIMULATION_REGISTER), 0);
+    assert_eq!(device.read_address(0x0), 0);
+}
