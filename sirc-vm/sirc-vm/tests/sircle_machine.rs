@@ -1,0 +1,226 @@
+//! The SIRCLE machine configuration: what is in each region, the boot overlay, and a real boot
+//! from the reset vector in a cartridge or a ROM.
+
+use device_debug::new_debug_device;
+use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
+use peripheral_cpu::{
+    coprocessors::processing_unit::{
+        definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
+        encoding::encode_instruction,
+    },
+    new_cpu_peripheral,
+    registers::{AddressRegisterName, RegisterName},
+};
+use sirc_vm::machine::{ExtraRam, Sircle, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE};
+
+const CARTRIDGE_BASE: u32 = 2 << 21;
+const ROM_BASE: u32 = 1 << 21;
+/// Where the program is in its own region, a few words after the vectors.
+const CODE: u32 = 0x10;
+
+fn image(words: &[(u32, u16)]) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 0x400];
+    for (word, value) in words {
+        bytes[*word as usize * 2..*word as usize * 2 + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    bytes
+}
+
+fn store(register: RegisterName, offset: u16, address: AddressRegisterName) -> Vec<u8> {
+    encode_instruction(&InstructionData::Immediate(ImmediateInstructionData {
+        op_code: Instruction::StoreRegisterToIndirectImmediate,
+        register: register.to_register_index(),
+        value: offset,
+        condition_flag: ConditionFlags::Always,
+        additional_flags: address.to_register_index(),
+    }))
+    .to_vec()
+}
+
+/// A cartridge whose reset vector is the start of its code, which writes to the ROM region (to
+/// clear the overlay) and then stores a word to working memory.
+fn booting_cartridge() -> Vec<u8> {
+    let mut cartridge = image(&[
+        (0, (CARTRIDGE_BASE >> 16) as u16),
+        (1, CODE as u16),
+        (3, 0x00C0), // A word in the vector table that the RAM will not have
+    ]);
+    // STOR r1,(#0,a) with a in the ROM region, then STOR r2,(#5,s) with s in working memory.
+    let code: Vec<u8> = [
+        store(RegisterName::R1, 0, AddressRegisterName::Address),
+        store(RegisterName::R2, 5, AddressRegisterName::StackPointer),
+    ]
+    .concat();
+    cartridge[CODE as usize * 2..CODE as usize * 2 + code.len()].copy_from_slice(&code);
+    cartridge
+}
+
+fn machine_bus(sircle: Sircle) -> BusPeripheral {
+    let mut cpu = new_cpu_peripheral();
+    cpu.registers.sr = 0;
+    cpu.registers.ah = (ROM_BASE >> 16) as u16;
+    cpu.registers.al = 0x0100;
+    cpu.registers.sh = 0;
+    cpu.registers.sl = 0x0200;
+    cpu.registers.r1 = 0x1111;
+    cpu.registers.r2 = 0xBEEF;
+    // Jump to the reset vector, as the VM does.
+    cpu.reset();
+    let mut bus = new_bus_peripheral(Box::new(cpu));
+    sircle.map_onto(&mut bus).unwrap();
+    bus
+}
+
+fn run(bus: &mut BusPeripheral, polls: usize) {
+    let mut response = BusAssertions::default();
+    for _ in 0..polls {
+        response = bus.poll_all(response);
+        assert!(!response.bus_error, "bus error");
+        assert!(!response.bus_protection_error);
+    }
+}
+
+#[test]
+fn a_cartridge_boots_through_the_overlay_and_clears_it_by_writing_to_the_rom_region() {
+    let mut bus = machine_bus(Sircle {
+        rom: Some(vec![0; 0x100]),
+        cartridge: Some(booting_cartridge()),
+        ..Sircle::default()
+    });
+    assert!(bus.boot_overlay_active());
+    // The cartridge's vector table is what answers at address 0.
+    assert_eq!(bus.read_address(3), 0x00C0);
+    run(&mut bus, 80);
+    assert!(!bus.boot_overlay_active());
+    // The program wrote to working memory, which is what answers at address 0 now.
+    assert_eq!(bus.read_address(0x205), 0xBEEF);
+    assert_eq!(bus.read_address(3), 0);
+    // The cartridge is untouched and still answers in its own region.
+    assert_eq!(bus.read_address(CARTRIDGE_BASE + 3), 0x00C0);
+}
+
+#[test]
+fn with_no_cartridge_the_rom_is_what_boots() {
+    let mut rom = booting_cartridge();
+    // The same program, with the vector pointing into the ROM's own region.
+    rom[0..2].copy_from_slice(&((ROM_BASE >> 16) as u16).to_be_bytes());
+    let mut bus = machine_bus(Sircle {
+        rom: Some(rom),
+        ..Sircle::default()
+    });
+    assert_eq!(bus.read_address(3), 0x00C0);
+    run(&mut bus, 80);
+    assert!(!bus.boot_overlay_active());
+    assert_eq!(bus.read_address(0x205), 0xBEEF);
+    assert_eq!(bus.read_address(ROM_BASE + 3), 0x00C0);
+}
+
+#[test]
+fn the_rom_ignores_the_write_that_clears_the_overlay() {
+    let mut bus = machine_bus(Sircle {
+        rom: Some(vec![0; 0x100]),
+        cartridge: Some(booting_cartridge()),
+        ..Sircle::default()
+    });
+    run(&mut bus, 80);
+    // The program stored r1 (0x1111) at ROM word 0x100, which the ROM did not keep.
+    assert_eq!(bus.read_address(ROM_BASE + 0x100), 0);
+}
+
+#[test]
+fn nothing_answers_the_reset_vector_without_a_rom_or_a_cartridge() {
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    let error = Sircle::default().map_onto(&mut bus).unwrap_err();
+    assert!(error.contains("--cartridge or --rom"), "{error}");
+}
+
+#[test]
+fn extra_ram_can_only_go_in_region_7() {
+    for address in [0x0001_0000, 0x0060_0000, 0x00C0_0000] {
+        let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+        let error = Sircle {
+            rom: Some(vec![0; 2]),
+            extra_ram: vec![ExtraRam {
+                label: "x".into(),
+                address,
+                size: 0xFFFF,
+                writable: true,
+            }],
+            ..Sircle::default()
+        }
+        .map_onto(&mut bus)
+        .unwrap_err();
+        assert!(error.contains("region 7"), "{error}");
+    }
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    Sircle {
+        rom: Some(vec![0; 2]),
+        extra_ram: vec![ExtraRam {
+            label: "x".into(),
+            address: SIMULATOR_BASE + 0x2_0000,
+            size: 0xFFFF,
+            writable: true,
+        }],
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    bus.write_address(SIMULATOR_BASE + 0x2_0001, 0x1234);
+    assert_eq!(bus.read_address(SIMULATOR_BASE + 0x2_0001), 0x1234);
+}
+
+#[test]
+fn an_image_larger_than_a_segment_is_refused() {
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    let error = Sircle {
+        cartridge: Some(vec![0; 0x2_0002]),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap_err();
+    assert!(error.contains(CARTRIDGE), "{error}");
+}
+
+#[test]
+fn region_6_and_7_are_a_bus_error_except_for_the_simulator_devices() {
+    use peripheral_bus::device::{BusOperation, Device};
+    use std::{any::Any, cell::Cell, rc::Rc};
+
+    struct Pins(Rc<Cell<BusAssertions>>);
+    impl Device for Pins {
+        fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+            self.0.get()
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    let pins = Rc::new(Cell::new(BusAssertions::default()));
+    let mut bus = new_bus_peripheral(Box::new(Pins(pins.clone())));
+    Sircle {
+        rom: Some(vec![0; 2]),
+        debug: Some(Box::new(new_debug_device())),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    for (address, bus_error) in [
+        (DEBUG_ADDRESS, false),
+        (DEBUG_ADDRESS + 3, false),
+        (0x00C0_0000, true),
+        (SIMULATOR_BASE, true),
+        (SIMULATOR_BASE + 0x5_0000, true),
+        (0x00FF_FFFF, true),
+    ] {
+        // Address 0x...0003 of the debug device is a plain register.
+        pins.set(BusAssertions {
+            address,
+            op: BusOperation::Read,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        });
+        let response = bus.poll_all(BusAssertions::default());
+        assert_eq!(response.bus_error, bus_error, "{address:#010x}");
+    }
+}

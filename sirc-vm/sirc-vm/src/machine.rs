@@ -1,0 +1,141 @@
+//! SIRCLE as a configuration of the generic bus (system manual, "The Bus and the Address Map").
+//!
+//! The bus knows regions, a boot overlay and devices. This is the one place that says which device
+//! is in which region: working memory in region 0, the system ROM in region 1, the cartridge in
+//! region 2, and, for the simulator only, extra devices in region 7.
+
+use device_ram::{new_ram_device_with_latency, new_rom_device_with_latency};
+use peripheral_bus::{
+    memory_mapped_device::MemoryMappedDevice,
+    timing::{CARTRIDGE_CYCLES, SYSTEM_ROM_CYCLES, WORKING_MEMORY_CYCLES},
+    BusPeripheral,
+};
+
+pub const WORKING_MEMORY_REGION: u32 = 0;
+pub const SYSTEM_ROM_REGION: u32 = 1;
+pub const CARTRIDGE_REGION: u32 = 2;
+/// Where SIRCADA will be. Until it exists, the old video device is mapped at the start of it.
+pub const VIDEO_REGION: u32 = 3;
+/// Region 7 is a bus error on a real console. The simulator puts its own devices there.
+pub const SIMULATOR_REGION: u32 = 7;
+
+pub const WORKING_MEMORY: &str = "WORKING_MEMORY";
+pub const SYSTEM_ROM: &str = "SYSTEM_ROM";
+pub const CARTRIDGE: &str = "CARTRIDGE";
+pub const VIDEO: &str = "VIDEO";
+pub const TERMINAL: &str = "TERMINAL";
+pub const DEBUG: &str = "DEBUG";
+
+/// The first word of region 7 is where the terminal is, and the debug device is a segment on.
+pub const SIMULATOR_BASE: u32 = SIMULATOR_REGION << 21;
+pub const TERMINAL_ADDRESS: u32 = SIMULATOR_BASE;
+pub const DEBUG_ADDRESS: u32 = SIMULATOR_BASE + 0x1_0000;
+/// Where the old video device is, until SIRCADA replaces it.
+pub const VIDEO_ADDRESS: u32 = VIDEO_REGION << 21;
+
+/// Extra plain RAM for programs that need more than the 128 KB of working memory, which a real
+/// console does not have. It can only go in region 7.
+pub struct ExtraRam {
+    pub label: String,
+    pub address: u32,
+    /// The last word offset, as for `map_segment`.
+    pub size: u32,
+    pub writable: bool,
+}
+
+#[derive(Default)]
+pub struct Sircle {
+    /// The contents of the system ROM. With none, region 1 is not mapped.
+    pub rom: Option<Vec<u8>>,
+    /// The contents of the cartridge. With none, region 2 is not mapped (no cartridge is present).
+    pub cartridge: Option<Vec<u8>>,
+    pub video: Option<Box<dyn MemoryMappedDevice>>,
+    pub terminal: Option<Box<dyn MemoryMappedDevice>>,
+    pub debug: Option<Box<dyn MemoryMappedDevice>>,
+    pub extra_ram: Vec<ExtraRam>,
+}
+
+impl Sircle {
+    /// Maps the machine onto `bus`.
+    ///
+    /// Returns an error if nothing would answer the reset vector (no ROM and no cartridge, so the
+    /// first words of the address space would be a bus error), if an image is larger than its
+    /// segment, or if extra RAM is outside region 7.
+    pub fn map_onto(self, bus: &mut BusPeripheral) -> Result<(), String> {
+        if self.rom.is_none() && self.cartridge.is_none() {
+            return Err("nothing answers the reset vector: give --cartridge or --rom".into());
+        }
+        for ram in &self.extra_ram {
+            if (ram.address >> 21) & 0x7 != SIMULATOR_REGION
+                || ((ram.address + ram.size) >> 21) & 0x7 != SIMULATOR_REGION
+            {
+                return Err(format!(
+                    "extra segment {} is not in region 7 (0x{:06X} to 0x{:06X})",
+                    ram.label,
+                    SIMULATOR_BASE,
+                    SIMULATOR_BASE + 0x1F_FFFF
+                ));
+            }
+        }
+        for (label, image) in [(SYSTEM_ROM, &self.rom), (CARTRIDGE, &self.cartridge)] {
+            if image.as_ref().is_some_and(|image| image.len() > 0x2_0000) {
+                return Err(format!(
+                    "the {label} image is larger than one 128 KB segment"
+                ));
+            }
+        }
+
+        bus.map_region(
+            WORKING_MEMORY,
+            WORKING_MEMORY_REGION as usize,
+            true,
+            Box::new(new_ram_device_with_latency(WORKING_MEMORY_CYCLES)),
+        );
+        // The ROM and the cartridge are mapped writable: a write to them is not a protection
+        // error, the device just ignores it (and a write to the ROM clears the boot overlay).
+        if let Some(rom) = &self.rom {
+            bus.map_region(
+                SYSTEM_ROM,
+                SYSTEM_ROM_REGION as usize,
+                true,
+                Box::new(new_rom_device_with_latency(SYSTEM_ROM_CYCLES)),
+            );
+            bus.load_binary_data_into_segment(SYSTEM_ROM, rom);
+        }
+        if let Some(cartridge) = &self.cartridge {
+            bus.map_region(
+                CARTRIDGE,
+                CARTRIDGE_REGION as usize,
+                true,
+                Box::new(new_rom_device_with_latency(CARTRIDGE_CYCLES)),
+            );
+            bus.load_binary_data_into_segment(CARTRIDGE, cartridge);
+        }
+        // While the overlay is set the cartridge answers in region 0, or the ROM if there is none.
+        bus.set_boot_overlay(
+            WORKING_MEMORY_REGION as usize,
+            &[CARTRIDGE_REGION as usize, SYSTEM_ROM_REGION as usize],
+            SYSTEM_ROM_REGION as usize,
+        );
+
+        if let Some(video) = self.video {
+            bus.map_segment(VIDEO, VIDEO_ADDRESS, 0xFFFF, true, video);
+        }
+        if let Some(terminal) = self.terminal {
+            bus.map_segment(TERMINAL, TERMINAL_ADDRESS, 0xF, true, terminal);
+        }
+        if let Some(debug) = self.debug {
+            bus.map_segment(DEBUG, DEBUG_ADDRESS, 0xF, true, debug);
+        }
+        for ram in self.extra_ram {
+            bus.map_segment(
+                &ram.label,
+                ram.address,
+                ram.size,
+                ram.writable,
+                Box::new(new_ram_device_with_latency(WORKING_MEMORY_CYCLES)),
+            );
+        }
+        Ok(())
+    }
+}

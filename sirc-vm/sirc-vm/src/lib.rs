@@ -15,6 +15,7 @@
 
 pub mod debug_adapter;
 mod debugger;
+pub mod machine;
 pub mod utils;
 
 use std::{

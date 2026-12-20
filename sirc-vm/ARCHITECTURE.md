@@ -92,6 +92,15 @@ mapped (and that device still answers in its own region), and the device of `rep
 devices on the bus (RSTO) sets it again. The bus knows only regions: what is in them, and which is which, is the
 machine's configuration. A device that has state of its own drops it when it sees `reset_devices_on_bus`.
 
+`--machine sircle` builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
+region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
+region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, the old video device at the start of
+region 3, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
+ROM region). `--dev-devices` adds the simulator's terminal and debug devices, and `--segment` adds extra RAM, in
+region 7 only. A machine with neither a ROM nor a cartridge is refused, since nothing would answer the reset vector.
+`--machine legacy` (the default for now) is the original map the examples still use, until they are moved
+(E2.10).
+
 Today's map does **not** match the system manual (RAM at 0, terminal at `0x0A`, debug at `0x0B`, video at `0x0C`).
 Direction (E2): an 8-region decoder on A23 to A21 with 32 repeating segments per region, BERR for regions 6 and 7,
 wait states per region, boot overlay, and the debug and terminal devices moved to a `--dev-devices` region.
