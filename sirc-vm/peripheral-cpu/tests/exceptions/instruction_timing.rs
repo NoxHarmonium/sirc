@@ -475,13 +475,20 @@ fn wait_with_an_interrupt_already_pending_takes_twelve_plus_six_cycles() {
         false,
         ConditionFlags::Always,
     );
-    let mut m = Timed::new(&wait, 0);
-    set_hardware_interrupt_enable(&mut m.cpu.registers, 0b1111);
-    m.interrupt = 0b0001;
-    // Pending before the WAIT's own dispatch slot begins, but not before the WAIT is fetched.
-    m.interrupt_from = 3;
-    assert_eq!(m.cycles_to_next_fetch(), 18);
-    assert_eq!(m.cpu.registers.pl, HANDLER);
+    // Two instruction fetches (the WAIT) and two vector fetches each take w extra clocks.
+    for waits in 0..=3 {
+        let mut m = Timed::new(&wait, waits);
+        set_hardware_interrupt_enable(&mut m.cpu.registers, 0b1111);
+        m.interrupt = 0b0001;
+        // Pending before the WAIT's own dispatch slot begins, but not before the WAIT is fetched.
+        m.interrupt_from = 3;
+        assert_eq!(
+            m.cycles_to_next_fetch(),
+            18 + 4 * waits,
+            "WAIT with {waits} wait states"
+        );
+        assert_eq!(m.cpu.registers.pl, HANDLER);
+    }
 }
 
 #[test]
@@ -491,33 +498,35 @@ fn wait_idles_until_an_interrupt_arrives_and_then_dispatches_it() {
         false,
         ConditionFlags::Always,
     );
-    let mut m = Timed::new(&wait, 0);
-    set_hardware_interrupt_enable(&mut m.cpu.registers, 0b1111);
-    let mut fetches = 0;
-    for _ in 0..120 {
-        let clock = m.clock();
-        if clock.fresh && clock.out.bus_access_type == BusAccessType::InstructionFetch {
-            fetches += 1;
+    'waits: for waits in 0..=3 {
+        let mut m = Timed::new(&wait, waits);
+        set_hardware_interrupt_enable(&mut m.cpu.registers, 0b1111);
+        let mut fetches = 0;
+        for _ in 0..120 {
+            let clock = m.clock();
+            if clock.fresh && clock.out.bus_access_type == BusAccessType::InstructionFetch {
+                fetches += 1;
+            }
         }
-    }
-    // Only the two fetches of the WAIT itself: nothing else is fetched while it idles.
-    assert_eq!(fetches, 2);
-    m.interrupt = 0b0001;
-    let raised = m.cycles;
-    for _ in 0..40 {
-        let clock = m.clock();
-        if clock.fresh
-            && clock.out.bus_access_type == BusAccessType::InstructionFetch
-            && clock.out.address == u32::from(HANDLER)
-        {
-            // The interrupt is taken at the next slot boundary, then its dispatch takes 6 cycles.
-            assert!(
-                (6..12).contains(&(clock.index - raised)),
-                "handler fetched {} clocks after the interrupt",
-                clock.index - raised
-            );
-            return;
+        // Only the two fetches of the WAIT itself: nothing else is fetched while it idles.
+        assert_eq!(fetches, 2);
+        m.interrupt = 0b0001;
+        let raised = m.cycles;
+        for _ in 0..40 {
+            let clock = m.clock();
+            if clock.fresh
+                && clock.out.bus_access_type == BusAccessType::InstructionFetch
+                && clock.out.address == u32::from(HANDLER)
+            {
+                // The interrupt is taken at the next slot boundary, then its dispatch takes 6 cycles.
+                assert!(
+                    (6..=12 + 4 * waits).contains(&(clock.index - raised)),
+                    "handler fetched {} clocks after the interrupt with {waits} wait states",
+                    clock.index - raised
+                );
+                continue 'waits;
+            }
         }
+        panic!("the interrupt was never dispatched");
     }
-    panic!("the interrupt was never dispatched");
 }
