@@ -287,3 +287,25 @@ fn an_eager_device_is_never_asked_to_catch_up_by_the_host() {
     bus.catch_up_all();
     assert!(probe.borrow().catch_ups.is_empty());
 }
+
+#[test]
+fn a_bulk_load_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 10);
+    assert!(probe.borrow().catch_ups.is_empty());
+
+    bus.load_binary_data_into_segment("PROBE", &[0, 1, 0, 2]);
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+}
+
+#[test]
+fn a_dump_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
+    let probe = Rc::new(RefCell::new(Probe::lazy()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    run(&mut bus, 10);
+    assert!(probe.borrow().catch_ups.is_empty());
+
+    let _ = bus.dump_segment("PROBE");
+    assert_eq!(probe.borrow().catch_ups, vec![Cycle(10)]);
+}
