@@ -59,8 +59,10 @@ headroom where it had none.
 
 What happened, and what is left:
 
-- RAM and the debug device are lazy, and a lazy device is polled only when it is addressed with the strobe up (#678). That
-  is the whole of the 17% on the first row.
+- RAM and the debug device are lazy, and a lazy device is polled on a clock only when the address is in its range and the strobe is up (#678), when one of
+  its scheduled events is due, or when reset is asserted. A request held through wait states is therefore still served:
+  the device is polled when the request starts, and again when its event comes due. That is the whole of the 17% on the
+  first row.
 - The second row gains only 4% because the terminal and the legacy video device are still polled every clock: together they
   are 1.7 ms, 39% of the run, while doing nothing for this program. The terminal could become lazy, but the legacy video
   device is being replaced by SIRCADA (E4), written lazy-first, and its per-clock renderer is not worth converting.

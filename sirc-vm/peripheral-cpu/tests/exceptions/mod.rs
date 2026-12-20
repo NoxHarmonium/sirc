@@ -10,6 +10,7 @@ mod fault_metadata;
 mod faults;
 mod hardware_exceptions;
 mod held_bus_error;
+mod instruction_timing;
 mod l5_queue;
 mod logical_addresses;
 mod optional_coprocessors;

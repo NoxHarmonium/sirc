@@ -141,6 +141,9 @@ enum InstructionTrace {
 #[derive(Debug, PartialEq, Eq)]
 enum CpuResetState {
     Running,
+    /// `RSET` has written back. State is already cleared; the request reaches the bus on the
+    /// next cycle, so the six-cycle hold follows the write-back cycle instead of overlapping it.
+    Committed,
     Requested,
     AwaitingReset,
     /// Reset hold has begun; the coordinator owns its countdown. Interrupt
@@ -391,6 +394,10 @@ impl Device for CpuPeripheral {
 impl CpuPeripheral {
     #[allow(clippy::cast_possible_truncation)]
     fn poll_internal(&mut self, bus_assertions: BusAssertions, _: bool) -> BusAssertions {
+        if self.reset_state == CpuResetState::Committed {
+            self.reset_state = CpuResetState::Requested;
+            return BusAssertions::default();
+        }
         if matches!(
             self.reset_state,
             CpuResetState::Requested | CpuResetState::AwaitingReset
@@ -732,11 +739,13 @@ impl CpuPeripheral {
         }
         self.advance_phase();
 
-        // RSET hands one internal request to the bus coordinator. The request
-        // cycle becomes the first RSTO cycle; CPU never drives the RSTI input.
+        // RSET hands one internal request to the bus coordinator. State is cleared by the
+        // write-back that commits it, and the request follows on the next cycle, which becomes
+        // the first RSTO cycle (6 call + 6 hold + 6 vector fetch). The CPU never drives RSTI.
         let reset_command = construct_exception_unit_command(&ExceptionUnitOpCodes::Reset, 0x0);
         if self.phase == 0 && self.registers.coprocessor_select_register == reset_command {
             self.request_reset();
+            self.reset_state = CpuResetState::Committed;
         }
 
         result

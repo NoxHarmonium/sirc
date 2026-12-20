@@ -83,8 +83,9 @@ const RSTI_ASSERTED: BusAssertions = BusAssertions {
     ..ACK
 };
 
-/// Software RSET: executing the RSET COP instruction causes `poll_all` to emit RSTO for 6 cycles
-/// before the EU fetches the reset vector. The internal request's write-back cycle counts as cycle 1.
+/// Software RSET: executing the RSET COP instruction causes `poll_all` to emit RSTO for 6 cycles,
+/// starting the cycle after the write-back that commits it, before the EU fetches the reset vector
+/// (6 cycles of call, 6 of hold, then the vector fetch: the manual's 18 cycles).
 #[test]
 fn test_software_rset_hold() {
     // RSET is encoded as COPI r0, #0x1B00 (EU ID=1, Reset opcode=0xB, vector=0x00)
@@ -110,29 +111,25 @@ fn test_software_rset_hold() {
         );
     }
 
-    // Poll 5 (WriteBack): PU sets coprocessor_select_register = RESET_COMMAND, phase wraps to 0,
-    // poll_all consumes its internal request and emits RSTO cycle 1, never RSTI.
+    // Poll 5 (WriteBack): PU commits the reset command and the phase wraps to 0. The write-back
+    // cycle is not part of the hold, so there is no RSTO yet and RSTI is never driven.
     assertions = bus.poll_all(assertions);
     assert!(
-        assertions.reset_devices_on_bus && !assertions.reset_requested,
-        "WriteBack must start RSTO without driving RSTI"
-    );
-    assert!(
-        !assertions.bus_access_strobe,
-        "no bus activity expected during reset hold"
+        !assertions.reset_devices_on_bus && !assertions.reset_requested,
+        "the write-back that commits RSET must not be an RSTO cycle"
     );
 
-    // Polls 6-10: 5 countdown cycles (total 6 RSTO cycles).
-    for i in 0..5 {
+    // Polls 6-11: six RSTO cycles.
+    for i in 0..6 {
         assertions = bus.poll_all(assertions);
         assert!(
-            assertions.reset_devices_on_bus,
-            "RSTO should be asserted on countdown cycle {i}"
+            assertions.reset_devices_on_bus && !assertions.reset_requested,
+            "RSTO should be asserted on hold cycle {i}"
         );
         assert!(!assertions.bus_access_strobe);
     }
 
-    // Poll 11: hold expired, EU resumes and fetches reset vector from address 0.
+    // Poll 12: hold expired, EU resumes and fetches reset vector from address 0.
     assertions = bus.poll_all(assertions);
     assert!(
         !assertions.reset_devices_on_bus,
@@ -413,6 +410,9 @@ fn software_reset_clears_state_in_the_issuing_write_back_cycle() {
     assert_eq!(cpu.registers.r1, 0xcafe);
     assert_eq!(cpu.registers.ah, 0x1234);
     assert_eq!(cpu.eu_registers.link_registers[5].return_address, 0x5566);
+    // The request reaches the bus on the cycle after the write-back that commits it.
+    assert!(!cpu.take_reset_request());
+    super::common::tick(&mut cpu, 0);
     assert!(cpu.take_reset_request());
 }
 
@@ -575,7 +575,8 @@ fn held_l5_across_reset_needs_a_real_release_and_reassertion() {
             }
             let mut out = ACK;
             if software_reset {
-                for _ in 0..6 {
+                // Six polls run the call, and the seventh is the first RSTO cycle.
+                for _ in 0..7 {
                     out = bus.poll_all(BusAssertions {
                         interrupt_assertion: 16,
                         ..out
