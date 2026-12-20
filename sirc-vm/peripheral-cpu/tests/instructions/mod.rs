@@ -1,3 +1,4 @@
+mod alu_shift_manual_test;
 mod arithmetic_immediate_test;
 mod arithmetic_register_test;
 mod arithmetic_short_immediate_test;
