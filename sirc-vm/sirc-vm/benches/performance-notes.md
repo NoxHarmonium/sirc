@@ -38,6 +38,38 @@ What the numbers say:
 
 When comparing after #527, run the same command on the same machine, and record the new figures here with the commit.
 
+## Result of lazy synchronisation (E3.8, #583)
+
+Taken on 20 December 2026. The "before" is the eager simulator at the merge of #669 (the design note, no code), built from a
+clean checkout in a separate directory. The "after" is `main` at the merge of #678. Same machine, same benchmark, five
+alternating runs of each (before, after, before, after, ...) so that drift between runs hits both sides alike; the table
+gives the median.
+
+| Devices on the bus | Before | After | Change | Master clocks per second (after) |
+| --- | --- | --- | --- | --- |
+| Program RAM, work RAM, debug device | 3.163 ms | 2.629 ms | -16.9% | 36.6 M |
+| The above plus terminal and video | 4.519 ms | 4.337 ms | -4.0% | 22.2 M |
+
+The five runs of each side were within 2% of each other. (The baseline table above was taken on a quieter day: its eager
+figures are lower, so compare these rows with each other and not with that table.)
+
+Against real time, a 96,103 clock run takes 4.475 ms on the real 21.477 MHz master clock. The RAM-and-debug set now runs at
+1.70 times real time (1.41 before). The full device set runs at 1.03 times real time (0.99 before), so it has about 3%
+headroom where it had none.
+
+What happened, and what is left:
+
+- RAM and the debug device are lazy, and a lazy device is polled only when it is addressed with the strobe up (#678). That
+  is the whole of the 17% on the first row.
+- The second row gains only 4% because the terminal and the legacy video device are still polled every clock: together they
+  are 1.7 ms, 39% of the run, while doing nothing for this program. The terminal could become lazy, but the legacy video
+  device is being replaced by SIRCADA (E4), written lazy-first, and its per-clock renderer is not worth converting.
+  Removing that cost is the main saving still available, and it arrives with E4.
+- The rest is the bus and the CPU themselves. The CPU and devices driven with no bus run the same program in 1.59 ms, so the
+  bus is about 38% of the RAM-and-debug run; see the sections below for what was tried to reduce it.
+- Run-ahead (batching CPU phases without polling the bus) was measured at an upper bound of 3 to 4% and dropped. See
+  "Where the time goes".
+
 ## Where the time goes (E3.4, #579)
 
 Measured on 20 December 2026, on the byte-sieve program (96,103 clocks), with RAM, work RAM and the debug device on the
