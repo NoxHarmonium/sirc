@@ -160,7 +160,8 @@ fn every_command_has_the_outcome_the_manual_gives_in_both_modes_and_both_forms()
                         register_call,
                         ConditionFlags::Always,
                         protected,
-                        12,
+                        // EXCP enters its handler straight after the six phases of the call.
+                        if (id, operation) == (1, 1) { 6 } else { 12 },
                     );
                     let context = format!(
                         "command {command:#06x} protected={protected} register_call={register_call}"
@@ -174,7 +175,22 @@ fn every_command_has_the_outcome_the_manual_gives_in_both_modes_and_both_forms()
                             assert_eq!(observed.csr_at_end, 0, "{context}: CSR is clear");
                         }
                         Outcome::Dispatched => {
+                            // EXCP #0x80 enters the handler: it fetches the vector for 0x80 and
+                            // jumps to it, in supervisor mode.
                             assert_eq!(observed.fault, None, "{context}");
+                            let mut cpu = observed.cpu;
+                            super::common::complete_entry(&mut cpu, 0x80, 0x0001_0000);
+                            assert_eq!(
+                                cpu.eu_registers.current_exception_level, 1,
+                                "{context}: in the software exception level"
+                            );
+                            assert_eq!(
+                                cpu.eu_registers.link_registers[0].return_address,
+                                u32::from(START_PC) + 2,
+                                "{context}: returns to the next instruction"
+                            );
+                            assert_eq!(cpu.registers.pl, 0, "{context}: at the vector's target");
+                            assert_eq!(cpu.registers.ph, 1, "{context}: at the vector's target");
                         }
                     }
                 }
@@ -222,13 +238,18 @@ fn a_no_op_call_changes_no_register_and_no_flag() {
 
 #[test]
 fn copr_of_sr_in_protected_mode_reads_the_low_byte_and_so_calls_coprocessor_zero() {
-    // The low byte of SR is the flags and masks 0x0F in this test; read whole, SR is 0x010F,
-    // which would be a command to coprocessor 1 (operation 1, vector 0x0F: reserved, so a
-    // fault). Read as the low byte alone it is a harmless command to coprocessor 0.
+    // With the protected-mode bit and the level 3 interrupt enable set, SR is 0x090F. Read whole,
+    // that is a coprocessor 0 command with operation 9, which is supervisor-only and would
+    // fault. With the high byte redacted it is 0x000F, a harmless command to coprocessor 0.
     let mut cpu = new_cpu_peripheral();
     cpu.registers.pl = START_PC;
     cpu.registers.sr |= 0x000F;
     set_sr_bit(StatusRegisterFields::ProtectedMode, &mut cpu.registers);
+    set_sr_bit(
+        StatusRegisterFields::HardwareInterruptEnable3,
+        &mut cpu.registers,
+    );
+    assert_eq!(cpu.registers.sr, 0x090F);
     let copr_sr = InstructionData::Register(RegisterInstructionData {
         op_code: Instruction::CoprocessorCallRegister,
         r1: 0,
