@@ -153,7 +153,8 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    event is. The per-clock `poll` model above remains until the epic lands. New devices should keep their state
    as a function of the cycle count, so converting them is easy. The design is in [design/lazy-synchronisation.md](design/lazy-synchronisation.md).
 2. **Clock model (E2).** The master clock, CLKI (= master / 2) and the NTSC and PAL rates are in `peripheral-bus/src/clock.rs`
-   (`Region`, selected with `--region`), and devices take their timing from it. Still to come: the CPU stepping one phase per CLKI.
+   (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
+   wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
    (winit, pixels, cpal and gilrs), with a headless implementation for tests. `minifb` and `spin_sleep` go.
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
