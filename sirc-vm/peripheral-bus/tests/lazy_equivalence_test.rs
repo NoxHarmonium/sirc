@@ -181,6 +181,11 @@ fn script_cycle((kind, value): (u8, u16)) -> BusAssertions {
         4 => access(COUNTER_REGISTER, BusOperation::Write, value),
         5 => access(COMPARE_REGISTER, BusOperation::Write, value),
         6 => access(ACKNOWLEDGE_REGISTER, BusOperation::Write, 0),
+        // Addressed, but the CPU is in a phase that makes no access.
+        7 if value % 2 == 0 => BusAssertions {
+            address: TIMER_ADDRESS + COUNTER_REGISTER,
+            ..BusAssertions::default()
+        },
         _ => BusAssertions {
             address: ELSEWHERE,
             reset_devices_on_bus: value % 7 == 0,

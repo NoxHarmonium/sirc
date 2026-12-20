@@ -80,6 +80,37 @@ How to repeat it: `cargo bench -p sirc_vm --bench full_system --no-run`, run the
 `--bench --profile-time 25 "ram and debug"` and `sample <pid> 12 -file out.txt` from another terminal. The clock census
 and the no-bus loop were throwaway programs that drove `poll_all` and the devices directly.
 
+## Cutting the per-clock cost of `poll_all` (#677)
+
+Each idea was tried on its own on top of the one kept before it, with `benches/full_system.rs` run four times and the
+median taken, back to back in one session. This machine drifts by 1 to 3% between sessions (the same code read 2.635 ms,
+then 2.612 ms, and 4.455 ms, then 4.310 ms), so only a change clearly bigger than that is a gain. Times are for the two
+device sets: RAM, work RAM and debug, and everything the `sirc_vm` binary maps.
+
+| # | Idea | RAM and debug | All devices | Kept |
+| --- | --- | --- | --- | --- |
+| 0 | Baseline (main after E3.7) | 2.805 ms | 4.529 ms | |
+| 7 | Poll a lazy device only when it is addressed **with the strobe up** | 2.635 ms (-6%) | 4.455 ms (-1.6%) | **Yes** |
+| 3 | Skip the address range decode on clocks with no strobe | 2.631 ms (no change) | 4.361 ms (within drift) | No |
+| 4+2 | Cache the combined held outputs and the earliest event, and skip the segment loop when idle with no strobe | 2.676 ms (+1.6%) | 4.581 ms (+2.8%) | No |
+| 2 | Skip merging a segment's held outputs when they are empty | 2.668 ms (+1%) | 4.549 ms (+2%) | No |
+| 1 | Skip the CPU's `take_reset_request` call (upper bound: call deleted, resets broken) | 2.616 ms (0%) | 4.460 ms (0%) | No |
+| 8 | `codegen-units = 1` | 2.640 ms (+1%) | 4.354 ms (+1%) | No |
+
+The step that is kept was the one the profile did not point to. The CPU leaves the address on the bus through phases that
+make no access, and a lazy device was polled whenever it was merely addressed, which is about half of all clocks for RAM.
+Real chip selects include the strobe, so a lazy device is now selected only when the address is in its range and the strobe
+is up.
+
+Everything else was already done by the compiler or the branch predictor, or cost more than it saved. In particular the
+per-clock reset call, the held-output merge and the range decode are not where the time goes. Not tried: packing the
+`BusAssertions` flags into one integer, and replacing `Box<dyn Device>` with an enum so the hot devices inline. Both are
+large changes that touch every device, and the results above suggest the fixed per-clock work is not dominated by the things
+they would change. A line-level profile would be the way to decide.
+
+With step 7 kept and the same CPU and devices driven with no bus still at 1.59 ms, the bus is about 38% of a run
+(2.61 ms through it).
+
 ## Speed Improvement Log
 
 ### 29th May 2024
