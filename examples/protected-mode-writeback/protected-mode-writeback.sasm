@@ -9,17 +9,17 @@
 ;; r6 = expected-fault flag, cleared by the handler
 ;; r7 = normal-fallthrough-to-handler guard counter
 
-.EQU $PROGRAM_SEGMENT #0x0000
-.EQU $SCRATCH_SEGMENT #0x0001
+.EQU $PROGRAM_SEGMENT #0x0040
+.EQU $SCRATCH_SEGMENT #0x0000
 
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 
 .ORG 0x000A
 .DQ @privilege_violation_handler
 
 .ORG 0x0200
-:start
+:main
 
 MOVI r1, #0
 MOVI r2, #0
@@ -135,7 +135,7 @@ MOVI r1, #0xBAD0
 
 :finish
 ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] ll, #1     ; request data; the address is in a, not l
 STOR (a), ll      ; memory[a] = 1; keep the checked GPR results intact
@@ -150,7 +150,7 @@ CMPI r7, #0
 BRAN|!= @privilege_violation_handler_active
 ADDI r7, #1
 ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] ll, #1     ; request data; the address is in a, not l
 STOR (a), ll      ; memory[a] = 1; keep the checked GPR results intact

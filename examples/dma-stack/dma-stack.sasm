@@ -4,17 +4,17 @@
 ;; We stay in supervisor mode: DMA commands are privileged.
 
 ; Writable RAM segment containing the descending stack and handler scratch area.
-.EQU $STACK_SEGMENT #1
+.EQU $STACK_SEGMENT #0x0000
 ; Empty stack pointer: the next push reserves words immediately below this address.
-.EQU $STACK_TOP #0x0200
+.EQU $STACK_TOP #0x0400
 ; Expected stack low word after reserving seven words: STACK_TOP - 7.
-.EQU $FRAME_BOTTOM #0x01F9
+.EQU $FRAME_BOTTOM #0x03F9
 ; DMAR/DMAW transfer the fixed r1..r7 window, in ascending register order.
 .EQU $SAVED_REGISTERS #7
 ; Negative count pre-decrements s by seven, then writes ascending addresses.
 .EQU $PUSH_REGISTERS #-7
 ; l points outside the stack to scratch words used by the missing-chip handler.
-.EQU $HANDLER_SCRATCH #0x0400
+.EQU $HANDLER_SCRATCH #0x0800
 ; Handler scratch word preserving the caller's address-register high word.
 .EQU $SAVED_AH #0
 ; Handler scratch word preserving the caller's address-register low word.
@@ -40,19 +40,19 @@
 ; Result signature used if a stack, register or unsupported-command check fails.
 .EQU $CHECK_FAILED #0xDEAD
 ; Simulator debug MMIO segment used to terminate the example.
-.EQU $DEBUG_SEGMENT #0x000B
+.EQU $DEBUG_SEGMENT #0x00E1
 ; Word offset of the debug device exit-request register.
 .EQU $DEBUG_EXIT_OFFSET #7
 ; Value which requests simulator exit when written to DEBUG_EXIT_OFFSET.
 .EQU $DEBUG_EXIT_REQUEST #1
 
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 .ORG 0x0008
 .DQ @missing_dma
 
 .ORG 0x0200
-:start
+:main
 MOVI sh, $STACK_SEGMENT
 MOVI sl, $STACK_TOP
 MOVI lh, $STACK_SEGMENT

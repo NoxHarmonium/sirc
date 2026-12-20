@@ -1,18 +1,13 @@
 # Builds the integer maths coprocessor emulation example.
 
 # --no-default-features disables the video device.
-CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
-RUN_ARGS=--program-file ./math-coprocessor-emulation.bin --segment SCRATCH:00010000:10000 --register-dump-file ./math-coprocessor-emulation.register-dump
+NAME=math-coprocessor-emulation
+include ../common/sircle.mk
+RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --register-dump-file ./math-coprocessor-emulation.register-dump
 
 all: math-coprocessor-emulation.bin
 
-math-coprocessor-emulation.o: math-coprocessor-emulation.sasm
-	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file math-coprocessor-emulation.sasm --output-file math-coprocessor-emulation.o
-
-math-coprocessor-emulation.bin: math-coprocessor-emulation.o
-	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset 0 --output-file math-coprocessor-emulation.bin math-coprocessor-emulation.o
-
-run: math-coprocessor-emulation.bin
+run: math-coprocessor-emulation.bin rom.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS}
 
 debug: math-coprocessor-emulation.bin

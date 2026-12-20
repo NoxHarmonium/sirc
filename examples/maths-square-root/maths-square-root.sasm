@@ -15,7 +15,7 @@
 ; SR.P selects protected mode, proving the arithmetic operations are user-callable.
 .EQU $PROTECTED_MODE_BIT #0x0100
 ; Writable RAM segment for the fault handler frame and execution-path counter.
-.EQU $SCRATCH_SEGMENT #1
+.EQU $SCRATCH_SEGMENT #0x0000
 ; l addresses a fixed handler frame; this example enables no interrupts.
 .EQU $HANDLER_FRAME #0x0400
 ; Preserve caller r4: the current Newton estimate.
@@ -57,19 +57,19 @@
 ; Final r6 signature if an arithmetic status or result check fails.
 .EQU $CHECK_FAILED #0xDEAD
 ; Simulator debug MMIO segment, addressed through s for exit.
-.EQU $DEBUG_SEGMENT #0x000B
+.EQU $DEBUG_SEGMENT #0x00E1
 ; Debug device word offset accepting the simulator exit request.
 .EQU $DEBUG_EXIT_OFFSET #7
 ; Value written to the debug exit register after reporting the result.
 .EQU $DEBUG_EXIT_REQUEST #1
 
 .ORG 0
-.DQ @start
+.DQ @boot
 .ORG 0x0008
 .DQ @missing_maths
 
 .ORG 0x0200
-:start
+:main
 MOVI lh, $SCRATCH_SEGMENT
 MOVI ll, $HANDLER_FRAME
 MOVI sh, $DEBUG_SEGMENT
