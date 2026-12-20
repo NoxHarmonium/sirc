@@ -29,6 +29,8 @@ pub fn handle_debug_message(message: DebuggerMessage, debug_state: &mut DebugSta
 }
 
 pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut DebugState) {
+    // Whatever the debugger is asked to show, the devices are as they would be at this cycle.
+    bus_peripheral.catch_up_all();
     let cpu = cpu_from_bus(bus_peripheral);
     // Source mappings and breakpoints use physical word addresses. Raw PH
     // remains visible below so inspecting registers still shows pointer tags.
