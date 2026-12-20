@@ -25,4 +25,5 @@ mod wrap_metadata;
 
 mod maths;
 
+mod coprocessor_manual_test;
 mod optional_machine;
