@@ -5,8 +5,8 @@ Related: epic #538, original idea #527, benchmark baseline in `sirc-vm/benches/p
 
 ## Why
 
-`BusPeripheral::poll_all` calls `poll` on the CPU and on every mapped device once per master clock. The real master clock
-is 21.477 MHz, so the simulator has about 46.6 ns of host time per call to stay at real time. On the reference machine
+`BusPeripheral::poll_all` calls `poll` on the CPU and on every mapped device once per clock. A poll is one CLKI cycle (10.74 MHz
+in an NTSC system, see below), so the simulator has about 93 ns of host time per call to stay at real time. On the reference machine
 (Apple M1 Pro) the byte-sieve program with program RAM, work RAM, the debug device, the terminal and the headless video
 device runs at about 99% of real time. SIRCADA, SIRCAS and SIRCULAR are still to come, and each of them would add a
 per-clock `poll` of its own. At that point the simulator is slower than the console.
@@ -53,15 +53,16 @@ What this says:
 
 ### Time
 
-The bus owns a cycle counter, `Cycle(u64)`, counting master clocks. Today one `poll_all` is one master clock, so the
-counter is the number of `poll_all` calls. The clock model (E2) will make the CPU run on CLKI, which is master clock / 2;
-using master clocks as the unit now means that change only alters which cycles the CPU is polled on, and no device
-timestamp changes meaning. Every timestamp in this design is an absolute master clock, never a delta.
+The bus owns a cycle counter, `Cycle(u64)`, counting CLKI cycles: one `poll_all` is one CLKI cycle, and the CPU does one
+execution phase in each, so the counter is the number of `poll_all` calls. Every timestamp in this design is an absolute
+cycle, never a delta.
 
-The alternatives were CPU clocks (CLKI) and real time in picoseconds. CPU clocks read more simply, but the other chips run
-on their own dividers (video is about 5 master clocks per pixel, and SIRCAS and the serial port will have theirs), which
-do not divide evenly into CPU clocks and would force fractions or rounding. Picoseconds are exact but add nothing. The
-master clock is the common unit everything divides into.
+An earlier version of this note counted master clocks, expecting the other chips to run on their own dividers. The system
+manual (Clocks chapter) settles it the other way: all four chips take the same CLKI, and every interval is a whole number
+of its cycles (a pixel is 2, a line is 682, an audio sample is 336, and a converter bit clock is 10 or 11). So CLKI is the
+common unit, and counting master clocks would only make every timestamp an even number. The master clock is the
+oscillator, CLKI is its half, and `peripheral_bus::clock::Region` converts between them and real time. The picosecond
+alternative is exact but adds nothing.
 
 ### Device interface
 
@@ -288,6 +289,6 @@ Decided:
   above, which is per device and costs nothing for devices that do not use it.
 - **Run-ahead stays in E3 as E3.4.** It is still gated on profiling the CPU poll, and is dropped if the profile says it
   will not pay.
-- **Time unit: master clocks.**
+- **Time unit: CLKI cycles** (changed from master clocks once the manual gave every chip's timing in CLKI cycles).
 
 Nothing is open.

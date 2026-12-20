@@ -12,9 +12,10 @@ pub const LEVEL_THREE_INTERRUPT: u8 = 0x4;
 pub const LEVEL_FOUR_INTERRUPT: u8 = 0x8;
 pub const LEVEL_FIVE_INTERRUPT: u8 = 0x10;
 
-/// An absolute point in time, counted in master clocks since the bus was created.
+/// An absolute point in time, counted in CLKI cycles since the bus was created. CLKI is the master
+/// clock divided by two, and the only clock the chips see (see `clock::Region`).
 ///
-/// One call to `BusPeripheral::poll_all` is one master clock today. Timestamps are always absolute,
+/// One call to `BusPeripheral::poll_all` is one CLKI cycle. Timestamps are always absolute,
 /// never deltas, so a device can store "the cycle at which something happens". The distance
 /// between two cycles is a plain `u64`, which keeps the two from being mixed up.
 /// See `sirc-vm/design/lazy-synchronisation.md`.

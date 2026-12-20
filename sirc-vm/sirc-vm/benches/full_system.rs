@@ -14,10 +14,11 @@ use device_debug::new_debug_device;
 use device_ram::{new_ram_device_standard, new_ram_device_with_latency};
 use device_terminal::new_terminal_device;
 use device_video::new_headless_video_device;
+use peripheral_bus::clock::Region;
 use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::new_cpu_peripheral;
 
-const MASTER_CLOCK_FREQ: u32 = 21_477_272;
+const REGION: Region = Region::Ntsc;
 const MAX_CLOCKS: u64 = 100_000_000;
 
 /// Which devices to put on the bus besides the program RAM and the debug device.
@@ -62,14 +63,14 @@ fn setup_bus(program: &[u8], devices: DeviceSet) -> BusPeripheral {
             0x000A_0000,
             0xF,
             true,
-            Box::new(new_terminal_device(MASTER_CLOCK_FREQ)),
+            Box::new(new_terminal_device(REGION.clki_hz())),
         );
         bus.map_segment(
             "VIDEO",
             0x000C_0000,
             0xFFFF,
             true,
-            Box::new(new_headless_video_device(MASTER_CLOCK_FREQ as usize)),
+            Box::new(new_headless_video_device(REGION)),
         );
     }
     bus
