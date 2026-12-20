@@ -5,6 +5,7 @@
 //! region 2, and, for the simulator only, extra devices in region 7.
 
 use device_ram::{new_ram_device_with_latency, new_rom_device_with_latency};
+use log::warn;
 use peripheral_bus::{
     memory_mapped_device::MemoryMappedDevice,
     timing::{CARTRIDGE_CYCLES, SYSTEM_ROM_CYCLES, WORKING_MEMORY_CYCLES},
@@ -30,6 +31,11 @@ pub const DEBUG: &str = "DEBUG";
 pub const SIMULATOR_BASE: u32 = SIMULATOR_REGION << 21;
 pub const TERMINAL_ADDRESS: u32 = SIMULATOR_BASE;
 pub const DEBUG_ADDRESS: u32 = SIMULATOR_BASE + 0x1_0000;
+/// Words each of the two simulator devices answers to (their registers).
+const TERMINAL_WORDS: u32 = 0xF;
+const DEBUG_WORDS: u32 = 0xF;
+/// One past the last word of the 24-bit address space.
+const ADDRESS_SPACE_END: u32 = 0x0100_0000;
 /// Where the old video device is, until SIRCADA replaces it.
 pub const VIDEO_ADDRESS: u32 = VIDEO_REGION << 21;
 
@@ -65,16 +71,38 @@ impl Sircle {
         if self.rom.is_none() && self.cartridge.is_none() {
             return Err("nothing answers the reset vector: give --cartridge or --rom".into());
         }
+        // Every range here is half open: `size` words from `address`, as `map_segment` checks.
+        let mut ranges: Vec<(&str, u32, u32)> = Vec::new();
+        if self.terminal.is_some() {
+            ranges.push((TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS));
+        }
+        if self.debug.is_some() {
+            ranges.push((DEBUG, DEBUG_ADDRESS, DEBUG_WORDS));
+        }
         for ram in &self.extra_ram {
-            if (ram.address >> 21) & 0x7 != SIMULATOR_REGION
-                || ((ram.address + ram.size) >> 21) & 0x7 != SIMULATOR_REGION
+            if ram.address < SIMULATOR_BASE
+                || ram
+                    .address
+                    .checked_add(ram.size)
+                    .is_none_or(|end| end > ADDRESS_SPACE_END)
             {
                 return Err(format!(
                     "extra segment {} is not in region 7 (0x{:06X} to 0x{:06X})",
                     ram.label,
                     SIMULATOR_BASE,
-                    SIMULATOR_BASE + 0x1F_FFFF
+                    ADDRESS_SPACE_END - 1
                 ));
+            }
+            ranges.push((&ram.label, ram.address, ram.size));
+        }
+        for (index, (label, address, size)) in ranges.iter().enumerate() {
+            for (other_label, other_address, other_size) in &ranges[index + 1..] {
+                if address < &(other_address + other_size) && other_address < &(address + size) {
+                    return Err(format!(
+                        "{label} and {other_label} overlap in region 7: both would answer the same \
+                         access"
+                    ));
+                }
             }
         }
         for (label, image) in [(SYSTEM_ROM, &self.rom), (CARTRIDGE, &self.cartridge)] {
@@ -91,6 +119,15 @@ impl Sircle {
             true,
             Box::new(new_ram_device_with_latency(WORKING_MEMORY_CYCLES)),
         );
+        if self.rom.is_none() {
+            // Flexible on purpose: a cartridge-only machine is allowed. The write that clears the
+            // boot overlay still clears it (the decoder does that), but it goes to the ROM region,
+            // which nothing answers, so the program that makes it takes a bus error.
+            warn!(
+                "no system ROM is mapped: the write that clears the boot overlay will clear it, \
+                 but nothing answers it, so it is a bus error"
+            );
+        }
         // The ROM and the cartridge are mapped writable: a write to them is not a protection
         // error, the device just ignores it (and a write to the ROM clears the boot overlay).
         if let Some(rom) = &self.rom {
@@ -122,10 +159,10 @@ impl Sircle {
             bus.map_segment(VIDEO, VIDEO_ADDRESS, 0xFFFF, true, video);
         }
         if let Some(terminal) = self.terminal {
-            bus.map_segment(TERMINAL, TERMINAL_ADDRESS, 0xF, true, terminal);
+            bus.map_segment(TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS, true, terminal);
         }
         if let Some(debug) = self.debug {
-            bus.map_segment(DEBUG, DEBUG_ADDRESS, 0xF, true, debug);
+            bus.map_segment(DEBUG, DEBUG_ADDRESS, DEBUG_WORDS, true, debug);
         }
         for ram in self.extra_ram {
             bus.map_segment(

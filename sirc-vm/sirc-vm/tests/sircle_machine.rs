@@ -224,3 +224,114 @@ fn region_6_and_7_are_a_bus_error_except_for_the_simulator_devices() {
         assert_eq!(response.bus_error, bus_error, "{address:#010x}");
     }
 }
+
+fn extra(label: &str, address: u32, size: u32) -> ExtraRam {
+    ExtraRam {
+        label: label.into(),
+        address,
+        size,
+        writable: true,
+    }
+}
+
+fn map_with(sircle: Sircle) -> Result<(), String> {
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    sircle.map_onto(&mut bus)
+}
+
+#[test]
+fn extra_ram_cannot_overlap_the_simulator_devices_or_other_extra_ram() {
+    let with = |extra_ram: Vec<ExtraRam>| Sircle {
+        rom: Some(vec![0; 2]),
+        debug: Some(Box::new(new_debug_device())),
+        extra_ram,
+        ..Sircle::default()
+    };
+    // Over the debug device, where a scratch write could also trigger its exit register.
+    let error = map_with(with(vec![extra("scratch", DEBUG_ADDRESS, 0xFFFF)])).unwrap_err();
+    assert!(
+        error.contains("scratch") && error.contains("overlap"),
+        "{error}"
+    );
+    let error = map_with(with(vec![extra("scratch", DEBUG_ADDRESS + 7, 0x10)])).unwrap_err();
+    assert!(error.contains("overlap"), "{error}");
+    // Over another extra segment, by one word.
+    let error = map_with(with(vec![
+        extra("a", SIMULATOR_BASE + 0x2_0000, 0x1_0000),
+        extra("b", SIMULATOR_BASE + 0x2_FFFF, 0x1_0000),
+    ]))
+    .unwrap_err();
+    assert!(error.contains("overlap"), "{error}");
+    // Beside them, end to end, is fine.
+    map_with(with(vec![
+        extra("a", SIMULATOR_BASE + 0x2_0000, 0x1_0000),
+        extra("b", SIMULATOR_BASE + 0x3_0000, 0x1_0000),
+    ]))
+    .unwrap();
+    // The debug device is only there if it was asked for.
+    map_with(Sircle {
+        rom: Some(vec![0; 2]),
+        extra_ram: vec![extra("scratch", DEBUG_ADDRESS, 0xFFFF)],
+        ..Sircle::default()
+    })
+    .unwrap();
+}
+
+#[test]
+fn extra_ram_may_run_to_the_last_word_of_the_address_space() {
+    for size in [0xFFFF, 0x1_0000] {
+        map_with(Sircle {
+            rom: Some(vec![0; 2]),
+            extra_ram: vec![extra("top", 0x00FF_0000, size)],
+            ..Sircle::default()
+        })
+        .unwrap();
+    }
+    for (address, size) in [(0x00FF_0000, 0x1_0001), (0x00FF_FFFF, 2), (0x00DF_FFFF, 2)] {
+        let error = map_with(Sircle {
+            rom: Some(vec![0; 2]),
+            extra_ram: vec![extra("top", address, size)],
+            ..Sircle::default()
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("region 7"),
+            "{address:#x} {size:#x}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_cartridge_only_machine_is_allowed_and_the_clearing_write_is_a_bus_error() {
+    use peripheral_bus::device::{BusOperation, Device};
+    use std::{any::Any, cell::Cell, rc::Rc};
+
+    struct Pins(Rc<Cell<BusAssertions>>);
+    impl Device for Pins {
+        fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+            self.0.get()
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    let pins = Rc::new(Cell::new(BusAssertions::default()));
+    let mut bus = new_bus_peripheral(Box::new(Pins(pins.clone())));
+    Sircle {
+        cartridge: Some(booting_cartridge()),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    // The clearing write goes to region 1, which nothing answers: the overlay is cleared, as the
+    // decoder does it, but the cycle is a bus error.
+    pins.set(BusAssertions {
+        address: ROM_BASE,
+        op: BusOperation::Write,
+        bus_access_strobe: true,
+        ..BusAssertions::default()
+    });
+    assert!(bus.poll_all(BusAssertions::default()).bus_error);
+    assert!(!bus.boot_overlay_active());
+}

@@ -274,13 +274,17 @@ fn main() {
     if args.debug {
         let channels = create_server_channels();
 
-        let program_debug_info = read_debug_map(
-            args.program_file
-                .clone()
-                .or_else(|| args.cartridge.clone())
-                .expect("the program was checked when the machine was set up"),
-        )
-        .unwrap();
+        let program_debug_info = debug_image_path(&args)
+            .and_then(|path| {
+                read_debug_map(path.clone()).map_err(|error| {
+                    format!("could not read debug info for {}: {error}", path.display())
+                })
+            })
+            .unwrap_or_else(|message| {
+                Args::command()
+                    .error(clap::error::ErrorKind::Io, message)
+                    .exit()
+            });
         let debugger_join_handle = thread::spawn(move || {
             let result = start_server(channels.debugger, &program_debug_info);
             if let Err(error) = result {
@@ -422,6 +426,16 @@ fn map_legacy(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     vsync_frequency
 }
 
+/// The image whose debug info (`<image>.dbg`) the debugger uses: the program of the original map,
+/// or the cartridge of SIRCLE, or the ROM if it boots from that alone.
+fn debug_image_path(args: &Args) -> Result<PathBuf, String> {
+    match args.machine {
+        Machine::Legacy => args.program_file.clone(),
+        Machine::Sircle => args.cartridge.clone().or_else(|| args.rom.clone()),
+    }
+    .ok_or_else(|| "--debug needs a program to read debug info from".to_string())
+}
+
 fn read_image(path: &PathBuf) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|error| {
         Args::command()
@@ -516,6 +530,31 @@ mod hardware_tests {
         assert_eq!(args.rom, Some(PathBuf::from("rom.bin")));
         assert!(args.dev_devices);
         assert!(args.program_file.is_none());
+    }
+
+    #[test]
+    fn the_debugger_reads_the_info_of_the_image_the_machine_boots() {
+        let path = |arguments: &[&str]| {
+            debug_image_path(
+                &Args::try_parse_from(std::iter::once("sirc-vm").chain(arguments.iter().copied()))
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            path(&["--program-file", "p.bin"]),
+            Ok(PathBuf::from("p.bin"))
+        );
+        let sircle = ["--machine", "sircle"];
+        assert_eq!(
+            path(&[&sircle[..], &["--cartridge", "c.bin", "--rom", "r.bin"]].concat()),
+            Ok(PathBuf::from("c.bin"))
+        );
+        assert_eq!(
+            path(&[&sircle[..], &["--rom", "r.bin"]].concat()),
+            Ok(PathBuf::from("r.bin"))
+        );
+        assert!(path(&sircle).is_err());
+        assert!(path(&[]).is_err());
     }
 
     #[test]
