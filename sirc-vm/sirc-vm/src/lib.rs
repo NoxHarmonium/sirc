@@ -17,13 +17,19 @@ pub mod debug_adapter;
 mod debugger;
 pub mod utils;
 
-use std::{cell::RefCell, collections::HashSet, fs::File, io::Write, path::PathBuf};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    fs::File,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+};
 
 use debug_adapter::types::{BreakpointRef, VmChannels};
 use debugger::yield_to_debugger;
 use log::{error, info};
 use peripheral_bus::{
-    device::{BusAssertions, Device},
+    device::{BusAssertions, Cycle, Device},
     BusPeripheral,
 };
 use peripheral_cpu::CpuPeripheral;
@@ -122,12 +128,107 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
 }
 
 pub fn run_vm(vm: &Vm, register_dump_file: Option<PathBuf>) {
+    run_vm_observed(vm, register_dump_file, |_, _| {});
+}
+
+/// How much of the bus state a trace line records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceDetail {
+    /// A 64 bit hash of every pin. Small enough to trace a run of millions of clocks, and two runs
+    /// are identical if and only if their hashes are (barring collisions).
+    Hash,
+    /// Every pin in `Debug` form, for finding out what differs once a hash has.
+    Full,
+}
+
+/// Runs the VM as `run_vm` does, writing a trace to `trace_file`.
+///
+/// There is one line per clock: the cycle and the merged bus state, in the form given by
+/// `detail`. The lines are plain text so that two runs can be compared with `cmp`.
+///
+/// # Panics
+/// Panics if the trace file cannot be created or written to.
+pub fn run_vm_traced(
+    vm: &Vm,
+    register_dump_file: Option<PathBuf>,
+    trace_file: &Path,
+    detail: TraceDetail,
+) {
+    let mut trace = BufWriter::new(File::create(trace_file).unwrap_or_else(|error| {
+        panic!(
+            "Could not create trace file {}: {error}",
+            trace_file.display()
+        )
+    }));
+    run_vm_observed(vm, register_dump_file, |cycle, assertions| {
+        writeln!(trace, "{}", trace_line(cycle, assertions, detail))
+            .expect("could not write trace");
+    });
+    trace.flush().expect("could not flush trace");
+}
+
+/// Where the next trace in `dir` goes: `001.trace`, `002.trace` and so on.
+///
+/// Creates `dir` if it is missing. One run of an example can start the VM several times (once per hardware configuration,
+/// say), and each needs its own trace so that every one of them can be compared.
+///
+/// # Panics
+/// Panics if the directory cannot be created.
+#[must_use]
+pub fn next_trace_path(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("could not create the trace directory");
+    let mut number = 1;
+    loop {
+        let path = dir.join(format!("{number:03}.trace"));
+        if !path.exists() {
+            return path;
+        }
+        number += 1;
+    }
+}
+
+/// Feeds formatted text straight into an FNV-1a hash, so hashing a line does not allocate.
+struct Fnv1a(u64);
+
+impl std::fmt::Write for Fnv1a {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for byte in text.bytes() {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+        Ok(())
+    }
+}
+
+/// One line of a trace. It is built from the `Debug` output so that every bus pin is included,
+/// including ones added later, and a difference in any of them is a difference in the trace.
+#[must_use]
+pub fn trace_line(cycle: Cycle, assertions: &BusAssertions, detail: TraceDetail) -> String {
+    match detail {
+        TraceDetail::Full => format!("{} {assertions:?}", cycle.0),
+        TraceDetail::Hash => {
+            let mut hash = Fnv1a(0xcbf2_9ce4_8422_2325);
+            std::fmt::write(&mut hash, format_args!("{assertions:?}"))
+                .expect("hashing cannot fail");
+            format!("{} {:016x}", cycle.0, hash.0)
+        }
+    }
+}
+
+/// Runs the VM, calling `observe` with the cycle number and the merged bus state after every
+/// clock. With an empty closure this compiles to the same loop as before.
+pub fn run_vm_observed(
+    vm: &Vm,
+    register_dump_file: Option<PathBuf>,
+    mut observe: impl FnMut(Cycle, &BusAssertions),
+) {
     let mut bus_peripheral = vm.bus_peripheral.borrow_mut();
     let mut bus_assertions = BusAssertions::default();
     let execute = || {
         let mut clocks = 0;
         loop {
             bus_assertions = bus_peripheral.poll_all(bus_assertions);
+            observe(bus_peripheral.cycle(), &bus_assertions);
 
             clocks += 1;
             if bus_assertions.interrupt_assertion & VSYNC_INTERRUPT > 0

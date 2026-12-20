@@ -136,6 +136,9 @@ jobs:
           sudo Xvfb -ac :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &
           source <(cargo llvm-cov --manifest-path=../../sirc-vm/Cargo.toml show-env --export-prefix)
           make clean check
+          # Lazy polling must give the same bus trace as polling every device every clock.
+          # Run here so it reuses this build and adds to the coverage.
+          ../check-lazy-equivalence.sh ${{ matrix.example-name }}
           cargo llvm-cov --manifest-path=../../sirc-vm/Cargo.toml report --codecov --output-path codecov-${{ matrix.example-name }}.json
         working-directory: ./examples/${{ matrix.example-name }}
 

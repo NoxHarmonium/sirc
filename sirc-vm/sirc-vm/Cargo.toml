@@ -8,7 +8,7 @@ default = ["video"]
 video = ["dep:device_video"]
 
 [dependencies]
-clap = { version = "4.5.4", features = ["derive"] }
+clap = { version = "4.5.4", features = ["derive", "env"] }
 clap-verbosity-flag = "3.0.0"
 device_debug = { path = "../device-debug" }
 device_ram = { path = "../device-ram" }
