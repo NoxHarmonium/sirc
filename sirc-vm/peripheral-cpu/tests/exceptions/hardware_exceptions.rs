@@ -9,7 +9,7 @@ use peripheral_cpu::{
 };
 
 use crate::exceptions::common::{
-    expect_exception_handler, expect_main_program_cycle, run_expectations,
+    expect_exception_handler, expect_main_program_cycle, expectation, run_expectations,
     run_return_from_exception,
 };
 
@@ -335,4 +335,47 @@ fn held_irq_does_not_queue_itself_inside_its_handler() {
     // A held line becomes eligible again upon return to the main program.
     cpu.raise_hardware_interrupt(1);
     assert_eq!(cpu.eu_registers.pending_hardware_exceptions, 1);
+}
+
+/// A level-sensitive line that is still asserted while the CPU enters its handler is the one
+/// request, not a second. The CPU takes the request at the start of a slot and has the handler's
+/// level only a few cycles later, and the line must not be latched again in between: the handler
+/// would then run a second time after it had cleared the cause.
+#[test]
+fn a_line_held_through_the_entry_is_not_latched_again() {
+    for line in 1..=4_u8 {
+        let pin = 1 << (line - 1);
+        let mut cpu = new_cpu_peripheral();
+        let mut clocks = 0;
+        set_hardware_interrupt_enable(&mut cpu.registers, 0b1111);
+        let handler = (0, 0x100);
+        let vector = u32::from(0x60 - line * 0x10);
+        // The line is asserted on every cycle of the entry and the first instruction of the handler.
+        let held = BusAssertions {
+            interrupt_assertion: pin,
+            ..BusAssertions::default()
+        };
+        let entry = expect_exception_handler(pin, vector, handler)
+            .into_iter()
+            .map(|cycle| {
+                let mut cycle = cycle.unwrap_or_else(|| expectation(None, None, None, None));
+                cycle.bus_assertions = Some(BusAssertions {
+                    interrupt_assertion: pin,
+                    ..cycle.bus_assertions.unwrap_or(held)
+                });
+                Some(cycle)
+            })
+            .collect();
+        run_expectations(&mut cpu, &entry, &mut clocks);
+
+        assert_eq!(
+            cpu.eu_registers.current_exception_level,
+            line + 1,
+            "level {line}: in its handler"
+        );
+        assert_eq!(
+            cpu.eu_registers.pending_hardware_exceptions, 0,
+            "level {line}: the held line was queued again during the entry"
+        );
+    }
 }
