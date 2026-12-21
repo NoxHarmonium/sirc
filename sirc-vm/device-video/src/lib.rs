@@ -15,8 +15,8 @@
 mod types;
 
 use crate::types::{PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, PIXEL_BUFFER_SIZE};
+use frontend::{Frame, Frontend, HeadlessFrontend};
 use log::info;
-use minifb::WindowOptions;
 use peripheral_bus::clock::Region;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
@@ -41,8 +41,8 @@ const VRAM_OFFSET: u32 = 0x8000;
 const PALETTE_SIZE: usize = 256;
 // PAL can have a higher resolution, but to keep things simple,
 // the renderer size can be static and PAL can have black bars
-const WIDTH_PIXELS: u16 = 256;
-const HEIGHT_PIXELS: u16 = 224;
+pub const WIDTH_PIXELS: u16 = 256;
+pub const HEIGHT_PIXELS: u16 = 224;
 
 // The lines in a frame depend on the region (`Region::lines_per_frame`). This is the lines the TV
 // can technically display, and the console will output less than this.
@@ -60,7 +60,7 @@ pub fn unpack_rgb(packed: u32) -> (u8, u8, u8) {
     (r, g, b)
 }
 
-fn ppu_colour_to_minifb_rgb(ppu_colour: PpuPixel) -> u32 {
+fn ppu_colour_to_rgb(ppu_colour: PpuPixel) -> u32 {
     // PPU pixels have 5 bit colour channels, so we need to scale them to 8 bit so they don't
     // look dark
     pack_rgb(
@@ -68,57 +68,6 @@ fn ppu_colour_to_minifb_rgb(ppu_colour: PpuPixel) -> u32 {
         ppu_colour.g() << 3,
         ppu_colour.b() << 3,
     )
-}
-
-pub trait Renderer: std::fmt::Debug {
-    fn update_with_buffer(
-        &mut self,
-        buffer: &[u32],
-        width: usize,
-        height: usize,
-    ) -> Result<(), minifb::Error>;
-    fn set_target_fps(&mut self, fps: usize);
-    fn is_open(&self) -> bool;
-}
-
-#[derive(Debug)]
-pub struct MockWindow {}
-
-impl Renderer for MockWindow {
-    fn update_with_buffer(
-        &mut self,
-        _buffer: &[u32],
-        _width: usize,
-        _height: usize,
-    ) -> Result<(), minifb::Error> {
-        Ok(())
-    }
-    fn set_target_fps(&mut self, _fps: usize) {}
-    fn is_open(&self) -> bool {
-        true
-    }
-}
-
-#[derive(Debug)]
-pub struct MiniFbWindow {
-    pub window: minifb::Window,
-}
-
-impl Renderer for MiniFbWindow {
-    fn update_with_buffer(
-        &mut self,
-        buffer: &[u32],
-        width: usize,
-        height: usize,
-    ) -> Result<(), minifb::Error> {
-        self.window.update_with_buffer(buffer, width, height)
-    }
-    fn set_target_fps(&mut self, fps: usize) {
-        self.window.set_target_fps(fps);
-    }
-    fn is_open(&self) -> bool {
-        self.window.is_open()
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -148,7 +97,7 @@ pub struct VideoDevice {
     // Video stuff
     buffer: Vec<u32>,
 
-    window: Box<dyn Renderer>,
+    frontend: Box<dyn Frontend>,
 
     // Native
     vram: Vec<u16>,
@@ -258,36 +207,16 @@ fn resolve_tile_line(
     (p1, p2, p3, p4)
 }
 
-#[must_use]
-pub fn new_video_device(region: Region) -> VideoDevice {
-    let window: Box<dyn Renderer> = if cfg!(test) {
-        Box::new(MockWindow {})
-    } else {
-        Box::new(MiniFbWindow {
-            window: minifb::Window::new(
-                "SIRC - Video Device",
-                WIDTH_PIXELS as usize,
-                HEIGHT_PIXELS as usize,
-                WindowOptions::default(),
-            )
-            .unwrap(),
-        })
-    };
-    new_video_device_with_renderer(region, window)
-}
-
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
 /// without opening a window.
 #[must_use]
 pub fn new_headless_video_device(region: Region) -> VideoDevice {
-    new_video_device_with_renderer(region, Box::new(MockWindow {}))
+    new_video_device(region, Box::new(HeadlessFrontend::new()))
 }
 
+/// A video device that hands each finished frame to `frontend`.
 #[must_use]
-pub fn new_video_device_with_renderer(
-    region: Region,
-    mut window: Box<dyn Renderer>,
-) -> VideoDevice {
+pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> VideoDevice {
     // For reference - the SNES NTSC scanline timing is:
     // 12090 ns of preamble
     // 47616 ns of visible
@@ -327,11 +256,11 @@ pub fn new_video_device_with_renderer(
     );
 
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    window.set_target_fps(vsync_frequency.floor() as usize);
+    frontend.set_target_fps(vsync_frequency.floor() as usize);
 
     VideoDevice {
         buffer: vec![0; total_pixels as usize],
-        window,
+        frontend,
         vram: vec![0; VRAM_SIZE],
         palette: [PpuPixel::new(); PALETTE_SIZE],
         vram_fetch_register: FetchRegisters::default(),
@@ -529,9 +458,8 @@ impl Device for VideoDevice {
             let x = pixel_clock / PIXEL_BUFFER_SIZE;
             let y = self.line * WIDTH_PIXELS;
 
-            self.buffer[(x + y) as usize] = ppu_colour_to_minifb_rgb(
-                self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as u8],
-            );
+            self.buffer[(x + y) as usize] =
+                ppu_colour_to_rgb(self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as u8]);
         }
 
         let start_of_frame = self.line_clock == 0 && self.line == 0;
@@ -551,10 +479,14 @@ impl Device for VideoDevice {
         if self.line >= self.total_lines {
             self.frame_count += 1;
             self.line = 0;
-            if self.window.is_open() {
+            if self.frontend.is_open() {
                 // We unwrap here as we want this code to exit if it fails. Real applications may want to handle this in a different way
-                self.window
-                    .update_with_buffer(&self.buffer, WIDTH_PIXELS as usize, HEIGHT_PIXELS as usize)
+                self.frontend
+                    .present_frame(Frame::new(
+                        &self.buffer,
+                        WIDTH_PIXELS as usize,
+                        HEIGHT_PIXELS as usize,
+                    ))
                     .unwrap();
             }
         }
@@ -611,6 +543,7 @@ mod tests {
     use crate::{
         new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, WIDTH_PIXELS,
     };
+    use frontend::{Frame, Frontend};
     use image::ImageFormat;
     use oxipng::{optimize_from_memory, Options, StripChunks};
     use peripheral_bus::clock::{Region, CYCLES_PER_LINE};
@@ -705,8 +638,8 @@ mod tests {
 
     #[test]
     fn the_frame_follows_the_region() {
-        let ntsc = new_video_device(Region::Ntsc);
-        let pal = new_video_device(Region::Pal);
+        let ntsc = new_headless_video_device(Region::Ntsc);
+        let pal = new_headless_video_device(Region::Pal);
         assert_eq!((ntsc.total_lines, pal.total_lines), (262, 312));
         assert!((ntsc.vsync_frequency - 60.10).abs() < 0.005);
         assert!((pal.vsync_frequency - 50.01).abs() < 0.005);
@@ -745,9 +678,75 @@ mod tests {
         }
     }
 
+    /// A frontend that writes down what it is asked, where the test can see it.
+    #[derive(Debug, Default)]
+    struct Seen {
+        frames: Vec<(usize, usize, usize)>,
+        target_fps: Option<usize>,
+    }
+
+    #[derive(Debug)]
+    struct Recorder {
+        seen: std::rc::Rc<std::cell::RefCell<Seen>>,
+        open: bool,
+    }
+
+    impl Frontend for Recorder {
+        fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), frontend::FrontendError> {
+            self.seen
+                .borrow_mut()
+                .frames
+                .push((frame.width, frame.height, frame.pixels.len()));
+            Ok(())
+        }
+        fn push_audio(&mut self, _: &[frontend::StereoSample]) {}
+        fn poll_input(&mut self) -> frontend::InputState {
+            frontend::InputState::default()
+        }
+        fn is_open(&self) -> bool {
+            self.open
+        }
+        fn set_target_fps(&mut self, fps: usize) {
+            self.seen.borrow_mut().target_fps = Some(fps);
+        }
+    }
+
+    fn polls_with_a_frontend(open: bool, frames: u32) -> Seen {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Seen::default()));
+        let mut video_device = new_video_device(
+            Region::Ntsc,
+            Box::new(Recorder {
+                seen: seen.clone(),
+                open,
+            }),
+        );
+        for _ in 0..Region::Ntsc.cycles_per_frame() * frames + 10 {
+            video_device.poll(BusAssertions::default(), false);
+        }
+        drop(video_device);
+        std::rc::Rc::try_unwrap(seen).unwrap().into_inner()
+    }
+
+    #[test]
+    fn each_frame_is_handed_to_the_frontend_once_at_the_screen_size() {
+        let seen = polls_with_a_frontend(true, 3);
+        let size = usize::from(WIDTH_PIXELS) * usize::from(HEIGHT_PIXELS);
+        assert_eq!(
+            seen.frames,
+            vec![(usize::from(WIDTH_PIXELS), usize::from(HEIGHT_PIXELS), size); 3]
+        );
+        // The frontend is told the rate the chip runs at (the NTSC field rate, 60 a second).
+        assert_eq!(seen.target_fps, Some(60));
+    }
+
+    #[test]
+    fn a_frontend_that_has_closed_is_shown_nothing() {
+        assert_eq!(polls_with_a_frontend(false, 2).frames, vec![]);
+    }
+
     #[test]
     fn test_video_line_timing() {
-        let mut video_device = new_video_device(Region::Ntsc);
+        let mut video_device = new_headless_video_device(Region::Ntsc);
 
         copy_palettes_to_vram(&mut video_device);
         copy_tiles_to_vram(&mut video_device);
