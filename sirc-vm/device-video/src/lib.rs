@@ -13,6 +13,7 @@
 )]
 
 mod fetch;
+pub mod iso;
 mod sprite;
 mod types;
 
