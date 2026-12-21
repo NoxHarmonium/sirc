@@ -12,7 +12,7 @@
 ; conventions entirely out of scope -- see Chapter 3/6):
 ; -
 ;   EXCP #0x80 ("write_word"): r1 = word offset (0-based) within the
-;     report_file segment (0x00E00000, wired up via the Makefile's --segment
+;     report_file segment (0x00E30000, wired up via the Makefile's --segment
 ;     flag); r2 = the 16-bit value to write there. This program always
 ;     passes a single ASCII digit byte, zero-extended to a full word,
 ;     matching itoa5's own word-per-digit buffer layout. This handler
@@ -29,14 +29,14 @@
 ; ============================================================================
 
 :monitor_entry
-    MOVI ah, #0x00E0
+    MOVI ah, #0x00E3
     MOVR al, r1
     STOR (#0, a), r2
     RETE
 
 :monitor_halt
     ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
-    MOVI[N] ah, #0x000B
+    MOVI[N] ah, #0x00E1
     MOVI[N] al, #0x0007
     MOVI[N] r7, #1
     STOR (a), r7

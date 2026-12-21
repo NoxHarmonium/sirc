@@ -335,3 +335,58 @@ fn a_cartridge_only_machine_is_allowed_and_the_clearing_write_is_a_bus_error() {
     assert!(bus.poll_all(BusAssertions::default()).bus_error);
     assert!(!bus.boot_overlay_active());
 }
+
+#[test]
+fn extra_ram_cannot_take_the_name_of_a_built_in_device_or_of_another_segment() {
+    for label in [
+        "CARTRIDGE",
+        "SYSTEM_ROM",
+        "WORKING_MEMORY",
+        "DEBUG",
+        "TERMINAL",
+        "VIDEO",
+    ] {
+        let error = map_with(Sircle {
+            rom: Some(vec![0; 2]),
+            extra_ram: vec![extra(label, SIMULATOR_BASE + 0x2_0000, 0x10)],
+            ..Sircle::default()
+        })
+        .unwrap_err();
+        assert!(error.contains("built-in"), "{label}: {error}");
+    }
+    let error = map_with(Sircle {
+        rom: Some(vec![0; 2]),
+        extra_ram: vec![
+            extra("same", SIMULATOR_BASE + 0x2_0000, 0x10),
+            extra("same", SIMULATOR_BASE + 0x3_0000, 0x10),
+        ],
+        ..Sircle::default()
+    })
+    .unwrap_err();
+    assert!(error.contains("two extra segments"), "{error}");
+}
+
+#[test]
+fn a_file_for_a_ram_segment_must_name_one_and_fit_in_it() {
+    let machine = Sircle {
+        rom: Some(vec![0; 2]),
+        extra_ram: vec![extra("small", SIMULATOR_BASE + 0x2_0000, 16)],
+        ..Sircle::default()
+    };
+    machine.check_ram_file("small", 32).unwrap();
+    machine.check_ram_file("small", 0).unwrap();
+    machine.check_ram_file("WORKING_MEMORY", 0x2_0000).unwrap();
+    // One word too many for the segment, and one byte too many for working memory.
+    let error = machine.check_ram_file("small", 34).unwrap_err();
+    assert!(
+        error.contains("small") && error.contains("16 words"),
+        "{error}"
+    );
+    assert!(machine.check_ram_file("WORKING_MEMORY", 0x2_0001).is_err());
+    // The ROM and the cartridge are not RAM.
+    let error = machine.check_ram_file("CARTRIDGE", 0).unwrap_err();
+    assert!(
+        error.contains("small, ") || error.contains("WORKING_MEMORY"),
+        "{error}"
+    );
+}

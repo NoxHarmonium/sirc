@@ -1,11 +1,11 @@
 ;; Segments
 .EQU $PROGRAM_SEGMENT               #0x0000
-.EQU $SCRATCH_SEGMENT               #0x0001
-.EQU $PROGRAM_SEGMENT_HIGH          #0x0002
+.EQU $SCRATCH_SEGMENT               #0x00E2
+.EQU $PROGRAM_SEGMENT_HIGH          #0x00E3
 
 ;; Devices
 ; Debug
-.EQU $DEBUG_DEVICE_SEGMENT              #0x000B
+.EQU $DEBUG_DEVICE_SEGMENT              #0x00E1
 .EQU $DEBUG_DEVICE_BUS_ERROR            #0x0000
 .EQU $DEBUG_DEVICE_EXCEPTION_L5         #0x0005
 .EQU $DEBUG_DEVICE_BUS_PROTECTION_ERROR #0x0006
@@ -155,7 +155,7 @@ COPI    #0x4000
 :after_invalid_opcode_copi
 
 ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] ll, #1     ; request data; the address is in a, not l
 STOR (a), ll      ; memory[a] = 1; keep the checked GPR results intact
