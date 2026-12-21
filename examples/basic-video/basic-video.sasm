@@ -24,7 +24,11 @@
 .EQU $PPU_BG1_TILE_ADDR            #0x0006
 .EQU $PPU_BG2_TILE_ADDR            #0x0007
 .EQU $PPU_BG3_TILE_ADDR            #0x0008
+.EQU $PPU_BG1_SCROLL_X            #0x000A
+.EQU $PPU_BG2_SCROLL_X            #0x000B
+.EQU $PPU_BG3_SCROLL_X            #0x000C
 .EQU $PPU_INTERRUPT_CONTROL        #0x0016
+.EQU $PPU_SPRITE_TILE_ADDR         #0x0018
 .EQU $PPU_BG1_PALETTE_CONFIG       #0x0012
 .EQU $PPU_BG2_PALETTE_CONFIG       #0x0013
 .EQU $PPU_BG3_PALETTE_CONFIG       #0x0014
@@ -33,6 +37,10 @@
 .EQU $CGRAM_PALETTE_BASE           #0x6000
 ; 128 entries of two words each. Undefined at power on
 .EQU $SPRITE_TABLE_BASE            #0x7000
+; Tile data for the sprites, after the background tileset (which ends at 0x9820)
+.EQU $VRAM_SPRITE_TILES_BASE       #0xA000
+; The sprite palettes are the upper half of the palette, 16 entries each
+.EQU $CGRAM_SPRITE_PALETTE_BASE    #0x6080
 ; Start tileset at the bottom of the VRAM to allow room to grow
 .EQU $VRAM_TILESET_BASE            #0x8000
 ; Tilemaps can live in 0xF000-0xFFFF to give the tilesets some breathing room
@@ -42,6 +50,9 @@
 
 ;; Scratch Variables
 .EQU $FRAME_COUNTER                 #0x0002
+; Six ships of eight words (see sprites.sasm). The stack works down from the end of the segment
+.EQU $SHIP_TABLE                    #0x0100
+.EQU $SHIPS                         #6
 
 ;; Exception Vectors
 ; First vector is the reset vector
@@ -126,17 +137,104 @@ STOR -(s), ll
 STOR -(s), ah
 STOR -(s), al
 STOR -(s), r1
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
+STOR -(s), r5
+STOR -(s), r6
 
-; TODO: Make sure exception handlers don't stomp all over the registers
-
-; Increment frame count
+; Increment frame count. It stays in r5 for the scroll and the wobble
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $FRAME_COUNTER
+LOAD    r5, (a)
+ADDI    r5, #1
+STOR    (a), r5
+
+; The vertical blanking interval has just begun, so the registers and the sprite table are the CPU's.
+; Scroll the layers at different rates: the nearer a layer, the faster.
+MOVI    lh, $VIDEO_DEVICE_SEGMENT
+MOVI    ll, #0
+; BG1, the trees: two pixels a frame
+MOVR    r1, r5
+SHFT[N] r1, LSL #1
+STOR    (#0x000A, l), r1
+; BG2, the mountains: one pixel every two frames
+MOVR    r2, r5
+SHFT[N] r2, LSR #1
+STOR    (#0x000B, l), r2
+; BG3, the sky: one pixel every eight frames
+MOVR    r3, r5
+SHFT[N] r3, LSR #3
+STOR    (#0x000C, l), r3
+
+; Move the ships and write them to the start of the sprite table (a pair of words each).
+; r5 becomes half the frame count, which drives the up and down wobble.
+SHFT[N] r5, LSR #1
+MOVI    ll, $SPRITE_TABLE_BASE
+MOVI    ah, $SCRATCH_SEGMENT
+MOVI    al, $SHIP_TABLE
+MOVI    r6, $SHIPS
+
+:ship_loop
+
+; Move along, wrapping when it is 16 pixels past the edge
 LOAD    r1, (a)
-ADDI    r1, #1
+LOAD    r2, (#1, a)
+ADDR    r1, r2
+CMPI    r1, #272
+SUBI|>= r1, #272
 STOR    (a), r1
 
+; X: a ship flying right starts 16 pixels off the left edge, one flying left starts at the right edge
+LOAD    r2, (#6, a)
+CMPI    r2, #0
+BRAN|!= @ship_flies_left
+MOVR    r3, r1
+SUBI    r3, #16
+BRAN    @ship_x_done
+
+:ship_flies_left
+
+MOVI    r3, #255
+SUBR    r3, r1
+
+:ship_x_done
+
+ANDI    r3, #0x01FF
+LOAD    r4, (#4, a)
+ORRR    r4, r3
+STOR    (l), r4
+
+; Y: the base line plus a triangle wave from 0 to 15, with the ship's own phase
+LOAD    r2, (#3, a)
+ADDR    r2, r5
+ANDI    r2, #31
+CMPI    r2, #16
+BRAN|<< @ship_wobble_done
+MOVI    r3, #31
+SUBR    r3, r2
+MOVR    r2, r3
+
+:ship_wobble_done
+
+LOAD    r3, (#2, a)
+ADDR    r3, r2
+SHFT[N] r3, LSL #8
+LOAD    r4, (#5, a)
+ORRR    r4, r3
+STOR    (#1, l), r4
+ADDI    ll, #2
+
+ADDI    al, #8
+SUBI    r6, #1
+BRAN|>> @ship_loop
+
 ; Restore the used registers
+LOAD r6, (s)+
+LOAD r5, (s)+
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
 LOAD r1, (s)+
 LOAD al, (s)+
 LOAD ah, (s)+
@@ -164,9 +262,9 @@ BRSR @memcpy
 BRSR @print_delimiter
 
 ; 2. Copy Tilemaps (1024 words each)
-; BG1
-MOVI r1, @tilemap__0_2.l
-MOVI r2, @tilemap__0_2.u
+; BG1 is the front layer (the trees), BG2 the mountains and BG3 the sky behind them
+MOVI r1, @tilemap__0_1.l
+MOVI r2, @tilemap__0_1.u
 MOVI r3, $VRAM_BG1_TILEMAP_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
 MOVI r5, #1024
@@ -185,8 +283,8 @@ BRSR @memcpy
 BRSR @print_delimiter
 
 ; BG3
-MOVI r1, @tilemap__0_1.l
-MOVI r2, @tilemap__0_1.u
+MOVI r1, @tilemap__0_2.l
+MOVI r2, @tilemap__0_2.u
 MOVI r3, $VRAM_BG3_TILEMAP_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
 MOVI r5, #1024
@@ -220,12 +318,41 @@ BRSR @memcpy
 
 BRSR @print_delimiter
 
+; Ships: their tile data (3 tiles of 64 words), their palettes (4 of 16) and where they start
+MOVI r1, @sprite_tiles.l
+MOVI r2, @sprite_tiles.u
+MOVI r3, $VRAM_SPRITE_TILES_BASE
+MOVI r4, $VIDEO_DEVICE_SEGMENT
+MOVI r5, #192
+BRSR @memcpy
+
+MOVI r1, @sprite_palettes.l
+MOVI r2, @sprite_palettes.u
+MOVI r3, $CGRAM_SPRITE_PALETTE_BASE
+MOVI r4, $VIDEO_DEVICE_SEGMENT
+MOVI r5, #64
+BRSR @memcpy
+
+MOVI r1, @ship_table.l
+MOVI r2, @ship_table.u
+MOVI r3, $SHIP_TABLE
+MOVI r4, $SCRATCH_SEGMENT
+MOVI r5, #48
+BRSR @memcpy
+
+BRSR @print_delimiter
+
 ; 5. Setup PPU Registers
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 
-; Tile Size (all 8x8, all Single tilemap size)
+; Tile Size (all 8x8 and single tilemaps, except that the sprites on layer S1 are 16x16)
 MOVI al, $PPU_TILE_SIZE
-MOVI r1, #0
+MOVI r1, #0x0800
+STOR (a), r1
+
+; Sprite tile data
+MOVI al, $PPU_SPRITE_TILE_ADDR
+MOVI r1, $VRAM_SPRITE_TILES_BASE
 STOR (a), r1
 
 ; BG Tilemap Addresses
