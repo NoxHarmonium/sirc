@@ -260,6 +260,18 @@ pub fn select_pending_event(
 }
 
 impl PendingEvent {
+    /// The exception level of the hardware line this event takes, or zero if it is not one.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)] // a u8 has at most eight trailing zeros
+    pub const fn hardware_level(&self) -> u8 {
+        if self.interrupt_mask == 0 {
+            0
+        } else {
+            // Line 0 (IRQ1) is exception level 2, up to line 4 (the NMI) at level 6.
+            self.interrupt_mask.trailing_zeros() as u8 + 2
+        }
+    }
+
     /// Accept this candidate when the CU grants dispatch, returning its command word.
     /// Taking ownership prevents the same candidate from being accepted twice.
     /// Fault metadata stays pending for the existing fault-entry/completion path.
