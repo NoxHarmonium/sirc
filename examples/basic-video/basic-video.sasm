@@ -46,7 +46,7 @@
 ; Start tileset at the bottom of the VRAM to allow room to grow. Tile numbers are 10 bits, so it
 ; cannot reach 0xC000
 .EQU $VRAM_TILESET_BASE            #0x8000
-; The number of words in the tileset: the count tools/export_backgrounds.py prints
+; The number of words in the tileset in background-data.sasm (the comment above it says)
 .EQU $TILESET_WORDS                #7968
 ; Tile data for the sprites
 .EQU $VRAM_SPRITE_TILES_BASE       #0xC000
@@ -93,6 +93,17 @@ ORRI sr, #0b0001_1110_0000_0000
 ; Setup stack frame - stack works backwards from end of segment
 MOVI sh, $SCRATCH_SEGMENT
 MOVI sl, #0xFFFF
+
+; Scratch memory survives a reset, so clear what the frame handler counts with before it can run: the
+; animation must start from zero when setup is done, and must not move anything until then.
+MOVI ah, $SCRATCH_SEGMENT
+MOVI r1, #0
+MOVI al, $FRAME_COUNTER
+STOR (a), r1
+MOVI al, $ANIM_FRAME
+STOR (a), r1
+MOVI al, $READY
+STOR (a), r1
 
 ; Turn the vertical sync interrupt on first. Setup waits for the serial port with WAIT, and a frame
 ; interrupt every 16 ms is what wakes it if the port's own interrupt came just before the WAIT.
