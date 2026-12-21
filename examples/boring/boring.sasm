@@ -1,10 +1,10 @@
 ; Reserved space for 256x32 bit exception vectors
 .ORG 0x0000
-.DQ @init
+.DQ @boot
 
 .ORG 0x0200
 
-:init
+:main
 MOVI    r1, #5
 MOVI    r2, #3
 MOVI    r3, #64
@@ -18,7 +18,7 @@ BRAN|>= @loop
 NOOP
 
 ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] r7, #1
 STOR (a), r7

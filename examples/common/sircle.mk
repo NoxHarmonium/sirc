@@ -1,0 +1,28 @@
+# Shared by the examples that run on the SIRCLE memory map (--machine sircle).
+#
+# An example's Makefile sets NAME (and EXTRA_OBJECTS, if it has more than one source file), includes
+# this, and gets NAME.bin: the program linked into the cartridge (region 2) together with the shared
+# start-up code in common/boot.sasm. The VM is then run with the options in SIRCLE_RUN_ARGS.
+
+CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
+# Word addresses of the system ROM (region 1, 0x20_0000) and the cartridge (region 2, 0x40_0000)
+ROM_OFFSET=2097152
+.DEFAULT_GOAL := all
+CARTRIDGE_OFFSET=4194304
+SIRCLE_RUN_ARGS=--machine sircle --rom ./rom.bin --cartridge ./$(NAME).bin --dev-devices
+
+rom.o: ../common/rom.sasm
+	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/rom.sasm --output-file rom.o
+
+rom.bin: rom.o
+	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${ROM_OFFSET} --output-file rom.bin rom.o
+
+boot.o: ../common/boot.sasm
+	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/boot.sasm --output-file boot.o
+
+$(NAME).o: $(NAME).sasm
+	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $(NAME).sasm --output-file $(NAME).o
+
+$(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)
+	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $(NAME).bin $(NAME).o $(EXTRA_OBJECTS) boot.o
+
