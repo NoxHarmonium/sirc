@@ -132,6 +132,12 @@ jobs:
           workspaces: sirc-vm
       - uses: taiki-e/install-action@cargo-llvm-cov
 
+      # The window draws with wgpu, which needs a graphics adapter. A runner has none, so use the
+      # software Vulkan driver (lavapipe). winit loads libxkbcommon-x11 when it starts.
+      - name: Install a software graphics driver
+        if: matrix.example-name == 'basic-video'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0
+
       - name: Run ${{ matrix.example-name }} and capture coverage
         run: |
           export DISPLAY=:99
