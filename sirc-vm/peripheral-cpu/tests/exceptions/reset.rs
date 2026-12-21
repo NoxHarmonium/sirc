@@ -70,6 +70,7 @@ const ACK: BusAssertions = BusAssertions {
     bus_access_type: peripheral_bus::device::BusAccessType::None,
     device_was_activated: false,
     exit_simulation: false,
+    frame_complete: false,
     reset_requested: false,
     reset_devices_on_bus: false,
     halt_requested: false,

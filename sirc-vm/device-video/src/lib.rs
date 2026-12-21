@@ -534,12 +534,10 @@ impl Device for VideoDevice {
             );
         }
 
+        let start_of_frame = self.line_clock == 0 && self.line == 0;
         let assertions = BusAssertions {
-            interrupt_assertion: if self.line_clock == 0 && self.line == 0 {
-                VSYNC_INTERRUPT
-            } else {
-                0x0
-            },
+            interrupt_assertion: if start_of_frame { VSYNC_INTERRUPT } else { 0x0 },
+            frame_complete: start_of_frame,
             ..self.perform_bus_io(bus_assertions, selected)
         };
 
@@ -749,6 +747,8 @@ mod tests {
                         0x0
                     }
                 );
+                // The VM paces itself to the display on this, not on the interrupt line.
+                assert_eq!(assertions.frame_complete, line == 0 && clock == 0);
                 assert_eq!(video_device.state, RenderStateMachine::FrontPorch);
             }
             for clock in 0..video_device.line_visible_clocks / 2 {

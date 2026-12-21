@@ -1,0 +1,119 @@
+; The interrupt lines (system manual, Interrupts and Reset).
+;
+; The debug device holds IRQ1 to IRQ4 asserted, as a level-sensitive source does, until the program
+; stores a mask with the line's bit clear. All four are held at once, and the CPU takes them highest
+; level first: IRQ4, IRQ3, IRQ2, IRQ1. IRQ1's handler leaves the first time without clearing its
+; line, so it is entered again, which is what a level-sensitive line must do. The NMI is a
+; one-cycle pulse, taken once.
+;
+; Each handler adds one to the count in r7 and adds the count to its own register, so the registers
+; at the end say in what order they ran:
+;
+;   r4 = 1 (IRQ4)   r3 = 2 (IRQ3)   r2 = 3 (IRQ2)   r1 = 4 + 5 = 9 (IRQ1, twice)   r5 = 6 (NMI)
+
+.EQU $DEBUG_SEGMENT                 #0x00E1
+.EQU $DEBUG_HELD_LINES              #0x0008
+.EQU $DEBUG_NMI                     #0x0005
+.EQU $DEBUG_EXIT                    #0x0007
+
+; Enable IRQ1 to IRQ4 (bits 9 to 12 of SR)
+.EQU $ENABLE_MASKABLE               #0b0001_1110_0000_0000
+
+; First vector is the reset vector
+.ORG 0x0000
+.DQ @boot
+
+; Each hardware level has a vector, two words each: NMI (level 5) at 0x20, then IRQ4, IRQ3, IRQ2, IRQ1
+.ORG 0x0020
+.DQ @nmi_handler
+.ORG 0x0040
+.DQ @irq4_handler
+.ORG 0x0060
+.DQ @irq3_handler
+.ORG 0x0080
+.DQ @irq2_handler
+.ORG 0x00A0
+.DQ @irq1_handler
+
+.ORG 0x0200
+:main
+
+ORRI    sr, $ENABLE_MASKABLE
+
+; Hold all four lines
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_HELD_LINES
+MOVI    r6, #0b1111
+STOR    (a), r6
+
+; The handlers run between these instructions; r1 is 9 when the last has finished
+:wait_for_the_lines
+CMPI    r1, #9
+BRAN|!= @wait_for_the_lines
+
+; Pulse the NMI
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_NMI
+MOVI    r6, #1
+STOR    (a), r6
+
+:wait_for_the_nmi
+CMPI    r5, #0
+BRAN|== @wait_for_the_nmi
+
+; Stop the simulator via the debug device
+MOVI[N] ah, $DEBUG_SEGMENT
+MOVI[N] al, $DEBUG_EXIT
+MOVI[N] r6, #1
+STOR    (a), r6
+
+; Each handler clears its own line by storing the lines that are still held. They are taken in
+; order, so the ones below it are all still held.
+.ORG 0x0300
+:irq4_handler
+ADDI    r7, #1
+ADDR    r4, r7
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_HELD_LINES
+MOVI    r6, #0b0111
+STOR    (a), r6
+RETE
+
+:irq3_handler
+ADDI    r7, #1
+ADDR    r3, r7
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_HELD_LINES
+MOVI    r6, #0b0011
+STOR    (a), r6
+RETE
+
+:irq2_handler
+ADDI    r7, #1
+ADDR    r2, r7
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_HELD_LINES
+MOVI    r6, #0b0001
+STOR    (a), r6
+RETE
+
+:irq1_handler
+ADDI    r7, #1
+CMPI    r1, #0
+BRAN|== @irq1_first_time
+ADDR    r1, r7
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_HELD_LINES
+MOVI    r6, #0b0000
+STOR    (a), r6
+RETE
+
+; Return without clearing the line: it is still asserted, so the handler is entered again
+:irq1_first_time
+ADDR    r1, r7
+RETE
+
+:nmi_handler
+ADDI    r7, #1
+ADDR    r5, r7
+RETE

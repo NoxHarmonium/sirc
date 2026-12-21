@@ -115,6 +115,8 @@ jobs:
             "math-coprocessor-emulation",
             "protected-mode-writeback",
             "reference-encodings",
+            "boot-reset",
+            "interrupts",
           ]
 
     steps:

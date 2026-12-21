@@ -260,6 +260,12 @@ pub fn select_pending_event(
 }
 
 impl PendingEvent {
+    /// The exception level of the hardware line this event takes, or zero if it is not one.
+    #[must_use]
+    pub fn hardware_level(&self) -> u8 {
+        interrupt_flags_to_exception_level(self.interrupt_mask)
+    }
+
     /// Accept this candidate when the CU grants dispatch, returning its command word.
     /// Taking ownership prevents the same candidate from being accepted twice.
     /// Fault metadata stays pending for the existing fault-entry/completion path.

@@ -182,6 +182,11 @@ pub struct CpuPeripheral {
     // Last sampled Level 5 pin value, retained across reset. Sampling is
     // disabled during reset; only a later observed 0->1 transition queues L5.
     l5_interrupt_pin_previously_asserted: bool,
+    /// The exception level of the hardware interrupt accepted in the current slot, and zero when
+    /// there is none. The CPU accepts a request at the start of a slot but has the handler's level
+    /// only when the entry executes, a few cycles later. A level-sensitive line that is still
+    /// asserted in between has to be seen as the request it is, in service, and not as a new one.
+    hardware_entry_level: u8,
     // Whether BERR or BPER was asserted at the previous poll. A device may hold the line for
     // several cycles after the access it failed, and only the first of those cycles is a fault.
     bus_fault_pins_previously_asserted: bool,
@@ -323,6 +328,7 @@ pub fn new_cpu_peripheral() -> CpuPeripheral {
         is_halted: false,
         reset_state: CpuResetState::Running,
         l5_interrupt_pin_previously_asserted: false,
+        hardware_entry_level: 0,
         bus_fault_pins_previously_asserted: false,
     }
 }
@@ -576,6 +582,7 @@ impl CpuPeripheral {
                 self.clear_coprocessor_select_register();
             }
 
+            self.hardware_entry_level = 0;
             (self.active_command, self.slot_owner) = if self.registers.coprocessor_select_register
                 != 0
             {
@@ -584,6 +591,7 @@ impl CpuPeripheral {
                     SlotOwner::CsrCommand,
                 )
             } else if let Some(event) = select_pending_event(&self.registers, &self.eu_registers) {
+                self.hardware_entry_level = event.hardware_level();
                 (
                     event.accept(&mut self.eu_registers, self.registers.get_full_pc_address()),
                     SlotOwner::EuEvent,
@@ -983,6 +991,7 @@ impl CpuPeripheral {
         let first_eligible_pin = self
             .eu_registers
             .current_exception_level
+            .max(self.hardware_entry_level)
             .saturating_sub(first_handler_level - 1);
         let eligible_lines =
             mask_bits_below_index(LEVEL_FIVE_INTERRUPT_PIN_BIT - 1, first_eligible_pin);
@@ -1044,6 +1053,7 @@ impl CpuPeripheral {
         self.eu_registers.pending_hardware_exceptions = 0;
         self.eu_registers.l5_overrun = false;
         self.eu_registers.current_exception_level = 0;
+        self.hardware_entry_level = 0;
         self.phase = 0;
         // Seeds the EU to fetch the reset vector when the RSTO hold expires
         self.registers.coprocessor_select_register =
