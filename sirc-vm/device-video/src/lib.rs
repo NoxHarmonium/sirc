@@ -350,14 +350,21 @@ impl VideoDevice {
         })
     }
 
-    /// The back porch of a line: the scroll registers are sampled, and the first two groups are
-    /// fetched so that the first group can be drawn at once.
-    fn start_line_fetch(&mut self) {
+    /// The registers are sampled 228 master clocks (114 cycles) after the start of a line, so a
+    /// scroll written after that takes effect on the next line (SIRCADA manual, Timing).
+    fn sample_scroll(&mut self) {
         for index in 0..3 {
             self.vram_fetch_register.scroll[index] = (
                 self.ppu_registers.scroll_x[index].scroll_amount(),
                 self.ppu_registers.scroll_y[index].scroll_amount(),
             );
+        }
+    }
+
+    /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
+    /// the line, so that the first group can be drawn at once.
+    fn start_line_fetch(&mut self) {
+        for index in 0..3 {
             let entries = [self.fetch_entry(index, 0), self.fetch_entry(index, 1)];
             let words = [
                 self.fetch_word(index, entries[0], 0),
@@ -376,6 +383,9 @@ impl VideoDevice {
             .map_or(0, |offset| self.vram[offset as usize])
     }
 }
+
+/// The master clock of a line at which the registers that shape the line's picture are sampled.
+const SCROLL_SAMPLE_CLOCK: u16 = 228;
 
 /// The bits of `LINE` that name a line (the others are reserved and read back as written).
 const LINE_FIELD: u16 = 0x01FF;
@@ -421,6 +431,9 @@ impl Device for VideoDevice {
             return BusAssertions::default();
         }
         let interrupt_assertion = self.beam_events();
+        if self.line_clock == SCROLL_SAMPLE_CLOCK {
+            self.sample_scroll();
+        }
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -479,7 +492,7 @@ impl Device for VideoDevice {
                 let index = background.index();
                 if background == Backgrounds::Bg1 {
                     if group == 0 {
-                        // The back porch: sample the scroll registers, and fetch the first two groups
+                        // The back porch: fetch the first two groups
                         self.start_line_fetch();
                     }
                     // First slot of a group: the data fetched in the groups before it is combined into
@@ -1273,7 +1286,12 @@ mod tests {
         }
 
         fn draw(&mut self) -> Vec<Vec<bool>> {
-            step_n(&mut self.device, Region::Ntsc.cycles_per_frame());
+            self.draw_rest_of_frame(0)
+        }
+
+        /// Runs to the end of the frame, `done` cycles of which have been run already.
+        fn draw_rest_of_frame(&mut self, done: u32) -> Vec<Vec<bool>> {
+            step_n(&mut self.device, Region::Ntsc.cycles_per_frame() - done);
             let width = usize::from(WIDTH_PIXELS);
             self.device
                 .buffer
@@ -1326,6 +1344,34 @@ mod tests {
             scene.device.write_address(0x000A, scroll);
             let picture = scene.draw();
             assert_eq!(runs(&picture[20]), expected, "SCRX {scroll}");
+        }
+    }
+
+    #[test]
+    fn scroll_is_sampled_114_cycles_into_the_line_and_a_later_write_waits_for_the_next_line() {
+        // (cycles into line 20 at which SCRX is written, what row 20 shows, what row 21 shows)
+        let shifted = vec![(248, 255)];
+        let plain = vec![(0, 7)];
+        for (written_at, row_20, row_21) in [
+            (113, &shifted, &shifted),
+            (114, &shifted, &shifted),
+            (115, &plain, &shifted),
+            (300, &plain, &shifted),
+        ] {
+            let mut scene = column_zero_is_solid();
+            step_n(&mut scene.device, 20 * CYCLES_PER_LINE + written_at);
+            scene.device.write_address(0x000A, 8);
+            let picture = scene.draw_rest_of_frame(20 * CYCLES_PER_LINE + written_at);
+            assert_eq!(
+                &runs(&picture[20]),
+                row_20,
+                "row 20, written at {written_at}"
+            );
+            assert_eq!(
+                &runs(&picture[21]),
+                row_21,
+                "row 21, written at {written_at}"
+            );
         }
     }
 
