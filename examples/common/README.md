@@ -1,7 +1,6 @@
 # Shared parts of the SIRCLE examples
 
-The examples are moving from the original ad-hoc memory map to SIRCLE's (`--machine sircle`). An example that has
-moved:
+The examples run on SIRCLE's memory map. An example:
 
 - is linked into the cartridge (region 2, `0x40_0000`) together with `boot.sasm`;
 - has `.DQ @boot` as its reset vector and a `:main` label for where its program starts;
@@ -25,3 +24,6 @@ Things to remember when moving an example:
 Examples that need more than one writable segment (a scratch area, a test runner's storage, a stack) get them with
 `--segment label:address:size` in region 7, after the terminal (`0xE0_0000`) and the debug device (`0xE1_0000`): `0xE2_0000`
 upward. Working memory is only one segment, so these cannot be separate segments of it.
+
+`faults` is the exception: it has no ROM or boot code and runs from the boot overlay, because its test needs the program to
+end at the end of a segment (see its Makefile).

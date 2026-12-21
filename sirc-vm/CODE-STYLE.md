@@ -60,7 +60,7 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
   are cleanup, not licence. Panics are used today for programmer errors such as an unmapped label. Direction (epic E13, strategy to be confirmed there): libraries use `thiserror` typed errors, `anyhow` only in binary crates, never in `libsirc`. Do not add `anyhow` to a library crate before E13.1 lands.
 - **Logging** uses the `log` macros (`debug!`, `trace!`, `warn!`). No `println!` in library crates.
   Add new crate names to the `stderrlog` module list in `sirc-vm/src/main.rs` or their logs are dropped.
-- **Avoid `unsafe`.** Today it appears only in the `libsirc` FFI, in file-mapped RAM (`device-ram`, being removed in E2.10) and in one CPU test module. New `unsafe` needs a `// SAFETY:` comment and a reason in the PR.
+- **Avoid `unsafe`.** Today it appears only in the `libsirc` FFI, and in one CPU test module. New `unsafe` needs a `// SAFETY:` comment and a reason in the PR.
 - **Integer casts:** the code does a lot of `u8`, `u16`, `u32` conversion. Use `From`/`try_from` when lossless
   or checkable; where a truncating cast is the intent, use `as` with a narrow
   `#[allow(clippy::cast_possible_truncation)]`.

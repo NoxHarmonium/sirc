@@ -6,7 +6,7 @@ raise invalid opcode so programs can provide software emulation.
 
 ```sh
 cargo run --no-default-features --bin sirc_vm -- \
-  --program-file program.bin --optional-coprocessors dma
+  --rom rom.bin --cartridge program.bin --dev-devices --optional-coprocessors dma
 ```
 
 `--optional-coprocessors` accepts a comma-separated list: `dma`, `math`, or

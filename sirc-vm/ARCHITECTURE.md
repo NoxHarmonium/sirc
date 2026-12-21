@@ -12,7 +12,7 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | --- | --- | --- |
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
-| `device-ram` | lib | RAM devices (standard, with latency, file-mapped) |
+| `device-ram` | lib | RAM devices (standard, with latency, read-only) |
 | `device-video` | lib | The current video device (SIRCADA precursor), uses `minifb` for the window |
 | `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
@@ -91,7 +91,8 @@ regions, the device sees only A0 to A15, so its segment repeats through the regi
 it by table lookup. `map_segment(label, address, size, writable, device)` maps an arbitrary range and is still a linear
 scan (`get_segment_for_address`, issue 93); the two cannot overlap. The VM still maps its devices with `map_segment` until
 the map moves (E2.7, E2.10). A write to a read-only segment raises BPER. `run_vm` setup is in
-`sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length[:file]:writable` for extra RAM and files.
+`sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and
+`--dump-segment` to put a file into a RAM segment before the first clock and to write one out at the end.
 
 `set_boot_overlay(replaces, sources, cleared_by_write_to)` sets up a boot overlay, which is generic: until a write to
 the region `cleared_by_write_to`, the region `replaces` is answered by the device of the first of `sources` that is
@@ -99,14 +100,13 @@ mapped (and that device still answers in its own region), and the device of `rep
 devices on the bus (RSTO) sets it again. The bus knows only regions: what is in them, and which is which, is the
 machine's configuration. A device that has state of its own drops it when it sees `reset_devices_on_bus`.
 
-`--machine sircle` builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
+The VM builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
 region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
 region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, the old video device at the start of
 region 3, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
 ROM region). `--dev-devices` adds the simulator's terminal and debug devices, and `--segment` adds extra RAM, in
 region 7 only. A machine with neither a ROM nor a cartridge is refused, since nothing would answer the reset vector.
-`--machine legacy` (the default for now) is the original map the examples still use, until they are moved
-(E2.10).
+The examples boot from `examples/common/boot.sasm` and `rom.sasm` (see `examples/common/README.md`).
 
 Today's map does **not** match the system manual (RAM at 0, terminal at `0x0A`, debug at `0x0B`, video at `0x0C`).
 Direction (E2): an 8-region decoder on A23 to A21 with 32 repeating segments per region, BERR for regions 6 and 7,
@@ -181,4 +181,4 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    (winit, pixels, cpal and gilrs), with a headless implementation for tests. `minifb` and `spin_sleep` go.
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
 5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
-   compile for `wasm32-unknown-unknown`. File-mapped RAM (`memmap`) and `spin_sleep` are on the way out.
+   compile for `wasm32-unknown-unknown`. `spin_sleep` is on the way out.

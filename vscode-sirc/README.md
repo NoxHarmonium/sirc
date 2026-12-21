@@ -19,7 +19,7 @@ It should associate any files with the `.sasm` extension with the SIRC assembly 
 Start sirc-vm in debug mode. For example:
 
 ```
-cargo run --no-default-features --bin sirc_vm -- --debug -vv --program-file ./program.bin
+cargo run --no-default-features --bin sirc_vm -- --debug -vv --rom ./rom.bin --cartridge ./program.bin --dev-devices
 ```
 
 The simulator will open a debug port and not start executing until a debugger is connected.

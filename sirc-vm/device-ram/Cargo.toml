@@ -6,6 +6,5 @@ edition = "2021"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-memmap = "0.7.0"
 peripheral_bus = { path = "../peripheral-bus" }
 log = "0.4.21"

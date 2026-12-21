@@ -104,13 +104,17 @@ Options:
 ```
 
 ```bash
-$ cargo run --bin sbrc_vm -- --help
+$ cargo run --bin sirc_vm -- --help
 
-Usage: sbrc_vm [OPTIONS] --program-file <FILE>
+Usage: sirc_vm [OPTIONS]
 
 Options:
-  -p, --program-file <FILE>
-  -s, --segment <SEGMENT>
+  -c, --cartridge <FILE>           The cartridge
+      --rom <FILE>                 The system ROM
+      --dev-devices                The simulator's terminal and debug device
+  -s, --segment <SEGMENT>          Extra RAM in region 7
+      --preload-segment <LABEL:FILE>
+      --dump-segment <LABEL:FILE>
   -r, --register-dump-file <FILE>
   -v, --verbose...                 Increase logging verbosity
   -q, --quiet...                   Decrease logging verbosity
