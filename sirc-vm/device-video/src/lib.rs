@@ -14,6 +14,8 @@
 
 mod fetch;
 pub mod iso;
+#[cfg(test)]
+mod iso_demo;
 mod sprite;
 mod types;
 
@@ -2772,6 +2774,90 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn frame_png(device: &VideoDevice) -> Vec<u8> {
+        let mut image = image::ImageBuffer::new(u32::from(WIDTH_PIXELS), u32::from(HEIGHT_PIXELS));
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            let packed = device.buffer[(x + y * u32::from(WIDTH_PIXELS)) as usize];
+            *pixel = image::Rgb::from(<[u8; 3]>::from(unpack_rgb(packed)));
+        }
+        let mut png = Cursor::new(Vec::new());
+        image.write_to(&mut png, ImageFormat::Png).unwrap();
+        optimize_from_memory(
+            png.into_inner().as_slice(),
+            &Options {
+                // Strip metadata that would make the snapshot differ
+                strip: StripChunks::All,
+                force: true,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_manuals_example_scene_is_drawn_with_no_differing_pixel() {
+        use crate::iso_demo::{building_art, ground_art, BUILDING_PALETTE, GROUND_PALETTE};
+        let colour = |(r, g, b): (u8, u8, u8)| PpuPixel::new().with_r(r).with_g(g).with_b(b);
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for (entry, rgb) in (0..).zip(GROUND_PALETTE) {
+            device.write_address(0x6000 + entry, colour(rgb).into());
+        }
+        for (entry, rgb) in (0..).zip(BUILDING_PALETTE) {
+            device.write_address(0x6010 + entry, colour(rgb).into());
+        }
+        let geometry = crate::iso::map_geometry(false, false);
+        // The tables of the manual: background 1 holds the buildings and background 2 the ground, with the
+        // tilemaps at 0x8000 and 0x8400 and the tiles at 0x9000 and 0xA000. The buildings are sliced for
+        // a scroll of (0, 8), and the picture on the screen is the same however it is sliced.
+        let ground =
+            crate::iso::slicer::slice_layer(geometry, 256, 224, (0, 0), &ground_art).unwrap();
+        let buildings =
+            crate::iso::slicer::slice_layer(geometry, 256, 224, (0, 8), &building_art).unwrap();
+        // The manual: 15 tiles of ground and 28 of buildings, counting the empty tile 0
+        assert_eq!((ground.tiles.len(), buildings.tiles.len()), (15, 28));
+        let mut load_layer = |sliced: &crate::iso::slicer::SlicedLayer, map: u32, tiles: u32| {
+            for (at, entry) in (0..).zip(&sliced.tilemap) {
+                device.write_address(map + at, *entry);
+            }
+            for (at, word) in (0..).zip(sliced.tiles.iter().flatten()) {
+                device.write_address(tiles + at, *word);
+            }
+        };
+        load_layer(&buildings, 0x8000, 0x9000);
+        load_layer(&ground, 0x8400, 0xA000);
+        // Register values of the manual's table: both with 16 colours, offsets 0x10 and 0
+        for (register, value) in [
+            (0x0002, 0x8000),
+            (0x0003, 0x8400),
+            (0x0006, 0x9000),
+            (0x0007, 0xA000),
+            (0x000A, 0),
+            (0x000B, 0),
+            (0x000E, 8),
+            (0x000F, 0),
+            (0x0012, 0x1002),
+            (0x0013, 0x0002),
+        ] {
+            device.write_address(register, value);
+        }
+        device.write_address(0x0000, MODE_2);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        for y in 1..i32::from(HEIGHT_PIXELS) {
+            for x in 0..i32::from(WIDTH_PIXELS) {
+                let shown = match building_art(x, y) {
+                    0 => GROUND_PALETTE[usize::from(ground_art(x, y))],
+                    building => BUILDING_PALETTE[usize::from(building)],
+                };
+                assert_eq!(
+                    drawn_pixel(&device, x, y),
+                    ppu_colour_to_rgb(colour(shown)),
+                    "pixel ({x}, {y})"
+                );
+            }
+        }
+        insta::assert_binary_snapshot!("iso_demo.png", frame_png(&device));
     }
 
     #[test]
