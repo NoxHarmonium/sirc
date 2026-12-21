@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     sync::mpsc::{RecvTimeoutError, TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::debug_adapter::types::{
@@ -129,20 +129,25 @@ pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut D
     }
 
     // Block waiting for debug adapter to resume
-    // No clocks run while paused, so the devices are not polled: the host is looked after between
-    // messages instead.
+    // No clocks run while paused, so the devices are not polled: the host is looked after on a
+    // schedule of its own, and not only when the debugger is quiet. The deadline does not move when a
+    // message arrives, so a debugger that sends often cannot starve the window.
+    let mut next_service = Instant::now() + HOST_SERVICE_INTERVAL;
     while !debug_state.disconnected && debug_state.paused {
-        match debug_state.channels.rx.recv_timeout(HOST_SERVICE_INTERVAL) {
+        let wait = next_service.saturating_duration_since(Instant::now());
+        match debug_state.channels.rx.recv_timeout(wait) {
             Ok(data) => handle_debug_message(data, debug_state),
-            Err(RecvTimeoutError::Timeout) => {
-                if bus_peripheral.service_host() {
-                    return true;
-                }
-            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 debug_state.disconnected = true;
                 return false;
             }
+        }
+        if Instant::now() >= next_service {
+            if bus_peripheral.service_host() {
+                return true;
+            }
+            next_service = Instant::now() + HOST_SERVICE_INTERVAL;
         }
     }
     false
@@ -316,6 +321,54 @@ mod tests {
         );
         assert_eq!(*serviced.borrow(), 3, "looked after until it asked");
         assert_eq!(*other.borrow(), 3, "the other device is looked after too");
+    }
+
+    #[test]
+    fn a_chatty_debugger_cannot_starve_the_host() {
+        let serviced = Rc::new(RefCell::new(0));
+        let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+        bus.map_segment(
+            "WINDOW",
+            0x00F0_0000,
+            0xF,
+            true,
+            Box::new(Window {
+                serviced: Rc::clone(&serviced),
+                quit_after: None,
+            }),
+        );
+        let channels = create_server_channels();
+        let mut debug_state = DebugState {
+            channels: channels.vm,
+            breakpoints: HashSet::new(),
+            disconnected: false,
+            paused: false,
+            should_pause_for_init: false,
+            is_stepping: true,
+        };
+        // A message every 4 ms, which is more often than the host is looked after, for 100 ms.
+        let debugger = channels.debugger;
+        let debugger_thread = std::thread::spawn(move || {
+            let _paused = debugger.rx.recv().unwrap();
+            for _ in 0..25 {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+                debugger
+                    .tx
+                    .send(DebuggerMessage::UpdateBreakpoints(HashSet::new()))
+                    .unwrap();
+            }
+            debugger
+                .tx
+                .send(DebuggerMessage::ResumeVm(ResumeCondition::None))
+                .unwrap();
+        });
+        assert!(!yield_to_debugger(&mut bus, &mut debug_state));
+        debugger_thread.join().unwrap();
+        assert!(
+            *serviced.borrow() >= 2,
+            "100 ms of debugger traffic looked after the host {} times",
+            serviced.borrow()
+        );
     }
 
     #[test]

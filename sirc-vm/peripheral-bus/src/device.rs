@@ -319,10 +319,13 @@ pub trait Device {
     /// word so the EU fetches the reset vector when the hold expires.
     /// Default is a no-op; non-CPU devices typically don't need to do anything here.
     fn reset(&mut self) {}
-    /// Lets a device that has a connection to the host (a window, say) keep it alive. Called
-    /// repeatedly while the simulation is held at a breakpoint, when no clocks run and so no device
-    /// is polled. Returns true if the host has asked for the simulation to end (the window was
-    /// closed). The default does nothing.
+    /// Lets a device that has a connection to the host (a window, say) keep it alive. Returns true if
+    /// the host has asked for the simulation to end (the window was closed). The default does nothing.
+    ///
+    /// The simulation calls this, on a schedule it chooses, only while it is held at a breakpoint and
+    /// no clocks run, so no device is being polled. It must not advance the device's own time or
+    /// touch the bus: it is host housekeeping, and what the guest sees is the same whether it is
+    /// called or not. It is not called while the simulation runs, when `poll` does this work.
     fn service_host(&mut self) -> bool {
         false
     }
