@@ -21,3 +21,7 @@ Things to remember when moving an example:
   vector table is at the bottom of it).
 - The program runs from the cartridge, so a jump through a register pair needs the cartridge's high word (`@label.u`, `0x40`).
 - Code from the cartridge takes 10 cycles an instruction, against 8 from working memory.
+
+Examples that need more than one writable segment (a scratch area, a test runner's storage, a stack) get them with
+`--segment label:address:size` in region 7, after the terminal (`0xE0_0000`) and the debug device (`0xE1_0000`): `0xE2_0000`
+upward. Working memory is only one segment, so these cannot be separate segments of it.
