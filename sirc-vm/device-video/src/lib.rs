@@ -327,6 +327,8 @@ fn mux_group(
     // Background 4 is drawn in Mode 1 only. Mode 2 draws the two isometric backgrounds, and background 3
     // as its status layer, which does not scroll.
     let isometric = fetch_registers.mode == 1;
+    // Mode 3 has orthogonal backgrounds 1 and 2 over an isometric background 3
+    let mode_3 = fetch_registers.mode == 2;
     let drawn = [
         !fetch_registers.disabled[0],
         !fetch_registers.disabled[1],
@@ -349,6 +351,10 @@ fn mux_group(
             } else if *drawn && isometric {
                 // The priority bit is ignored by the isometric backgrounds: every pixel is in row 1
                 let pixel = fetch_registers.iso[background].groups[half][(fine % 4) as usize];
+                entries[1][background] = palette_entry(pixel.palette_offset, pixel.value)
+                    .map(|entry| (entry, pixel.shade));
+            } else if *drawn && mode_3 && background == 2 {
+                let pixel = fetch_registers.iso[0].groups[half][(fine % 4) as usize];
                 entries[1][background] = palette_entry(pixel.palette_offset, pixel.value)
                     .map(|entry| (entry, pixel.shade));
             } else if *drawn {
@@ -611,53 +617,61 @@ impl VideoDevice {
     /// A layer with 2-bit tiles reads a group of eight pixels for every second group of four, and leaves
     /// the slots of the others idle (Mode 2: Two-Bit Tiles).
     fn iso_slot(&mut self, slot: usize, group: u32) {
-        let index = slot / 4;
-        if slot.is_multiple_of(4) {
-            self.start_iso_group(index, group);
+        // Mode 2 has two isometric backgrounds with four slots each. Mode 3 has one, background 3, in
+        // the last four slots.
+        let (layer, index) = if self.vram_fetch_register.mode == 2 {
+            (0, 2)
+        } else {
+            (slot / 4, slot / 4)
+        };
+        let step = slot % 4;
+        if step == 0 {
+            self.start_iso_group(layer, index, group);
         }
-        let layer = self.vram_fetch_register.iso[index];
-        let cell = usize::from(slot % 4 >= 2);
-        if layer.skip || cell >= usize::from(layer.cell_count) {
+        let state = self.vram_fetch_register.iso[layer];
+        let cell = usize::from(step >= 2);
+        if state.skip || cell >= usize::from(state.cell_count) {
             // A group with one cell leaves the slots of cell B idle: the status layer can use them
             self.status_slot(false);
             return;
         }
-        if slot.is_multiple_of(2) {
+        if step.is_multiple_of(2) {
             let address = iso::entry_address(
                 self.ppu_registers.tilemap_addr[index],
                 self.iso_geometry(index),
-                layer.cells[cell],
+                state.cells[cell],
             );
-            self.vram_fetch_register.iso[index].entries[cell] = self.fetch_vram(address);
+            self.vram_fetch_register.iso[layer].entries[cell] = self.fetch_vram(address);
         } else {
-            let entry = TilemapEntry::from(layer.entries[cell]);
+            let entry = TilemapEntry::from(state.entries[cell]);
             let tiles = self.ppu_registers.tile_addr[index];
-            let address = if layer.two_bit {
+            let address = if state.two_bit {
                 iso::tile_address_2bit(tiles, entry.tile_index())
             } else {
                 iso::tile_address(tiles, entry.tile_index())
             }
-            .wrapping_add(layer.word);
-            self.vram_fetch_register.iso[index].words[cell] = self.fetch_vram(address);
-            self.vram_fetch_register.iso[index].offsets[cell] = resolve_palette_addr(
+            .wrapping_add(state.word);
+            self.vram_fetch_register.iso[layer].words[cell] = self.fetch_vram(address);
+            self.vram_fetch_register.iso[layer].offsets[cell] = resolve_palette_addr(
                 entry.palette_select(),
                 self.ppu_registers.palette_config[index],
             );
         }
-        if slot % 4 == 3 || (slot % 4 == 1 && layer.cell_count == 1) {
-            self.finish_iso_group(index);
+        if step == 3 || (step == 1 && state.cell_count == 1) {
+            self.finish_iso_group(layer);
         }
     }
 
     /// Works out what the group of four pixels at plane group `group` of the line needs, at the first
-    /// slot of its fetch.
-    fn start_iso_group(&mut self, index: usize, group: u32) {
+    /// slot of its fetch. `layer` is where the isometric background is kept and `index` which background
+    /// it is.
+    fn start_iso_group(&mut self, layer: usize, index: usize, group: u32) {
         let geometry = self.iso_geometry(index);
         let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
         let two_bit = self.ppu_registers.palette_config[index].two_bit_tiles() == 1;
         let x = i32::try_from(fetch::plane_x(scroll_x, group)).unwrap_or(0);
         let y = i32::from(self.line) + i32::from(scroll_y);
-        let layer = &mut self.vram_fetch_register.iso[index];
+        let layer = &mut self.vram_fetch_register.iso[layer];
         layer.two_bit = two_bit;
         layer.skip = false;
         layer.take_second = false;
@@ -684,6 +698,44 @@ impl VideoDevice {
         layer.pixel_cell = plan.pixel_cell;
         layer.word = plan.word;
         layer.take_second = second_half;
+    }
+
+    /// The tilemap entry of orthogonal background `index` for plane group `group`, into its window.
+    ///
+    /// The second group of four in a word of 2-bit tile data reads nothing: it uses the entry and the
+    /// word read for the first, if there is such a word (the format can be changed between the two
+    /// groups, and a line's first group has no first group before it). Otherwise it reads both.
+    fn orthogonal_entry(&mut self, index: usize, group: u32) {
+        let x = fetch::plane_x(self.vram_fetch_register.scroll[index].0, group);
+        let two_bit = self.ppu_registers.palette_config[index].two_bit_tiles() == 1;
+        let held = match self.vram_fetch_register.two_bit_words[index] {
+            Some((column, entry, _)) if two_bit && x / 4 % 2 == 1 && column == x / 8 => {
+                Some(TilemapEntry::from(entry))
+            }
+            _ => None,
+        };
+        let entry = held.unwrap_or_else(|| self.fetch_entry(index, group));
+        let window = &mut self.vram_fetch_register.backgrounds[index];
+        window.entries = [window.entries[1], entry];
+    }
+
+    /// The tile data word for the entry last read for orthogonal background `index`, into its window.
+    fn orthogonal_word(&mut self, index: usize, group: u32) {
+        let entry = self.vram_fetch_register.backgrounds[index].entries[1];
+        let word = self.fetch_word(index, entry, group);
+        let window = &mut self.vram_fetch_register.backgrounds[index];
+        window.words = [window.words[1], word];
+    }
+
+    /// One slot of Mode 3's fetch schedule (SIRCADA manual, Mode 3: Fetch Schedule): slots 0 and 1 are
+    /// background 1's tilemap entry and tile data word, 2 and 3 are background 2's, and 4 to 7 are the
+    /// four of isometric background 3.
+    fn mode_3_slot(&mut self, slot: usize, group: u32) {
+        match slot {
+            0 | 2 => self.orthogonal_entry(slot / 2, group),
+            1 | 3 => self.orthogonal_word(slot / 2, group),
+            _ => self.iso_slot(slot, group),
+        }
     }
 
     /// Reads for the status layer if the queue has room, in a slot the isometric layers left idle. One read
@@ -806,20 +858,31 @@ impl VideoDevice {
         };
     }
 
-    /// The back porch of a Mode 2 line (SIRCADA manual, Mode 2: Per-Line Sequence): from the cycle the
-    /// scroll is sampled, 16 cycles before the first visible pixel, each background reads its first group
-    /// and then its second, four slots each, so background 1 takes the first eight and background 2 the
-    /// next eight.
+    /// The back porch of a Mode 2 or Mode 3 line (SIRCADA manual, Mode 2: Per-Line Sequence): from the
+    /// cycle the scroll is sampled, 16 cycles before the first visible pixel, each background reads its
+    /// first group and then its second, one slot each cycle. In Mode 2 background 1 takes the first eight
+    /// and background 2 the next eight. In Mode 3 the orthogonal backgrounds take four each, and the
+    /// isometric one the last eight.
     fn iso_back_porch_slot(&mut self) {
         let start = self.line_preamble_clocks - SCROLL_SAMPLE_CLOCK_BEFORE_PICTURE;
-        if self.vram_fetch_register.mode != 1
+        let mode = self.vram_fetch_register.mode;
+        if !(1..=2).contains(&mode)
             || self.line_clock < start
             || self.line_clock >= self.line_preamble_clocks
         {
             return;
         }
         let cycle = usize::from((self.line_clock - start) / 2);
-        self.iso_slot(cycle / 8 * 4 + cycle % 4, u32::from(cycle % 8 >= 4));
+        if mode == 1 {
+            self.iso_slot(cycle / 8 * 4 + cycle % 4, u32::from(cycle % 8 >= 4));
+        } else if cycle < 8 {
+            if cycle == 0 {
+                self.vram_fetch_register.two_bit_words = [None; 4];
+            }
+            self.mode_3_slot(cycle / 4 * 2 + cycle % 2, u32::from(cycle % 4 >= 2));
+        } else {
+            self.iso_slot(4 + cycle % 4, u32::from(cycle % 8 >= 4));
+        }
     }
 
     /// Puts the group just read into the layer's window: pixel `k` is nibble `k` of its cell's word, or
@@ -878,8 +941,8 @@ impl VideoDevice {
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
     /// the line, so that the first group can be drawn at once.
     fn start_line_fetch(&mut self) {
-        if self.vram_fetch_register.mode == 1 {
-            // Mode 2 reads these in the back porch slots, one each cycle (see `iso_back_porch_slot`)
+        if self.vram_fetch_register.mode != 0 {
+            // Modes 2 and 3 read these in the back porch slots, one each cycle (see `iso_back_porch_slot`)
             return;
         }
         self.vram_fetch_register.two_bit_words = [None; 4];
@@ -1223,12 +1286,10 @@ impl Device for VideoDevice {
                     self.pixel_mux_buffer_register = pixels;
                 }
                 // Two groups ahead of the one being drawn: the window keeps this and the group before
-                if self.vram_fetch_register.mode == 1 {
-                    self.iso_slot(index, group + 2);
-                } else {
-                    let entry = self.fetch_entry(index, group + 2);
-                    let window = &mut self.vram_fetch_register.backgrounds[index];
-                    window.entries = [window.entries[1], entry];
+                match self.vram_fetch_register.mode {
+                    1 => self.iso_slot(index, group + 2),
+                    2 => self.mode_3_slot(index, group + 2),
+                    _ => self.orthogonal_entry(index, group + 2),
                 }
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2),
@@ -1239,13 +1300,10 @@ impl Device for VideoDevice {
             }
             RenderStateMachine::FetchTile(background) => {
                 let index = background.index();
-                if self.vram_fetch_register.mode == 1 {
-                    self.iso_slot(4 + index, group + 2);
-                } else {
-                    let entry = self.vram_fetch_register.backgrounds[index].entries[1];
-                    let word = self.fetch_word(index, entry, group + 2);
-                    let window = &mut self.vram_fetch_register.backgrounds[index];
-                    window.words = [window.words[1], word];
+                match self.vram_fetch_register.mode {
+                    1 => self.iso_slot(4 + index, group + 2),
+                    2 => self.mode_3_slot(4 + index, group + 2),
+                    _ => self.orthogonal_word(index, group + 2),
                 }
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
@@ -2858,6 +2916,338 @@ mod tests {
             }
         }
         insta::assert_binary_snapshot!("iso_demo.png", frame_png(&device));
+    }
+
+    /// Mode 3, with every sprite layer and background 4 switched off.
+    const MODE_3: u16 = 0x0F7A;
+
+    /// The value of pixel `(x, y)` of the plane of an orthogonal test background: it depends on the tile
+    /// (one of 16, from the tile column and row modulo 4) and the place in the tile, so that 16 tiles
+    /// serve a whole map, and it is 0 (transparent) for some of the pixels.
+    fn orthogonal_art(x: i32, y: i32, two_bit: bool) -> u8 {
+        let (column, row) = ((x / 8) & 3, (y / 8) & 3);
+        let value = (x % 8) * 3 + (y % 8) * 5 + column * 7 + row * 11 + ((x % 8) ^ (y % 8));
+        u8::try_from(value & if two_bit { 3 } else { 0xF }).unwrap()
+    }
+
+    /// Loads orthogonal background `background`: 8 by 8 tiles in a 32 by 32 map that draw
+    /// [`orthogonal_art`], with the scroll and palette offset given.
+    #[allow(clippy::too_many_arguments)]
+    fn load_orthogonal_layer(
+        device: &mut VideoDevice,
+        background: u32,
+        two_bit: bool,
+        scroll: (u16, u16),
+        palette_offset: u16,
+        map_base: u16,
+        tile_base: u16,
+    ) {
+        let words = if two_bit { 8 } else { 16 };
+        for row in 0..32 {
+            for column in 0..32 {
+                let tile = 1 + (column & 3) * 4 + (row & 3);
+                device.write_address(
+                    u32::from(map_base) + row * 32 + column,
+                    u16::try_from(tile).unwrap(),
+                );
+            }
+        }
+        for tile in 0..16 {
+            for line in 0..8 {
+                // Pixel `p` of the row, as the plane position the tile draws it at in column and row `tile`
+                let value = |p: i32| {
+                    i32::from(orthogonal_art(
+                        (tile / 4) * 8 + p,
+                        (tile % 4) * 8 + line,
+                        two_bit,
+                    ))
+                };
+                let at = u32::from(tile_base) + (1 + u32::try_from(tile).unwrap()) * words;
+                if two_bit {
+                    let word =
+                        (0..8).fold(0u16, |word, p| word << 2 | u16::try_from(value(p)).unwrap());
+                    device.write_address(at + u32::try_from(line).unwrap(), word);
+                } else {
+                    for half in 0..2 {
+                        let word = (0..4).fold(0u16, |word, p| {
+                            word << 4 | u16::try_from(value(half * 4 + p)).unwrap()
+                        });
+                        device.write_address(at + u32::try_from(line * 2 + half).unwrap(), word);
+                    }
+                }
+            }
+        }
+        device.write_address(0x0002 + background, map_base);
+        device.write_address(0x0006 + background, tile_base);
+        device.write_address(0x000A + background, scroll.0);
+        device.write_address(0x000E + background, scroll.1);
+        device.write_address(
+            0x0012 + background,
+            palette_offset << 8 | if two_bit { 0x0004 } else { 0x0002 },
+        );
+    }
+
+    /// A Mode 3 device: two orthogonal backgrounds with palette offsets 0x10 and 0x20 over an isometric
+    /// ground with offset 0x30, each scrolled as given, with 2-bit tiles where `two_bit` says.
+    fn mode_3_device(scrolls: [(u16, u16); 3], two_bit: [bool; 3], config: u16) -> VideoDevice {
+        let mut device = iso_device(false, false);
+        load_orthogonal_layer(&mut device, 0, two_bit[0], scrolls[0], 0x10, 0x8000, 0x8400);
+        load_orthogonal_layer(&mut device, 1, two_bit[1], scrolls[1], 0x20, 0x8800, 0x8C00);
+        load_iso_layer_with(
+            &mut device,
+            2,
+            crate::iso::map_geometry(false, false),
+            two_bit[2],
+            scrolls[2],
+            0x30,
+            0x9400,
+            0x9800,
+            &mode_3_ground,
+        );
+        device.write_address(0x0000, config);
+        device
+    }
+
+    fn mode_3_ground(x: i32, y: i32) -> u8 {
+        u8::try_from((x * 3 + y * 5 + (x ^ y)) & 0xF).unwrap()
+    }
+
+    /// What Mode 3 shows at screen position `(x, y)`: the first of the layers, front to back, that is not 0.
+    fn mode_3_expected(scrolls: [(u16, u16); 3], two_bit: [bool; 3], x: i32, y: i32) -> u32 {
+        let orthogonal = |layer: usize, offset: u32| {
+            let (sx, sy) = scrolls[layer];
+            // The plane is 256 pixels square
+            let value = orthogonal_art(
+                (x + i32::from(sx)).rem_euclid(256),
+                (y + i32::from(sy)).rem_euclid(256),
+                two_bit[layer],
+            );
+            (value != 0).then(|| Layers::colour(offset + u32::from(value)))
+        };
+        let ground = {
+            let value = mode_3_ground(x, y) & if two_bit[2] { 3 } else { 0xF };
+            (value != 0).then(|| Layers::colour(0x30 + u32::from(value)))
+        };
+        orthogonal(0, 0x10)
+            .or_else(|| orthogonal(1, 0x20))
+            .or(ground)
+            .unwrap_or_else(|| Layers::colour(0))
+    }
+
+    fn check_mode_3(scrolls: [(u16, u16); 3], two_bit: [bool; 3]) {
+        let mut device = mode_3_device(scrolls, two_bit, MODE_3);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        for y in 1..i32::from(HEIGHT_PIXELS) {
+            for x in 0..i32::from(WIDTH_PIXELS) {
+                assert_eq!(
+                    drawn_pixel(&device, x, y),
+                    mode_3_expected(scrolls, two_bit, x, y),
+                    "scrolls {scrolls:?}, 2-bit {two_bit:?}, pixel ({x}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mode_3_draws_two_orthogonal_backgrounds_over_an_isometric_one_at_any_scroll() {
+        for scrolls in [
+            [(0, 0), (0, 0), (0, 0)],
+            [(3, 5), (1, 2), (7, 9)],
+            [(250, 250), (4, 12), (130, 9)],
+            [(13, 255), (255, 1), (1000, 300)],
+        ] {
+            check_mode_3(scrolls, [false, false, false]);
+        }
+    }
+
+    #[test]
+    fn mode_3_backgrounds_choose_4_bit_or_2_bit_tiles_each_for_itself() {
+        let scrolls = [(5, 3), (10, 1), (6, 7)];
+        for two_bit in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+            [true, true, true],
+        ] {
+            check_mode_3(scrolls, two_bit);
+        }
+    }
+
+    #[test]
+    fn the_second_group_of_a_two_bit_word_uses_the_entry_read_for_the_first() {
+        {
+            let mode = 2u16;
+            let mut device = iso_device(false, false);
+            // Two maps of one tile each, with 2-bit tiles of value 1 (tile 1) and 2 (tile 2)
+            for (tile, value) in [(1u32, 0x5555u16), (2, 0xAAAA)] {
+                for line in 0..8 {
+                    device.write_address(0x9000 + 8 * tile + line, value);
+                }
+            }
+            for entry in 0..1024 {
+                device.write_address(0x8000 + entry, 1);
+                device.write_address(0x8400 + entry, 2);
+            }
+            device.write_address(0x0002, 0x8000);
+            device.write_address(0x0006, 0x9000);
+            device.write_address(0x0012, 0x0004);
+            device.write_address(0x0000, 0x0F78 | 0x3000 | mode);
+            // The map moves after the first group's tile data word (cycle 1 of the Mode 3 back porch) and
+            // before the second group's entry (cycle 2)
+            step_n(&mut device, 682 + 114 + 2);
+            device.write_address(0x0002, 0x8400);
+            step_n(&mut device, 600);
+            // Pixels 0 to 7 are one word of the first tile, the rest are of the second
+            let row: Vec<u32> = (0..16).map(|x| drawn_pixel(&device, x, 1)).collect();
+            let expected: Vec<u32> = (0..16)
+                .map(|x| Layers::colour(if x < 8 { 1 } else { 2 }))
+                .collect();
+            assert_eq!(row, expected, "mode value {mode}");
+        }
+    }
+
+    #[test]
+    fn a_change_from_4_bit_to_2_bit_tiles_between_two_groups_reads_the_second_groups_entry() {
+        let mut device = iso_device(false, false);
+        // Tile 1 is 4-bit with value 1 in every pixel; as 2-bit it is read as words of 0x1111, which are
+        // not value 2. Tile 4 is 2-bit (words 32 to 39) with value 2 in every pixel.
+        for word in 0..16 {
+            device.write_address(0x9000 + 16 + word, 0x1111);
+        }
+        for word in 0..8 {
+            device.write_address(0x9000 + 32 + word, 0xAAAA);
+        }
+        for entry in 0..1024 {
+            device.write_address(0x8000 + entry, 1);
+            device.write_address(0x8400 + entry, 4);
+        }
+        device.write_address(0x0002, 0x8000);
+        device.write_address(0x0006, 0x9000);
+        device.write_address(0x0012, 0x0002);
+        device.write_address(0x0000, MODE_3 | 0x3000);
+        // After the first group's tile data word (cycle 1 of the back porch) the map and the format change
+        step_n(&mut device, 682 + 114 + 2);
+        device.write_address(0x0002, 0x8400);
+        device.write_address(0x0012, 0x0004);
+        step_n(&mut device, 600);
+        let row: Vec<u32> = (0..8).map(|x| drawn_pixel(&device, x, 1)).collect();
+        let expected: Vec<u32> = (0..8)
+            .map(|x| Layers::colour(if x < 4 { 1 } else { 2 }))
+            .collect();
+        assert_eq!(row, expected);
+    }
+
+    #[test]
+    fn mode_3_does_not_draw_background_4_and_the_disables_work_on_each_layer() {
+        let scrolls = [(2, 2), (3, 3), (4, 4)];
+        for (disables, shown) in [
+            (0x4000, [false, true, true]),
+            (0x2000, [true, false, true]),
+            (0x1000, [true, true, false]),
+            (0x7000, [false, false, false]),
+        ] {
+            let mut device = mode_3_device(scrolls, [false; 3], MODE_3 | disables);
+            // Background 4 is not disabled by the bit, and has the same tiles as background 1
+            device.write_address(0x0005, 0x8000);
+            device.write_address(0x0009, 0x8400);
+            device.write_address(0x0015, 0x1002);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in (1..i32::from(HEIGHT_PIXELS)).step_by(7) {
+                for x in 0..i32::from(WIDTH_PIXELS) {
+                    let mut expected = Layers::colour(0);
+                    for (layer, offset) in [(2, 0x30), (1, 0x20), (0, 0x10)] {
+                        if !shown[layer] {
+                            continue;
+                        }
+                        let value = if layer == 2 {
+                            mode_3_ground(x, y)
+                        } else {
+                            let (sx, sy) = scrolls[layer];
+                            orthogonal_art(
+                                (x + i32::from(sx)).rem_euclid(256),
+                                (y + i32::from(sy)).rem_euclid(256),
+                                false,
+                            )
+                        };
+                        if value != 0 {
+                            expected = Layers::colour(offset + u32::from(value));
+                        }
+                    }
+                    assert_eq!(
+                        drawn_pixel(&device, x, y),
+                        expected,
+                        "disables {disables:#06x}, pixel ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_3_reads_the_first_two_groups_of_each_layer_in_their_back_porch_slots() {
+        let flat = |value: u8| move |_: i32, _: i32| value;
+        // Cycles are counted from the sample of the scroll at clock 228, which is cycle 114 of line 1.
+        // Background 1 reads cycles 0 to 3 (its two groups), background 2 cycles 4 to 7 and background 3
+        // cycles 8 to 15, its second group in 12 to 15.
+        let sample = 682 + 114;
+
+        // Orthogonal background 1: tile data of value 7 at 0x9000 and of value 9 at 0xA000
+        let mut device = iso_device(false, false);
+        for (tiles, value) in [(0xA000u32, 9u16), (0x9000, 7)] {
+            for word in 0..16 {
+                device.write_address(tiles + 16 + word, value * 0x1111);
+            }
+        }
+        for entry in 0..1024 {
+            device.write_address(0x8000 + entry, 1);
+        }
+        device.write_address(0x0002, 0x8000);
+        device.write_address(0x0006, 0x9000);
+        device.write_address(0x0012, 0x0002);
+        device.write_address(0x0000, MODE_3 | 0x3000);
+        // After the second tile data word it reads (cycle 3), the tile data moves
+        step_n(&mut device, sample + 4);
+        device.write_address(0x0006, 0xA000);
+        step_n(&mut device, 600);
+        let row: Vec<u32> = (0..12).map(|x| drawn_pixel(&device, x, 1)).collect();
+        let expected: Vec<u32> = (0..12)
+            .map(|x| Layers::colour(if x < 8 { 7 } else { 9 }))
+            .collect();
+        assert_eq!(row, expected, "background 1");
+
+        // Isometric background 3: the same map with tile data of value 3 at 0xC000 and of value 5 at 0xB000
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(
+            &mut device,
+            2,
+            geometry,
+            (0, 0),
+            0,
+            0xA800,
+            0xC000,
+            &flat(3),
+        );
+        load_iso_layer(
+            &mut device,
+            2,
+            geometry,
+            (0, 0),
+            0,
+            0xA800,
+            0xB000,
+            &flat(5),
+        );
+        device.write_address(0x0000, MODE_3 | 0x6000);
+        // After the cycles of its first group (8 to 11) the tile data moves
+        step_n(&mut device, sample + 12);
+        device.write_address(0x0008, 0xC000);
+        step_n(&mut device, 600);
+        let row: Vec<u32> = (0..12).map(|x| drawn_pixel(&device, x, 1)).collect();
+        let expected: Vec<u32> = (0..12)
+            .map(|x| Layers::colour(if x < 4 { 5 } else { 3 }))
+            .collect();
+        assert_eq!(row, expected, "background 3");
     }
 
     #[test]
