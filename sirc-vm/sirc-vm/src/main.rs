@@ -352,7 +352,7 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) {
     }
     #[cfg(feature = "video")]
     if args.enable_video {
-        let window = sirc_vm::minifb_frontend::MiniFbFrontend::open(
+        let window = frontend_window::WindowFrontend::open(
             "SIRC - Video Device",
             WIDTH_PIXELS as usize,
             HEIGHT_PIXELS as usize,

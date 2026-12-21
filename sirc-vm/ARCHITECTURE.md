@@ -13,7 +13,8 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
 | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
-| `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`) and a `HeadlessFrontend`. No dependencies |
+| `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend` and a `FramePacer`. No dependencies |
+| `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels) and paces frames. Used by `sirc_vm` with the `video` feature |
 | `device-video` | lib | The current video device (SIRCADA precursor). Hands each frame to a `Frontend` |
 | `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
@@ -140,8 +141,8 @@ interrupt, or an aborted vector fetch.
 ### Video (current)
 
 `device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
-frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `sirc_vm` binary's `minifb_frontend` is the window for
-`--enable-video` until the windowed backend, E4.3). `tile_data.rs` and `types.rs` define
+frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-window` crate's `WindowFrontend` is the window for
+`--enable-video`). `tile_data.rs` and `types.rs` define
 formats with `modular-bitfield`. Tests use `insta` snapshots with PNGs. It follows the older design and does not
 match the SIRCADA manual (see the manual's `STATUS.md`). Reference code for sprites and isometric mode exists on
 the branch `claude/video-chip-reference-impl`.
@@ -182,8 +183,8 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
    wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
-   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); frame pacing is a `FramePacer` the frontends use (E4.3), and `minifb`
-   goes with the windowed backend (E4.3).
+   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); frame pacing is a `FramePacer` the frontends use, and the desktop window (winit and pixels) is
+   `frontend-window` (E4.3). Audio (cpal) and gamepads (gilrs) are still to come (E5.8, E8).
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
 5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
    compile for `wasm32-unknown-unknown`. `spin_sleep` is gone: a frontend that shows frames to a clock holds each one back with `frontend::pacing::FramePacer`, and the run loop does not keep time.
