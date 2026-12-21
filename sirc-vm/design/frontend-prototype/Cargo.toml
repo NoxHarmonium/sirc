@@ -1,0 +1,30 @@
+# A throwaway prototype for E4.1: is winit + pixels + cpal + gilrs a good base for the frontend, on
+# the desktop and in a browser? It is not part of the workspace (the `[workspace]` table below), so its
+# dependencies are not built by CI or `cargo build` in sirc-vm. See ../frontend-toolkit-adr.md.
+[package]
+name = "frontend-prototype"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+winit = "0.30"
+pixels = "0.17"
+cpal = "0.18"
+gilrs = "0.11"
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["console", "Window", "Document", "Element"] }
+# pixels 0.17 draws with wgpu 29 (not the latest, 31); this must be the same copy. The browser needs
+# its WebGL backend turned on
+wgpu = { version = "29", features = ["webgl"] }
+cpal = { version = "0.18", features = ["wasm-bindgen"] }
