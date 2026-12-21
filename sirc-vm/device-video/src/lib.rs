@@ -307,6 +307,12 @@ impl VideoDevice {
 
 impl Device for VideoDevice {
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        // RSTO resets the chips on the bus. It reaches a mapped device through this flag, not through
+        // `Device::reset`, which the bus does not call. A reset device does nothing else this cycle.
+        if bus_assertions.reset_devices_on_bus {
+            self.reset();
+            return BusAssertions::default();
+        }
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -928,8 +934,16 @@ mod tests {
         );
     }
 
+    /// What the bus does to every device when the machine is reset (RSTO).
+    fn reset_signal() -> BusAssertions {
+        BusAssertions {
+            reset_devices_on_bus: true,
+            ..BusAssertions::default()
+        }
+    }
+
     #[test]
-    fn a_reset_puts_the_registers_back_and_leaves_the_memories_alone() {
+    fn a_reset_on_the_bus_puts_the_registers_back_and_leaves_the_memories_alone() {
         let mut device = new_headless_video_device(Region::Pal);
         for address in 0..=0x18 {
             device.write_address(address, 0xFFFF);
@@ -940,8 +954,17 @@ mod tests {
         for _ in 0..1000 {
             let _ = device.poll(BusAssertions::default(), false);
         }
+        assert_ne!(
+            device.line_clock, 0,
+            "the beam should be part way along a line"
+        );
 
-        device.reset();
+        // The bus reaches the device through poll. The device answers nothing that cycle.
+        let answer = device.poll(reset_signal(), false);
+        assert_eq!(
+            format!("{answer:?}"),
+            format!("{:?}", BusAssertions::default())
+        );
 
         assert_eq!(read(&device, 0x0000), 0x8078, "blank again");
         assert_eq!(read(&device, 0x0019), 0x0011, "still a PAL device");
@@ -953,6 +976,15 @@ mod tests {
         assert_eq!(read(&device, 0x6000), 0x1234);
         assert_eq!(read(&device, 0x7000), 0x5678);
         assert_eq!(read(&device, 0x8000), 0x9ABC);
+    }
+
+    #[test]
+    fn a_device_held_in_reset_does_not_advance_its_beam() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for _ in 0..50 {
+            let _ = device.poll(reset_signal(), false);
+        }
+        assert_eq!((device.line, device.line_clock), (0, 0));
     }
 
     #[test]
