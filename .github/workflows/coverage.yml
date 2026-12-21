@@ -36,7 +36,10 @@ jobs:
     if: github.event.action != 'edited' || github.event.changes.base != null
     uses: ./.github/workflows/sirc-tiledit.yml
   upload-to-codecov:
-    name: Upload Coverage
+    # The required check. An edit that is not a retarget skips this job, and a skipped job counts as
+    # passing, so on the same commit as a build that is still running it would show a green "Upload
+    # Coverage". Those runs report under another name, so only a real run can satisfy the required check.
+    name: ${{ (github.event.action == 'edited' && github.event.changes.base == null) && 'Upload Coverage (skipped for an edit)' || 'Upload Coverage' }}
     runs-on: ubuntu-latest
     needs: [sirc-vm, sirc-tiledit]
     steps:
