@@ -3,13 +3,13 @@
 .EQU $MAX_FRAMES                    #60
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0000
-.EQU $SCRATCH_SEGMENT               #0x0001
+.EQU $PROGRAM_SEGMENT               #0x0040
+.EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
 
 ; Video
-.EQU $VIDEO_DEVICE_SEGMENT         #0x000C
+.EQU $VIDEO_DEVICE_SEGMENT         #0x0060
 ; Video device mapping
 ; 0x0000..0x00FF => ppu_registers
 ; 0x6000..0x6100 => palette (256 entries of CGRAM)
@@ -43,7 +43,7 @@
 ;; Exception Vectors
 ; First vector is the reset vector
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 
 ; v_sync interrupt (l4/p5)
 .ORG 0x0040
@@ -56,7 +56,7 @@
 ;;;;;;; MAIN CODE SECTION
 
 .ORG 0x0200
-:start
+:main
 
 ; Enable all hardware interrupts (set bits 9-13 of SR)
 ORRI sr, #0b0001_1110_0000_0000
@@ -88,7 +88,7 @@ BRAN @wait_for_interrupt
 BRSR    @print_exit
 
 ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] r7, #1
 STOR (a), r7
@@ -188,7 +188,7 @@ MOVI r1, @palette__0_0.l
 MOVI r2, @palette__0_0.u
 MOVI r3, $CGRAM_PALETTE_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
-MOVI r5, #14
+MOVI r5, #9
 BRSR @memcpy
 
 BRSR @print_delimiter
