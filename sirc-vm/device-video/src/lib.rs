@@ -126,10 +126,23 @@ struct IsoPixel {
 struct IsoLayer {
     /// Index 0 is the earlier group.
     groups: [[IsoPixel; 4]; 2],
-    /// The cells and tile word of the group being fetched, and what has been read for it so far.
-    plan: iso::Group,
+    /// The cells and tile word of the group being fetched, and what has been read for it so far. A group
+    /// is four pixels, or eight for 2-bit tiles.
+    cells: [iso::Cell; 2],
+    cell_count: u8,
+    pixel_cell: [u8; 8],
+    word: u16,
     entries: [u16; 2],
     words: [u16; 2],
+    two_bit: bool,
+    /// For 2-bit tiles, the group of eight read at the first of its two groups of four. The second
+    /// group of four is queued at the next, which reads nothing.
+    pending: Option<[IsoPixel; 4]>,
+    /// This group needs no reads: its slots are idle.
+    skip: bool,
+    /// The group of eight was read for its second group of four only: the line's first group, when
+    /// it is the second half of a group of eight.
+    take_second: bool,
     /// The palette offset of each cell, worked out when its tile data word was read.
     offsets: [u8; 2],
 }
@@ -592,18 +605,17 @@ impl VideoDevice {
     /// group drawn). Slots 0 to 3 are background 1 and 4 to 7 background 2, each reading the tilemap
     /// entry of cell A, the tile data word of tile A, and the same two for cell B if the group has one.
     /// The group is complete after the last of the four.
+    ///
+    /// A layer with 2-bit tiles reads a group of eight pixels for every second group of four, and leaves
+    /// the slots of the others idle (Mode 2: Two-Bit Tiles).
     fn iso_slot(&mut self, slot: usize, group: u32) {
         let index = slot / 4;
-        let geometry = self.iso_geometry(index);
-        let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
         if slot.is_multiple_of(4) {
-            let x = i32::try_from(fetch::plane_x(scroll_x, group)).unwrap_or(0);
-            let y = i32::from(self.line) + i32::from(scroll_y);
-            self.vram_fetch_register.iso[index].plan = iso::group_at(geometry, x, y);
+            self.start_iso_group(index, group);
         }
-        let plan = self.vram_fetch_register.iso[index].plan;
+        let layer = self.vram_fetch_register.iso[index];
         let cell = usize::from(slot % 4 >= 2);
-        if cell >= usize::from(plan.cell_count) {
+        if layer.skip || cell >= usize::from(layer.cell_count) {
             // A group with one cell leaves the slots of cell B idle: the status layer can use them
             self.status_slot(false);
             return;
@@ -611,26 +623,65 @@ impl VideoDevice {
         if slot.is_multiple_of(2) {
             let address = iso::entry_address(
                 self.ppu_registers.tilemap_addr[index],
-                geometry,
-                plan.cells[cell],
+                self.iso_geometry(index),
+                layer.cells[cell],
             );
             self.vram_fetch_register.iso[index].entries[cell] = self.fetch_vram(address);
         } else {
-            let entry = self.vram_fetch_register.iso[index].entries[cell];
-            let address = iso::tile_address(
-                self.ppu_registers.tile_addr[index],
-                TilemapEntry::from(entry).tile_index(),
-            )
-            .wrapping_add(plan.word);
+            let entry = TilemapEntry::from(layer.entries[cell]);
+            let tiles = self.ppu_registers.tile_addr[index];
+            let address = if layer.two_bit {
+                iso::tile_address_2bit(tiles, entry.tile_index())
+            } else {
+                iso::tile_address(tiles, entry.tile_index())
+            }
+            .wrapping_add(layer.word);
             self.vram_fetch_register.iso[index].words[cell] = self.fetch_vram(address);
             self.vram_fetch_register.iso[index].offsets[cell] = resolve_palette_addr(
-                TilemapEntry::from(entry).palette_select(),
+                entry.palette_select(),
                 self.ppu_registers.palette_config[index],
             );
         }
-        if slot % 4 == 3 || (slot % 4 == 1 && plan.cell_count == 1) {
+        if slot % 4 == 3 || (slot % 4 == 1 && layer.cell_count == 1) {
             self.finish_iso_group(index);
         }
+    }
+
+    /// Works out what the group of four pixels at plane group `group` of the line needs, at the first
+    /// slot of its fetch.
+    fn start_iso_group(&mut self, index: usize, group: u32) {
+        let geometry = self.iso_geometry(index);
+        let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
+        let two_bit = self.ppu_registers.palette_config[index].two_bit_tiles() == 1;
+        let x = i32::try_from(fetch::plane_x(scroll_x, group)).unwrap_or(0);
+        let y = i32::from(self.line) + i32::from(scroll_y);
+        let layer = &mut self.vram_fetch_register.iso[index];
+        layer.two_bit = two_bit;
+        layer.skip = false;
+        layer.take_second = false;
+        if !two_bit {
+            let plan = iso::group_at(geometry, x, y);
+            layer.cells = plan.cells;
+            layer.cell_count = plan.cell_count;
+            layer.pixel_cell[..4].copy_from_slice(&plan.pixel_cell);
+            layer.word = plan.word;
+            return;
+        }
+        let second_half = x & 4 != 0;
+        if second_half && group != 0 {
+            // The second half of the group of eight read at the group before: it is queued now
+            let pixels = layer.pending.take().unwrap_or_default();
+            layer.groups = [layer.groups[1], pixels];
+            layer.skip = true;
+            return;
+        }
+        // The line's first group can be the second half of a group of eight, which is then read whole
+        let plan = iso::group8_at(geometry, x & !7, y);
+        layer.cells = plan.cells;
+        layer.cell_count = plan.cell_count;
+        layer.pixel_cell = plan.pixel_cell;
+        layer.word = plan.word;
+        layer.take_second = second_half;
     }
 
     /// Reads for the status layer if the queue has room, in a slot the isometric layers left idle. One read
@@ -769,19 +820,33 @@ impl VideoDevice {
         self.iso_slot(cycle / 8 * 4 + cycle % 4, u32::from(cycle % 8 >= 4));
     }
 
-    /// Puts the group just read into the layer's window: pixel `k` is nibble `k` of its cell's word.
+    /// Puts the group just read into the layer's window: pixel `k` is nibble `k` of its cell's word, or
+    /// for 2-bit tiles pixel `k` of eight, of which the first four are this group and the rest the next.
     fn finish_iso_group(&mut self, index: usize) {
         let layer = &mut self.vram_fetch_register.iso[index];
-        let mut pixels = [IsoPixel::default(); 4];
-        for (k, pixel) in (0u32..).zip(pixels.iter_mut()) {
-            let cell = usize::from(layer.plan.pixel_cell[k as usize]);
+        let count = if layer.two_bit { 8 } else { 4 };
+        let mut pixels = [IsoPixel::default(); 8];
+        for (k, pixel) in (0u32..).zip(pixels.iter_mut()).take(count) {
+            let cell = usize::from(layer.pixel_cell[k as usize]);
+            let word = layer.words[cell];
             *pixel = IsoPixel {
-                value: ((layer.words[cell] >> (12 - 4 * k)) & 0xF) as u8,
+                value: if layer.two_bit {
+                    ((word >> (14 - 2 * k)) & 3) as u8
+                } else {
+                    ((word >> (12 - 4 * k)) & 0xF) as u8
+                },
                 palette_offset: layer.offsets[cell],
                 shade: entry_shade(TilemapEntry::from(layer.entries[cell])),
             };
         }
-        layer.groups = [layer.groups[1], pixels];
+        let first: [IsoPixel; 4] = [pixels[0], pixels[1], pixels[2], pixels[3]];
+        let second: [IsoPixel; 4] = [pixels[4], pixels[5], pixels[6], pixels[7]];
+        if layer.two_bit && layer.take_second {
+            layer.groups = [layer.groups[1], second];
+        } else {
+            layer.groups = [layer.groups[1], first];
+            layer.pending = layer.two_bit.then_some(second);
+        }
     }
 
     /// The registers are sampled 228 master clocks (114 cycles) after the start of a line, so a
@@ -2069,8 +2134,35 @@ mod tests {
         tile_base: u16,
         art: &dyn Fn(i32, i32) -> u8,
     ) {
-        let sliced = crate::iso::slicer::slice_layer(
+        load_iso_layer_with(
+            device,
+            background,
             geometry,
+            false,
+            scroll,
+            palette_offset,
+            map_base,
+            tile_base,
+            art,
+        );
+    }
+
+    /// As [`load_iso_layer`], with 2-bit tiles if `two_bit` is set.
+    #[allow(clippy::too_many_arguments)]
+    fn load_iso_layer_with(
+        device: &mut VideoDevice,
+        background: u32,
+        geometry: crate::fetch::Geometry,
+        two_bit: bool,
+        scroll: (u16, u16),
+        palette_offset: u16,
+        map_base: u16,
+        tile_base: u16,
+        art: &dyn Fn(i32, i32) -> u8,
+    ) {
+        let sliced = crate::iso::slicer::slice_layer_with(
+            geometry,
+            two_bit,
             i32::from(WIDTH_PIXELS),
             i32::from(HEIGHT_PIXELS),
             (i32::from(scroll.0), i32::from(scroll.1)),
@@ -2080,16 +2172,17 @@ mod tests {
         for (at, entry) in (0..).zip(&sliced.tilemap) {
             device.write_address(u32::from(map_base) + at, *entry);
         }
-        for (number, tile) in (0..).zip(&sliced.tiles) {
-            for (word, data) in (0..).zip(tile) {
-                device.write_address(u32::from(tile_base) + 64 * number + word, *data);
-            }
+        for (at, data) in (0..).zip(sliced.tiles.iter().flatten()) {
+            device.write_address(u32::from(tile_base) + at, *data);
         }
         device.write_address(0x0002 + background, map_base);
         device.write_address(0x0006 + background, tile_base);
         device.write_address(0x000A + background, scroll.0);
         device.write_address(0x000E + background, scroll.1);
-        device.write_address(0x0012 + background, palette_offset << 8 | 0x0002);
+        device.write_address(
+            0x0012 + background,
+            palette_offset << 8 | if two_bit { 0x0004 } else { 0x0002 },
+        );
     }
 
     fn iso_device(double_width: bool, double_height: bool) -> VideoDevice {
@@ -2443,31 +2536,36 @@ mod tests {
         // with would show the ground, not its own tile
         let geometry = crate::iso::map_geometry(false, false);
         let art = |x: i32, y: i32| u8::try_from((x * 3 + y * 5 + (x ^ y)) & 0xF).unwrap() | 1;
-        for (scroll_1, scroll_2) in [
-            (0, 0),
-            (1, 2),
-            (2, 1),
-            (3, 3),
-            (5, 9),
-            (11, 6),
-            (13, 13),
-            (30, 17),
-        ] {
+        for (two_bit, (scroll_1, scroll_2)) in [false, true].into_iter().flat_map(|two_bit| {
+            [
+                (0, 0),
+                (1, 2),
+                (2, 1),
+                (3, 3),
+                (5, 9),
+                (11, 6),
+                (13, 13),
+                (30, 17),
+            ]
+            .map(move |pair| (two_bit, pair))
+        }) {
             let mut device = status_device(true, false);
-            load_iso_layer(
+            load_iso_layer_with(
                 &mut device,
                 0,
                 geometry,
+                two_bit,
                 (scroll_1, 0),
                 0,
                 0x8000,
                 0x9000,
                 &art,
             );
-            load_iso_layer(
+            load_iso_layer_with(
                 &mut device,
                 1,
                 geometry,
+                two_bit,
                 (scroll_2, 3),
                 16,
                 0xF000,
@@ -2481,7 +2579,7 @@ mod tests {
                     assert_eq!(
                         device.buffer[y * usize::from(WIDTH_PIXELS) + x],
                         expected_status(x, y, false),
-                        "pixel ({x}, {y}), scrolls {scroll_1} and {scroll_2}"
+                        "pixel ({x}, {y}), scrolls {scroll_1} and {scroll_2}, two bit {two_bit}"
                     );
                 }
             }
@@ -2579,6 +2677,100 @@ mod tests {
                 Layers::colour(if from_cell_a { 5 } else { 21 }),
                 "pixel {x}"
             );
+        }
+    }
+
+    #[test]
+    fn mode_2_draws_2_bit_tiles_at_every_scroll_including_ones_that_start_on_half_a_group_of_eight()
+    {
+        let art = |x: i32, y: i32| u8::try_from((x * 3 + y * 5 + (x ^ y)) & 3).unwrap();
+        for (wide, high, scroll) in [
+            (false, false, (0, 0)),
+            (false, false, (4, 7)),
+            (false, false, (5, 1)),
+            (false, false, (12, 9)),
+            (false, false, (130, 9)),
+            (true, true, (1023, 511)),
+            (true, true, (777, 300)),
+        ] {
+            let mut device = iso_device(wide, high);
+            load_iso_layer_with(
+                &mut device,
+                0,
+                crate::iso::map_geometry(wide, high),
+                true,
+                scroll,
+                0,
+                0x8000,
+                0x9000,
+                &art,
+            );
+            device.write_address(0x0000, MODE_2 | 0x2000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in 1..i32::from(HEIGHT_PIXELS) {
+                for x in 0..i32::from(WIDTH_PIXELS) {
+                    assert_eq!(
+                        drawn_pixel(&device, x, y),
+                        Layers::colour(u32::from(art(x, y))),
+                        "scroll {scroll:?}, pixel ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_2_backgrounds_choose_4_bit_or_2_bit_tiles_each_for_itself() {
+        let geometry = crate::iso::map_geometry(false, false);
+        // Values 0 to 3 fit both kinds, so the two backgrounds can swap
+        let picture = |multiplier: i32| {
+            move |x: i32, y: i32| u8::try_from((x * multiplier + y + (x ^ y)) & 3).unwrap()
+        };
+        for front_two_bit in [false, true] {
+            let mut device = iso_device(false, false);
+            let (front, back) = (picture(1), picture(5));
+            let load =
+                |device: &mut VideoDevice, layer, two_bit, scroll, offset, map, tiles, art| {
+                    load_iso_layer_with(
+                        device, layer, geometry, two_bit, scroll, offset, map, tiles, art,
+                    );
+                };
+            load(
+                &mut device,
+                0,
+                front_two_bit,
+                (3, 2),
+                0,
+                0x8000,
+                0x9000,
+                &front,
+            );
+            load(
+                &mut device,
+                1,
+                !front_two_bit,
+                (6, 5),
+                16,
+                0xF000,
+                0xF400,
+                &back,
+            );
+            device.write_address(0x0000, MODE_2);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in 1..i32::from(HEIGHT_PIXELS) {
+                for x in 0..i32::from(WIDTH_PIXELS) {
+                    let expected = match (front(x, y), back(x, y)) {
+                        (0, 0) => Layers::colour(0),
+                        (0, behind) => Layers::colour(16 + u32::from(behind)),
+                        (value, _) => Layers::colour(u32::from(value)),
+                    };
+                    assert_eq!(
+                        drawn_pixel(&device, x, y),
+                        expected,
+                        "({x}, {y}), front 2-bit {front_two_bit}"
+                    );
+                }
+            }
         }
     }
 

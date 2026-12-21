@@ -113,6 +113,30 @@ pub struct Group {
     pub word: u16,
 }
 
+/// The cells that the `N` pixels starting at plane column `x0` of plane line `y` fall in: the cells, how
+/// many there are, and for each pixel the index of its cell.
+fn cells_of_run<const N: usize>(geometry: Geometry, x0: i32, y: i32) -> ([Cell; 2], u8, [u8; N]) {
+    let mut cells = [Cell::default(); 2];
+    let mut count = 0_u8;
+    let mut pixel_cell = [0; N];
+    for (k, slot) in (0..).zip(pixel_cell.iter_mut()) {
+        let (u, v) = texel_at(x0 + k, y);
+        let cell = cell_of(geometry, u, v);
+        let used = usize::from(count);
+        let index = cells[..used]
+            .iter()
+            .position(|c| *c == cell)
+            .unwrap_or_else(|| {
+                assert!(used < 2, "a group touched three cells");
+                cells[used] = cell;
+                count += 1;
+                used
+            });
+        *slot = index as u8;
+    }
+    (cells, count, pixel_cell)
+}
+
 /// The group of four pixels that starts at plane column `x0` of plane line `y`. `x0` is a multiple of
 /// four: groups are aligned to the plane, not to the screen.
 ///
@@ -122,25 +146,82 @@ pub struct Group {
 #[must_use]
 pub fn group_at(geometry: Geometry, x0: i32, y: i32) -> Group {
     assert_eq!(x0 & 3, 0, "groups start on a multiple of four plane pixels");
-    let mut group = Group::default();
-    for k in 0..4 {
-        let (u, v) = texel_at(x0 + k, y);
-        let cell = cell_of(geometry, u, v);
-        let count = usize::from(group.cell_count);
-        let index = group.cells[..count]
-            .iter()
-            .position(|c| *c == cell)
-            .unwrap_or_else(|| {
-                assert!(count < 2, "a group of four touched three cells");
-                group.cells[count] = cell;
-                group.cell_count += 1;
-                count
-            });
-        group.pixel_cell[k as usize] = index as u8;
-    }
+    let (cells, cell_count, pixel_cell) = cells_of_run::<4>(geometry, x0, y);
     let (u0, _) = texel_at(x0, y);
-    group.word = (16 * ((x0 >> 2) & 3) + (u0 & 15)) as u16;
-    group
+    Group {
+        cells,
+        cell_count,
+        pixel_cell,
+        word: (16 * ((x0 >> 2) & 3) + (u0 & 15)) as u16,
+    }
+}
+
+/// Words in one tile of 2-bit texels: 16 by 16 texels, eight to a word.
+pub const TILE_WORDS_2BIT: u16 = 32;
+
+/// What a group of eight pixels of 2-bit tiles needs from video memory (Two-Bit Tiles).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Group8 {
+    /// As [`Group::cells`]: a group of eight never touches more than two cells.
+    pub cells: [Cell; 2],
+    pub cell_count: u8,
+    pub pixel_cell: [u8; 8],
+    /// The word of the tile, 0 to 31, the same in both cells.
+    pub word: u16,
+}
+
+/// The group of eight pixels that starts at plane column `x0` of plane line `y`, a multiple of eight.
+///
+/// # Panics
+///
+/// Panics if `x0` is not a multiple of eight.
+#[must_use]
+pub fn group8_at(geometry: Geometry, x0: i32, y: i32) -> Group8 {
+    assert_eq!(
+        x0 & 7,
+        0,
+        "2-bit groups start on a multiple of eight plane pixels"
+    );
+    let (cells, cell_count, pixel_cell) = cells_of_run::<8>(geometry, x0, y);
+    let (u0, _) = texel_at(x0, y);
+    Group8 {
+        cells,
+        cell_count,
+        pixel_cell,
+        word: (16 * ((x0 >> 3) & 1) + (u0 & 15)) as u16,
+    }
+}
+
+/// The word of a 2-bit tile (0 to 31) and the pixel in it that hold texel `(tile_u, tile_v)`.
+///
+/// The pixel is 0 to 7, 0 being bits 15 and 14. Its plane column is `tile_u - tile_v` modulo 16, which
+/// gives the half of the tile's staircases it is in and its place in the group; the group's anchor is
+/// the texel its first pixel shows, as for 4-bit tiles.
+#[must_use]
+pub fn locate_2bit(tile_u: i32, tile_v: i32) -> (u16, u8) {
+    let column = (tile_u - tile_v) & 15;
+    let k = column & 7;
+    let anchor = tile_u - (k >> 1);
+    ((16 * (column >> 3) + (anchor & 15)) as u16, k as u8)
+}
+
+/// The address of the first word of the 2-bit tile with number `tile`.
+#[must_use]
+pub const fn tile_address_2bit(tile_base: u16, tile: u16) -> u16 {
+    tile_base.wrapping_add(tile.wrapping_mul(TILE_WORDS_2BIT))
+}
+
+/// Pack a tile, `art[v][u]` with values 0 to 3, into the 32 words of the 2-bit staircase format.
+#[must_use]
+pub fn pack_tile_2bit(art: &[[u8; 16]; 16]) -> [u16; TILE_WORDS_2BIT as usize] {
+    let mut words = [0; TILE_WORDS_2BIT as usize];
+    for (v, row) in art.iter().enumerate() {
+        for (u, value) in row.iter().enumerate() {
+            let (word, pixel) = locate_2bit(u as i32, v as i32);
+            words[usize::from(word)] |= u16::from(value & 3) << (14 - 2 * u32::from(pixel));
+        }
+    }
+    words
 }
 
 /// The 4-bit value at plane pixel `(x, y)` and the tilemap entry it came from.
@@ -180,8 +261,8 @@ pub(crate) mod slicer {
     pub struct SlicedLayer {
         /// The entries in the order of the map's memory layout, tile number only. Tile 0 is empty.
         pub tilemap: Vec<u16>,
-        /// The tiles in staircase format. `tiles[0]` is the empty tile.
-        pub tiles: Vec<[u16; TILE_WORDS as usize]>,
+        /// The tiles in staircase format, 64 words each or 32 for 2-bit tiles. `tiles[0]` is the empty tile.
+        pub tiles: Vec<Vec<u16>>,
     }
 
     /// Why a picture cannot be sliced into assets that show it again.
@@ -219,12 +300,29 @@ pub(crate) mod slicer {
         scroll: (i32, i32),
         art: &dyn Fn(i32, i32) -> u8,
     ) -> Result<SlicedLayer, SliceError> {
+        slice_layer_with(geometry, false, width, height, scroll, art)
+    }
+
+    /// As [`slice_layer`], for 2-bit tiles (values 0 to 3) if `two_bit` is set.
+    ///
+    /// # Errors
+    ///
+    /// As [`slice_layer`].
+    pub fn slice_layer_with(
+        geometry: Geometry,
+        two_bit: bool,
+        width: i32,
+        height: i32,
+        scroll: (i32, i32),
+        art: &dyn Fn(i32, i32) -> u8,
+    ) -> Result<SlicedLayer, SliceError> {
         type Texture = [[Option<(u8, (i32, i32))>; 16]; 16];
+        let mask = if two_bit { 3 } else { 0xF };
         let mut textures: HashMap<Cell, Texture> = HashMap::new();
         for y in 0..height {
             for x in 0..width {
                 let (u, v) = texel_at(x + scroll.0, y + scroll.1);
-                let value = art(x, y) & 0xF;
+                let value = art(x, y) & mask;
                 let texel = &mut textures.entry(cell_of(geometry, u, v)).or_default()
                     [(v & 15) as usize][(u & 15) as usize];
                 match *texel {
@@ -238,8 +336,9 @@ pub(crate) mod slicer {
                 }
             }
         }
-        let mut tiles = vec![[0; TILE_WORDS as usize]];
-        let mut numbers = HashMap::from([(tiles[0], 0_u16)]);
+        let tile_words = usize::from(if two_bit { TILE_WORDS_2BIT } else { TILE_WORDS });
+        let mut tiles = vec![vec![0; tile_words]];
+        let mut numbers = HashMap::from([(tiles[0].clone(), 0_u16)]);
         let mut tilemap = vec![0; (geometry.columns * geometry.rows) as usize];
         for v in 0..geometry.rows {
             for u in 0..geometry.columns {
@@ -247,9 +346,13 @@ pub(crate) mod slicer {
                 let Some(texture) = textures.get(&cell) else {
                     continue;
                 };
-                let words =
-                    pack_tile(&texture.map(|row| row.map(|t| t.map_or(0, |(value, _)| value))));
-                let number = *numbers.entry(words).or_insert_with(|| {
+                let art = texture.map(|row| row.map(|t| t.map_or(0, |(value, _)| value)));
+                let words = if two_bit {
+                    pack_tile_2bit(&art).to_vec()
+                } else {
+                    pack_tile(&art).to_vec()
+                };
+                let number = *numbers.entry(words.clone()).or_insert_with(|| {
                     tiles.push(words);
                     (tiles.len() - 1) as u16
                 });
@@ -260,7 +363,7 @@ pub(crate) mod slicer {
                 tilemap[usize::from(at)] = number;
             }
         }
-        let words = tilemap.len() + tiles.len() * usize::from(TILE_WORDS);
+        let words = tilemap.len() + tiles.len() * tile_words;
         if words > VIDEO_MEMORY_WORDS {
             return Err(SliceError::TooBigForVideoMemory { words });
         }
@@ -400,6 +503,49 @@ mod tests {
         }
         // Section Fetch Schedule: 3072 of 16,384 groups have a second cell
         assert_eq!((two_cells, groups), (3072, 16_384));
+    }
+
+    #[test]
+    fn the_2_bit_format_fills_32_words_of_8_pixels_exactly_once() {
+        let mut used = HashSet::new();
+        for v in 0..16 {
+            for u in 0..16 {
+                let (word, pixel) = locate_2bit(u, v);
+                assert!(word < 32 && pixel < 8);
+                assert!(used.insert((word, pixel)), "({u}, {v}) collides");
+            }
+        }
+        assert_eq!(used.len(), 256);
+    }
+
+    #[test]
+    fn a_group_of_eight_is_one_word_of_one_or_two_tiles_and_agrees_with_each_pixel() {
+        let mut two_cells = 0;
+        let mut groups = 0;
+        for y in 0..64 {
+            for g in 0..64 {
+                let x0 = 8 * g;
+                let group = group8_at(NORMAL, x0, y);
+                groups += 1;
+                two_cells += i32::from(group.cell_count == 2);
+                for k in 0..8 {
+                    let (u, v) = texel_at(x0 + k, y);
+                    let (word, pixel) = locate_2bit(u & 15, v & 15);
+                    assert_eq!(word, group.word, "x0 = {x0}, y = {y}, pixel {k}");
+                    assert_eq!(i32::from(pixel), k);
+                    let cell = group.cells[usize::from(group.pixel_cell[k as usize])];
+                    assert_eq!(cell, cell_of(NORMAL, u, v));
+                }
+            }
+        }
+        // Two-Bit Tiles: 1,792 of 4,096 groups touch two cells
+        assert_eq!((two_cells, groups), (1792, 4096));
+    }
+
+    #[test]
+    fn a_2_bit_tile_is_32_words_at_the_tile_base() {
+        assert_eq!(tile_address_2bit(0x9000, 3), 0x9000 + 96);
+        assert_eq!(tile_address_2bit(0xFFE0, 2), 0x0020);
     }
 
     #[test]
