@@ -529,6 +529,18 @@ impl BusPeripheral {
         }
     }
 
+    /// Lets every device keep its connection to the host alive while the simulation is held at a
+    /// breakpoint and no clocks run. Returns true if any of them reports that the host has asked for
+    /// the simulation to end. Every device is serviced, whatever the others say.
+    #[must_use]
+    pub fn service_host(&mut self) -> bool {
+        let mut exit_requested = false;
+        for segment in &mut self.segments {
+            exit_requested |= segment.device.service_host();
+        }
+        exit_requested
+    }
+
     ///
     /// Runs each device, and then combines all their bus assertions into a single one.
     ///

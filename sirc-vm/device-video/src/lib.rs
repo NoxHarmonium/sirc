@@ -502,6 +502,14 @@ impl Device for VideoDevice {
 
         assertions
     }
+    // The window must be looked after while the simulation is held at a breakpoint, or it cannot be
+    // moved or closed.
+    fn service_host(&mut self) -> bool {
+        if self.frontend.poll_input().quit_requested {
+            self.quit_requested = true;
+        }
+        self.quit_requested
+    }
     fn as_any(&mut self) -> &mut dyn Any {
         self
     }
@@ -783,6 +791,22 @@ mod tests {
             clock <= Region::Ntsc.cycles_per_frame() + 2,
             "ended at clock {clock}, later than the first frame"
         );
+    }
+
+    #[test]
+    fn the_window_is_looked_after_by_the_host_servicing_call_and_a_quit_is_reported() {
+        for quit in [false, true] {
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Seen::default()));
+            let mut video_device = new_video_device(
+                Region::Ntsc,
+                Box::new(Recorder {
+                    seen,
+                    open: true,
+                    quit,
+                }),
+            );
+            assert_eq!(video_device.service_host(), quit);
+        }
     }
 
     #[test]

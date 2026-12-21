@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, sync::mpsc::TryRecvError};
+use std::{
+    collections::BTreeMap,
+    sync::mpsc::{RecvTimeoutError, TryRecvError},
+    time::Duration,
+};
 
 use super::debug_adapter::types::{
     DebuggerMessage, ResumeCondition, VmMessage, VmPauseReason, VmState,
@@ -76,7 +80,16 @@ fn pause(
     debug_state.paused = true;
 }
 
-pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut DebugState) {
+/// How often a paused VM looks after the host (a window, say) while it waits for the debugger. A
+/// window that is not looked after for a few tenths of a second is reported as not responding.
+const HOST_SERVICE_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Lets the debugger look at the VM if it is at a breakpoint or a step, and waits while it is stopped.
+///
+/// Returns true if the host asked for the simulation to end while it was waiting (a window was
+/// closed), when the caller should stop.
+#[must_use]
+pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut DebugState) -> bool {
     // Source mappings and breakpoints use physical word addresses. Raw PH
     // remains visible below so inspecting registers still shows pointer tags.
     let pc = cpu_from_bus(bus_peripheral).registers.get_full_pc_address() & ADDRESS_MASK;
@@ -93,7 +106,7 @@ pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut D
             }
             Err(TryRecvError::Disconnected) => {
                 debug_state.disconnected = true;
-                return;
+                return false;
             }
         }
     }
@@ -116,14 +129,23 @@ pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut D
     }
 
     // Block waiting for debug adapter to resume
+    // No clocks run while paused, so the devices are not polled: the host is looked after between
+    // messages instead.
     while !debug_state.disconnected && debug_state.paused {
-        if let Ok(data) = debug_state.channels.rx.recv() {
-            handle_debug_message(data, debug_state);
-        } else {
-            debug_state.disconnected = true;
-            return;
+        match debug_state.channels.rx.recv_timeout(HOST_SERVICE_INTERVAL) {
+            Ok(data) => handle_debug_message(data, debug_state),
+            Err(RecvTimeoutError::Timeout) => {
+                if bus_peripheral.service_host() {
+                    return true;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                debug_state.disconnected = true;
+                return false;
+            }
         }
     }
+    false
 }
 
 #[cfg(test)]
@@ -195,7 +217,7 @@ mod tests {
             for _ in 0..4 {
                 let _ = bus.poll_all(BusAssertions::default());
             }
-            yield_to_debugger(&mut bus, &mut debug_state);
+            assert!(!yield_to_debugger(&mut bus, &mut debug_state));
         }
         assert!(catch_ups.borrow().is_empty());
 
@@ -210,11 +232,131 @@ mod tests {
             message
         });
         debug_state.is_stepping = true;
-        yield_to_debugger(&mut bus, &mut debug_state);
+        assert!(!yield_to_debugger(&mut bus, &mut debug_state));
         assert_eq!(*catch_ups.borrow(), vec![Cycle(12)]);
         assert!(matches!(
             debugger_thread.join().unwrap(),
             VmMessage::Paused(VmPauseReason::Step, _)
         ));
+    }
+
+    /// A device with a host connection: counts how often it is looked after, and asks to quit once it
+    /// has been looked after `quit_after` times (never, if `None`).
+    struct Window {
+        serviced: Rc<RefCell<u32>>,
+        quit_after: Option<u32>,
+    }
+
+    impl Device for Window {
+        fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+            BusAssertions::default()
+        }
+        fn service_host(&mut self) -> bool {
+            *self.serviced.borrow_mut() += 1;
+            self.quit_after
+                .is_some_and(|after| *self.serviced.borrow() >= after)
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    impl MemoryMapped for Window {
+        fn read_address(&self, _: u32) -> u16 {
+            0
+        }
+        fn write_address(&mut self, _: u32, _: u16) {}
+    }
+
+    impl MemoryMappedDevice for Window {}
+
+    #[test]
+    fn a_paused_vm_looks_after_the_host_and_stops_when_the_host_asks() {
+        let serviced = Rc::new(RefCell::new(0));
+        let other = Rc::new(RefCell::new(0));
+        let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+        bus.map_segment(
+            "WINDOW",
+            0x00F0_0000,
+            0xF,
+            true,
+            Box::new(Window {
+                serviced: Rc::clone(&serviced),
+                quit_after: Some(3),
+            }),
+        );
+        // Another device with a host connection: every one is looked after, not only the first
+        // to ask to stop.
+        bus.map_segment(
+            "OTHER",
+            0x00F1_0000,
+            0xF,
+            true,
+            Box::new(Window {
+                serviced: Rc::clone(&other),
+                quit_after: None,
+            }),
+        );
+
+        let channels = create_server_channels();
+        let mut debug_state = DebugState {
+            channels: channels.vm,
+            breakpoints: HashSet::new(),
+            disconnected: false,
+            paused: false,
+            should_pause_for_init: false,
+            is_stepping: true,
+        };
+        // The debugger stays connected and says nothing, as a person reading a register does.
+        let _debugger = channels.debugger;
+
+        assert!(
+            yield_to_debugger(&mut bus, &mut debug_state),
+            "the VM should stop when the host asks"
+        );
+        assert_eq!(*serviced.borrow(), 3, "looked after until it asked");
+        assert_eq!(*other.borrow(), 3, "the other device is looked after too");
+    }
+
+    #[test]
+    fn a_paused_vm_that_the_host_does_not_ask_to_stop_waits_for_the_debugger() {
+        let serviced = Rc::new(RefCell::new(0));
+        let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+        bus.map_segment(
+            "WINDOW",
+            0x00F0_0000,
+            0xF,
+            true,
+            Box::new(Window {
+                serviced: Rc::clone(&serviced),
+                quit_after: None,
+            }),
+        );
+        let channels = create_server_channels();
+        let mut debug_state = DebugState {
+            channels: channels.vm,
+            breakpoints: HashSet::new(),
+            disconnected: false,
+            paused: false,
+            should_pause_for_init: false,
+            is_stepping: true,
+        };
+        // Resume after the VM has been looked after a few times: the debugger answers late.
+        let debugger = channels.debugger;
+        let debugger_thread = std::thread::spawn(move || {
+            let _paused = debugger.rx.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            debugger
+                .tx
+                .send(DebuggerMessage::ResumeVm(ResumeCondition::None))
+                .unwrap();
+        });
+        assert!(!yield_to_debugger(&mut bus, &mut debug_state));
+        debugger_thread.join().unwrap();
+        assert!(
+            *serviced.borrow() >= 2,
+            "a pause of 100 ms looked after the host only {} times",
+            serviced.borrow()
+        );
     }
 }

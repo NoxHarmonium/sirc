@@ -319,6 +319,13 @@ pub trait Device {
     /// word so the EU fetches the reset vector when the hold expires.
     /// Default is a no-op; non-CPU devices typically don't need to do anything here.
     fn reset(&mut self) {}
+    /// Lets a device that has a connection to the host (a window, say) keep it alive. Called
+    /// repeatedly while the simulation is held at a breakpoint, when no clocks run and so no device
+    /// is polled. Returns true if the host has asked for the simulation to end (the window was
+    /// closed). The default does nothing.
+    fn service_host(&mut self) -> bool {
+        false
+    }
     /// Consume one internal reset request from the bus master. This is an
     /// emulator coordination channel, not RSTI or RSTO, and is never combined with bus pin assertions.
     fn take_reset_request(&mut self) -> bool {
