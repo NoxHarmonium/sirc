@@ -114,15 +114,17 @@ pub enum Backgrounds {
     Bg1,
     Bg2,
     Bg3,
+    Bg4,
 }
 
 impl Backgrounds {
-    /// The background's place in the register arrays, 0 to 2.
+    /// The background's place in the register arrays, 0 to 3.
     pub const fn index(self) -> usize {
         match self {
             Self::Bg1 => 0,
             Self::Bg2 => 1,
             Self::Bg3 => 2,
+            Self::Bg4 => 3,
         }
     }
 }

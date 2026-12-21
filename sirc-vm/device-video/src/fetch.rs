@@ -26,9 +26,10 @@ impl Geometry {
         }
     }
 
-    /// Words of tile data in one tile: 16 for 8 by 8, 64 for 16 by 16 (four pixels to a word).
-    const fn words_per_tile(self) -> u32 {
-        self.tile_pixels * self.tile_pixels / 4
+    /// Words of tile data in one tile: 16 for 8 by 8, 64 for 16 by 16 (four pixels to a word), or half
+    /// as many for 2-bit tiles (eight pixels to a word).
+    const fn words_per_tile(self, two_bit: bool) -> u32 {
+        self.tile_pixels * self.tile_pixels / if two_bit { 8 } else { 4 }
     }
 
     /// The plane is the whole background laid out flat. It wraps after this many pixels across.
@@ -77,6 +78,28 @@ pub fn tile_word_address(
     flip_horizontal: bool,
     flip_vertical: bool,
 ) -> u16 {
+    let (column, row) = tile_position(geometry, x, y, flip_horizontal, flip_vertical);
+    // A 16 by 16 tile is four 8 by 8 quadrants: top left, top right, bottom left, bottom right
+    let quadrant = 2 * (row / 8) + column / 8;
+    let half = (column % 8) / 4;
+    let word = if geometry.tile_pixels == 16 {
+        16 * quadrant
+    } else {
+        0
+    } + 2 * (row % 8)
+        + half;
+    let tile_offset = u32::from(tile) * geometry.words_per_tile(false) + word;
+    tiles_base.wrapping_add((tile_offset & 0xFFFF) as u16)
+}
+
+/// The column and row within its tile that the plane position (`x`, `y`) is read from, after flips.
+const fn tile_position(
+    geometry: Geometry,
+    x: u32,
+    y: u32,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+) -> (u32, u32) {
     let width = geometry.tile_pixels;
     let mut column = (x % geometry.plane_width()) % width;
     let mut row = (y % geometry.plane_height()) % width;
@@ -86,12 +109,42 @@ pub fn tile_word_address(
     if flip_vertical {
         row = width - 1 - row;
     }
-    // A 16 by 16 tile is four 8 by 8 quadrants: top left, top right, bottom left, bottom right
+    (column, row)
+}
+
+/// As [`tile_word_address`] for a 2-bit tile, whose word holds eight pixels of one row of a quadrant:
+/// `tile data base + 8 * tile number + row` for 8 by 8 tiles, and `32 * tile number + 8 * quadrant + (row
+/// mod 8)` for 16 by 16. Also gives which half of the word, 0 or 1, holds the four pixels asked for.
+#[must_use]
+pub fn two_bit_word_address(
+    tiles_base: u16,
+    geometry: Geometry,
+    tile: u16,
+    x: u32,
+    y: u32,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+) -> (u16, u32) {
+    let (column, row) = tile_position(geometry, x, y, flip_horizontal, flip_vertical);
     let quadrant = 2 * (row / 8) + column / 8;
-    let half = (column % 8) / 4;
-    let word = if width == 16 { 16 * quadrant } else { 0 } + 2 * (row % 8) + half;
-    let tile_offset = u32::from(tile) * geometry.words_per_tile() + word;
-    tiles_base.wrapping_add((tile_offset & 0xFFFF) as u16)
+    let word = if geometry.tile_pixels == 16 {
+        8 * quadrant
+    } else {
+        0
+    } + row % 8;
+    let tile_offset = u32::from(tile) * geometry.words_per_tile(true) + word;
+    (
+        tiles_base.wrapping_add((tile_offset & 0xFFFF) as u16),
+        (column % 8) / 4,
+    )
+}
+
+/// The four pixels of one half of a 2-bit word (the left half is the high byte), as the four 4-bit
+/// pixels of a word of ordinary tile data: a 2-bit pixel keeps its value, 0 to 3.
+#[must_use]
+pub const fn expand_two_bit_half(word: u16, half: u32) -> u16 {
+    let bits = if half == 0 { word >> 8 } else { word & 0x00FF };
+    ((bits & 0xC0) << 6) | ((bits & 0x30) << 4) | ((bits & 0x0C) << 2) | (bits & 0x03)
 }
 
 /// Reverses the four pixels of a word, for a horizontally flipped tile.
@@ -207,5 +260,35 @@ mod tests {
         // A scroll of 6 starts in plane group 1; the two pixels of fine scroll are the renderer's
         assert_eq!(plane_x(6, 0), 4);
         assert_eq!(plane_x(1023, 1), 1020 + 4);
+    }
+
+    #[test]
+    fn a_two_bit_8_by_8_tile_is_8_words_one_to_a_row() {
+        let at = |tile, x, y, fh, fv| two_bit_word_address(0x8000, SMALL, tile, x, y, fh, fv);
+        assert_eq!(at(0, 0, 0, false, false), (0x8000, 0));
+        assert_eq!(at(1, 0, 3, false, false), (0x8000 + 8 + 3, 0));
+        // The word holds eight pixels: the second group of four is its right half
+        assert_eq!(at(1, 4, 3, false, false), (0x8000 + 8 + 3, 1));
+        // Flips read the mirrored position
+        assert_eq!(at(1, 0, 0, true, false), (0x8000 + 8, 1));
+        assert_eq!(at(1, 0, 0, false, true), (0x8000 + 8 + 7, 0));
+    }
+
+    #[test]
+    fn a_two_bit_16_by_16_tile_is_four_quadrants_of_8_words() {
+        let at = |tile, x, y| two_bit_word_address(0x8000, BIG_TILES, tile, x, y, false, false);
+        assert_eq!(at(1, 0, 0), (0x8000 + 32, 0), "top left");
+        assert_eq!(at(1, 8, 0), (0x8000 + 32 + 8, 0), "top right");
+        assert_eq!(at(1, 12, 5), (0x8000 + 32 + 8 + 5, 1));
+        assert_eq!(at(1, 0, 8), (0x8000 + 32 + 16, 0), "bottom left");
+        assert_eq!(at(1, 8, 15), (0x8000 + 32 + 24 + 7, 0), "bottom right");
+    }
+
+    #[test]
+    fn a_half_of_a_two_bit_word_is_four_pixels_with_values_0_to_3() {
+        // 1 2 3 0 | 3 2 1 0
+        let word = 0b01_10_11_00_11_10_01_00;
+        assert_eq!(expand_two_bit_half(word, 0), 0x1230);
+        assert_eq!(expand_two_bit_half(word, 1), 0x3210);
     }
 }
