@@ -100,8 +100,15 @@ struct FetchRegisters {
     bg3_tile: TileLine,
 }
 
-#[derive(Debug)]
+/// An access to video memory in progress (SIRCADA manual, Memory Map, Access Rules). Whether it takes
+/// effect is decided at its first cycle, so the beam moving on in the second does not change it.
+#[derive(Debug, Clone, Copy)]
+struct VramAccess {
+    request: BusAssertions,
+    takes_effect: bool,
+}
 
+#[derive(Debug)]
 pub struct VideoDevice {
     /// Fixed when the device is made: it sets the timing and the output mode in `STATUS`.
     region: Region,
@@ -111,6 +118,11 @@ pub struct VideoDevice {
     frontend: Box<dyn Frontend>,
     /// The frontend has asked to stop (the window was closed): the simulation is ended at the next clock.
     quit_requested: bool,
+    /// An access to video memory that has been taken and is waiting for its second cycle.
+    vram_access: Option<VramAccess>,
+    /// `GD` as it was at the first cycle of the line: a change to `CONFIG` takes effect at the start of
+    /// the next line (SIRCADA manual, Base Configuration Register).
+    graphics_disable_at_line_start: u8,
 
     // Native
     vram: Vec<u16>,
@@ -276,6 +288,8 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
     VideoDevice {
         region,
         quit_requested: false,
+        vram_access: None,
+        graphics_disable_at_line_start: 1,
         buffer: vec![0; total_pixels as usize],
         frontend,
         vram: vec![0; VRAM_SIZE],
@@ -313,6 +327,62 @@ impl VideoDevice {
 const LINE_FIELD: u16 = 0x01FF;
 
 impl VideoDevice {
+    /// Video memory and the sprite table are the CPU's only in vertical blanking, or while the picture
+    /// is turned off (`GD`), when the device makes no reads (SIRCADA manual, Access During Rendering).
+    fn video_memory_is_open(&self) -> bool {
+        self.line >= HEIGHT_PIXELS || self.graphics_disable_at_line_start == 1
+    }
+
+    /// The device's side of a bus access. Registers, the palette and the sprite table answer in the
+    /// cycle they are asked; video memory takes two, with `BACK` in the second, whether or not the
+    /// access takes effect. When the memory is not open a write is ignored and a read gives zero.
+    fn access(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        let busy = BusAssertions {
+            device_was_activated: true,
+            ..BusAssertions::default()
+        };
+        if let Some(access) = self.vram_access {
+            if bus_assertions.bus_acknowledge {
+                // Another device answered: this one's request is abandoned
+                self.vram_access = None;
+                return BusAssertions::default();
+            }
+            self.vram_access = None;
+            return self.finish(access.request, access.takes_effect);
+        }
+        if !(selected && bus_assertions.bus_access_strobe) {
+            return BusAssertions::default();
+        }
+        let offset = bus_assertions.address & self.address_mask();
+        match offset {
+            VRAM_OFFSET..=0xFFFF => {
+                self.vram_access = Some(VramAccess {
+                    request: bus_assertions,
+                    takes_effect: self.video_memory_is_open(),
+                });
+                busy
+            }
+            SPRITE_TABLE_OFFSET..=SPRITE_TABLE_END => {
+                let takes_effect = self.video_memory_is_open();
+                self.finish(bus_assertions, takes_effect)
+            }
+            _ => self.perform_bus_io(bus_assertions, selected),
+        }
+    }
+
+    /// Completes an access with `BACK`. One that does not take effect reads zero and writes nothing.
+    fn finish(&mut self, request: BusAssertions, takes_effect: bool) -> BusAssertions {
+        if takes_effect {
+            return self.perform_bus_io(request, true);
+        }
+        BusAssertions {
+            data: 0,
+            bus_acknowledge: true,
+            device_was_activated: true,
+            ..BusAssertions::default()
+        }
+    }
+
     /// What the beam does at the first cycle of a line, and the interrupt lines the device holds this
     /// cycle (SIRCADA manual, Timing, Interrupts).
     ///
@@ -324,6 +394,7 @@ impl VideoDevice {
         let mut lines = 0;
         let registers = &mut self.ppu_registers;
         if self.line_clock == 0 {
+            self.graphics_disable_at_line_start = registers.base_config.graphics_disable();
             registers.vertical_line = self.line;
             let blanking = self.line >= HEIGHT_PIXELS;
             registers.status.set_vertical_blanking(u8::from(blanking));
@@ -545,7 +616,7 @@ impl Device for VideoDevice {
         }
 
         let start_of_frame = self.line_clock == 0 && self.line == 0;
-        let bus_io = self.perform_bus_io(bus_assertions, selected);
+        let bus_io = self.access(bus_assertions, selected);
         let assertions = BusAssertions {
             interrupt_assertion,
             frame_complete: start_of_frame,
@@ -586,7 +657,9 @@ impl Device for VideoDevice {
     // zero except CONFIG. The palette, video memory and sprite table are not touched, as the manual
     // leaves their contents undefined at reset. The beam starts again at the top of a frame.
     fn reset(&mut self) {
+        self.vram_access = None;
         self.ppu_registers = PpuRegisters::new(self.region);
+        self.graphics_disable_at_line_start = self.ppu_registers.base_config.graphics_disable();
         self.line_clock = 0;
         self.line = 0;
         self.state = RenderStateMachine::FrontPorch;
@@ -1226,6 +1299,171 @@ mod tests {
     #[test]
     fn a_frontend_that_has_closed_is_shown_nothing() {
         assert_eq!(polls_with_a_frontend(false, 2).frames, vec![]);
+    }
+
+    /// Makes one bus access the way the bus master does, holding the request until the device says
+    /// `BACK`. Gives the data and the number of cycles it took.
+    fn bus_access(
+        device: &mut VideoDevice,
+        offset: u32,
+        op: peripheral_bus::device::BusOperation,
+        data: u16,
+    ) -> (u16, u32) {
+        for cycles in 1..=8 {
+            let response = device.poll(
+                BusAssertions {
+                    address: offset,
+                    data,
+                    op,
+                    bus_access_strobe: true,
+                    ..BusAssertions::default()
+                },
+                true,
+            );
+            if response.bus_acknowledge {
+                return (response.data, cycles);
+            }
+        }
+        panic!("no BACK for {offset:#x}");
+    }
+
+    fn bus_read(device: &mut VideoDevice, offset: u32) -> (u16, u32) {
+        bus_access(
+            device,
+            offset,
+            peripheral_bus::device::BusOperation::Read,
+            0,
+        )
+    }
+
+    fn bus_write(device: &mut VideoDevice, offset: u32, data: u16) -> u32 {
+        bus_access(
+            device,
+            offset,
+            peripheral_bus::device::BusOperation::Write,
+            data,
+        )
+        .1
+    }
+
+    /// A device that is drawing a picture, part way along the first visible line.
+    fn drawing_device() -> VideoDevice {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x0000, 0x0078); // GD clear
+        step_n(&mut device, 1000);
+        device
+    }
+
+    #[test]
+    fn video_memory_takes_two_cycles_and_everything_else_in_the_device_takes_one() {
+        // At reset GD is set, so the memories are open
+        let mut device = new_headless_video_device(Region::Ntsc);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x1111), 2);
+        assert_eq!(bus_read(&mut device, 0x8000), (0x1111, 2));
+        assert_eq!(bus_write(&mut device, 0xFFFF, 0x2222), 2);
+        for offset in [0x0000, 0x0016, 0x6000, 0x7000, 0x0100, 0x6100] {
+            assert_eq!(bus_write(&mut device, offset, 0x8003), 1, "{offset:#x}");
+            assert_eq!(bus_read(&mut device, offset).1, 1, "{offset:#x}");
+        }
+        assert_eq!(bus_read(&mut device, 0x7000).0, 0x8003, "the sprite table");
+    }
+
+    #[test]
+    fn while_the_picture_is_drawn_video_memory_and_the_sprite_table_ignore_writes_and_read_zero() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        // Load while it is open, then start the picture
+        bus_write(&mut device, 0x8000, 0xAAAA);
+        bus_write(&mut device, 0x7000, 0xBBBB);
+        bus_write(&mut device, 0x6000, 0xCCCC);
+        device.write_address(0x0000, 0x0078);
+        step_n(&mut device, 1000);
+        assert!(device.line < HEIGHT_PIXELS);
+
+        // Still two cycles, and BACK, whether or not it takes effect
+        assert_eq!(bus_write(&mut device, 0x8000, 0x1234), 2);
+        assert_eq!(bus_read(&mut device, 0x8000), (0, 2));
+        assert_eq!(bus_write(&mut device, 0x7000, 0x1234), 1);
+        assert_eq!(bus_read(&mut device, 0x7000), (0, 1));
+        // The palette and the registers are always open
+        assert_eq!(bus_write(&mut device, 0x6000, 0x0123), 1);
+        assert_eq!(bus_read(&mut device, 0x6000), (0x0123, 1));
+        assert_eq!(bus_write(&mut device, 0x0017, 9), 1);
+        assert_eq!(bus_read(&mut device, 0x0017), (9, 1));
+
+        // Nothing was written: the old contents are there when it is open again (GD is sampled at the
+        // start of a line, so it is the next line that is open)
+        device.write_address(0x0000, 0x8078);
+        step_n(&mut device, CYCLES_PER_LINE);
+        assert_eq!(bus_read(&mut device, 0x8000), (0xAAAA, 2));
+        assert_eq!(bus_read(&mut device, 0x7000), (0xBBBB, 1));
+    }
+
+    #[test]
+    fn vertical_blanking_opens_video_memory_and_the_first_visible_line_closes_it() {
+        let mut device = drawing_device();
+        step_n(&mut device, 224 * CYCLES_PER_LINE - 1000);
+        assert_eq!(device.line, 224);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x4321), 2);
+        assert_eq!(bus_read(&mut device, 0x8000), (0x4321, 2));
+        // On to the first cycle of line 0 of the next frame (the two accesses took four polls)
+        step_n(
+            &mut device,
+            Region::Ntsc.cycles_per_frame() - 224 * CYCLES_PER_LINE - 4,
+        );
+        assert_eq!(device.line, 0);
+        assert_eq!(bus_read(&mut device, 0x8000), (0, 2));
+    }
+
+    #[test]
+    fn a_change_to_gd_takes_effect_at_the_start_of_the_next_line() {
+        // Setting GD in the middle of a drawn line does not open the memory until the next line
+        let mut device = drawing_device();
+        let line = device.line;
+        device.write_address(0x0000, 0x8078);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x1111), 2);
+        assert_eq!(bus_write(&mut device, 0x7000, 0x1111), 1);
+        assert_eq!((device.vram[0], device.sprite_table[0]), (0, 0));
+        step_n(&mut device, CYCLES_PER_LINE);
+        assert_ne!(device.line, line);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x2222), 2);
+        assert_eq!(device.vram[0], 0x2222);
+
+        // And clearing GD in the middle of a line leaves the memory open until the line ends
+        device.write_address(0x0000, 0x0078);
+        assert_eq!(bus_write(&mut device, 0x8001, 0x3333), 2);
+        assert_eq!(device.vram[1], 0x3333);
+        step_n(&mut device, CYCLES_PER_LINE);
+        assert_eq!(bus_write(&mut device, 0x8001, 0x4444), 2);
+        assert_eq!(device.vram[1], 0x3333);
+    }
+
+    #[test]
+    fn an_access_is_decided_at_its_first_cycle() {
+        // Begun on the last cycle of line 223, a write is ignored although its second cycle is in line 224
+        let mut device = drawing_device();
+        step_n(&mut device, 224 * CYCLES_PER_LINE - 1000 - 1);
+        assert_eq!(device.line, 223);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x9999), 2);
+        assert_eq!(device.line, 224);
+        assert_eq!(device.vram[0], 0, "the write was ignored");
+    }
+
+    #[test]
+    fn a_reset_abandons_an_access_in_progress() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        let write = BusAssertions {
+            address: 0x8000,
+            data: 0x7777,
+            op: peripheral_bus::device::BusOperation::Write,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        };
+        let first = device.poll(write, true);
+        assert!(!first.bus_acknowledge && first.device_was_activated);
+        let _ = device.poll(reset_signal(), false);
+        let after = device.poll(BusAssertions::default(), false);
+        assert!(!after.bus_acknowledge, "nothing is left to answer");
+        assert_eq!(device.vram[0], 0);
     }
 
     #[test]
