@@ -142,7 +142,8 @@ pub struct VideoDevice {
 fn resolve_first_visible_pixel(pixel_values: [u8; 3], palette_offsets: [u8; 3]) -> u8 {
     for i in 0..=2 {
         if pixel_values[i] > 0 {
-            return palette_offsets[i] + pixel_values[i];
+            // The sum wraps to the start of the palette (SIRCADA manual, Palette Select)
+            return palette_offsets[i].wrapping_add(pixel_values[i]);
         }
     }
     0
@@ -1211,6 +1212,14 @@ mod tests {
     #[test]
     fn a_frontend_that_has_closed_is_shown_nothing() {
         assert_eq!(polls_with_a_frontend(false, 2).frames, vec![]);
+    }
+
+    #[test]
+    fn a_palette_offset_and_a_texel_that_pass_255_wrap_to_the_start_of_the_palette() {
+        use crate::resolve_first_visible_pixel;
+        assert_eq!(resolve_first_visible_pixel([1, 0, 0], [255, 0, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([0, 2, 0], [0, 254, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([3, 0, 0], [10, 0, 0]), 13);
     }
 
     #[test]
