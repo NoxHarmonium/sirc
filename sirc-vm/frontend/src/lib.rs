@@ -5,11 +5,14 @@
 //! browser canvas and a test that only wants to look at the frames are all frontends.
 //!
 //! This crate has no dependencies, so the chips and the tests can use it without pulling a window
-//! toolkit in. `HeadlessFrontend` is the one that draws nowhere.
+//! toolkit in. `HeadlessFrontend` is the one that draws nowhere. `pacing` is the clock a frontend uses
+//! to show frames at the console's rate.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 
 use std::fmt;
+
+pub mod pacing;
 
 /// A finished picture: `width * height` pixels, a row after the row above it, each `0x00RRGGBB`.
 ///
@@ -105,9 +108,10 @@ pub trait Frontend: fmt::Debug {
         true
     }
 
-    /// How many frames a second the frontend should show, for one that keeps its own time.
-    /// (Frame pacing moves into the frontends with the windowed backend, E4.3.)
-    fn set_target_fps(&mut self, _fps: usize) {}
+    /// The console's frame rate. A frontend that shows frames to a clock holds `present_frame` until
+    /// the frame is due (see `pacing::FramePacer`), so the simulation runs at the console's speed. One
+    /// that does not (the headless one) ignores it and takes frames as fast as they come.
+    fn set_frame_rate(&mut self, _frame_rate_hz: f64) {}
 }
 
 /// A frontend that draws and plays nowhere, and keeps what it was given for tests to look at.

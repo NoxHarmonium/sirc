@@ -55,7 +55,6 @@ pub struct DebugState {
 
 pub struct Vm {
     pub bus_peripheral: RefCell<BusPeripheral>,
-    pub vsync_frequency: f64,
 }
 
 #[allow(clippy::borrowed_box)]
@@ -106,7 +105,7 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
     // instruction with no bus waits is six polls; a wait state holds the phase for more polls, so
     // the clock's cadence is fixed and an instruction's duration is not. There is no divider to
     // model.
-    start_loop(vm.vsync_frequency, execute);
+    start_loop(execute);
 
     if let Some(register_dump_file) = register_dump_file {
         let cpu: &CpuPeripheral = cpu_from_bus(&mut bus_peripheral);
@@ -235,7 +234,7 @@ pub fn run_vm_observed(
         }
     };
 
-    start_loop(vm.vsync_frequency, execute);
+    start_loop(execute);
 
     if let Some(register_dump_file) = register_dump_file {
         let cpu: &CpuPeripheral = cpu_from_bus(&mut bus_peripheral);

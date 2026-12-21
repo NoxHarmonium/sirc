@@ -48,7 +48,9 @@ impl Frontend for MiniFbFrontend {
         self.window.is_open()
     }
 
-    fn set_target_fps(&mut self, fps: usize) {
-        self.window.set_target_fps(fps);
+    // minifb keeps its own time, to a whole number of frames a second.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn set_frame_rate(&mut self, frame_rate_hz: f64) {
+        self.window.set_target_fps(frame_rate_hz.floor() as usize);
     }
 }

@@ -182,8 +182,8 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
    wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
-   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); `minifb` and `spin_sleep` go
-   with the windowed backend (E4.3).
+   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); frame pacing is a `FramePacer` the frontends use (E4.3), and `minifb`
+   goes with the windowed backend (E4.3).
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
 5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
-   compile for `wasm32-unknown-unknown`. `spin_sleep` is on the way out.
+   compile for `wasm32-unknown-unknown`. `spin_sleep` is gone: a frontend that shows frames to a clock holds each one back with `frontend::pacing::FramePacer`, and the run loop does not keep time.
