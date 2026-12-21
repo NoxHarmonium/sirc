@@ -12,6 +12,82 @@ pub const LEVEL_THREE_INTERRUPT: u8 = 0x4;
 pub const LEVEL_FOUR_INTERRUPT: u8 = 0x8;
 pub const LEVEL_FIVE_INTERRUPT: u8 = 0x10;
 
+/// The five interrupt inputs of the CPU, named as the system manual names them.
+///
+/// See the system manual, Interrupts and Reset, Interrupt Lines. Every source is open drain, so a
+/// line is asserted while any device asserts it: `BusAssertions::interrupt_assertion` is the lines
+/// asserted this cycle, one bit each, and the bus ORs the devices' assertions together.
+///
+/// A line is not a priority queue: the CPU decides what to take first (the higher level wins). A
+/// device only says which of the lines it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptLine {
+    /// Level 1. Set by the cartridge. Level-sensitive.
+    Irq1,
+    /// Level 2. The serial channels. Level-sensitive.
+    Irq2,
+    /// Level 3. SIRCAS, when a sequence is complete. Level-sensitive.
+    Irq3,
+    /// Level 4. SIRCADA, line compare. Level-sensitive.
+    Irq4,
+    /// Level 5, non-maskable. SIRCADA, vertical sync. A one-cycle pulse, edge-triggered.
+    Nmi,
+}
+
+impl InterruptLine {
+    /// The four level-sensitive lines, lowest level first.
+    pub const MASKABLE: [Self; 4] = [Self::Irq1, Self::Irq2, Self::Irq3, Self::Irq4];
+
+    /// The bit this line has in `BusAssertions::interrupt_assertion`.
+    #[must_use]
+    pub const fn pin(self) -> u8 {
+        match self {
+            Self::Irq1 => LEVEL_ONE_INTERRUPT,
+            Self::Irq2 => LEVEL_TWO_INTERRUPT,
+            Self::Irq3 => LEVEL_THREE_INTERRUPT,
+            Self::Irq4 => LEVEL_FOUR_INTERRUPT,
+            Self::Nmi => LEVEL_FIVE_INTERRUPT,
+        }
+    }
+
+    /// The interrupt level, 1 to 5.
+    #[must_use]
+    pub const fn level(self) -> u8 {
+        match self {
+            Self::Irq1 => 1,
+            Self::Irq2 => 2,
+            Self::Irq3 => 3,
+            Self::Irq4 => 4,
+            Self::Nmi => 5,
+        }
+    }
+
+    /// The line at an interrupt level, if there is one.
+    #[must_use]
+    pub const fn from_level(level: u8) -> Option<Self> {
+        match level {
+            1 => Some(Self::Irq1),
+            2 => Some(Self::Irq2),
+            3 => Some(Self::Irq3),
+            4 => Some(Self::Irq4),
+            5 => Some(Self::Nmi),
+            _ => None,
+        }
+    }
+
+    /// Whether the line stays asserted until its cause is cleared. The NMI is a pulse instead.
+    #[must_use]
+    pub const fn is_level_sensitive(self) -> bool {
+        !matches!(self, Self::Nmi)
+    }
+}
+
+impl From<InterruptLine> for u8 {
+    fn from(line: InterruptLine) -> Self {
+        line.pin()
+    }
+}
+
 /// An absolute point in time, counted in CLKI cycles since the bus was created. CLKI is the master
 /// clock divided by two, and the only clock the chips see (see `clock::Region`).
 ///
