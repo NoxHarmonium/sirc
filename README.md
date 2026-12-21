@@ -53,6 +53,12 @@ programs.
 
 Lots of real world programs that test the sirc-vm but could also be run on the real hardware in the future.
 
+The [basic-video example](examples/basic-video) shows the video chip: four parallax layers scrolling at different rates
+and six ships flying over them. The recording is a seamless loop of the simulator's output (every second frame of 544,
+played at 30 frames a second, which is real time).
+
+![basic-video example](./examples/basic-video/basic-video.gif)
+
 # Target
 
 The console will be a "fourth generation" console and will be roughly targeting the power/graphics quality of
