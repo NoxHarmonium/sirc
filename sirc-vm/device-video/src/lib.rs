@@ -58,6 +58,9 @@ pub const HEIGHT_PIXELS: u16 = 224;
 // The lines in a frame depend on the region (`Region::lines_per_frame`). This is the lines the TV
 // can technically display, and the console will output less than this.
 
+/// The colour of a pixel that is blanked.
+const BLACK: u32 = 0;
+
 fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
 }
@@ -150,7 +153,8 @@ pub struct VideoDevice {
 fn resolve_first_visible_pixel(pixel_values: [u8; 3], palette_offsets: [u8; 3]) -> u8 {
     for i in 0..=2 {
         if pixel_values[i] > 0 {
-            return palette_offsets[i] + pixel_values[i];
+            // The sum wraps to the start of the palette (SIRCADA manual, Palette Select)
+            return palette_offsets[i].wrapping_add(pixel_values[i]);
         }
     }
     0
@@ -560,8 +564,13 @@ impl Device for VideoDevice {
             let x = pixel_clock / PIXEL_BUFFER_SIZE;
             let y = self.line * WIDTH_PIXELS;
 
-            self.buffer[(x + y) as usize] =
-                ppu_colour_to_rgb(self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as u8]);
+            // Line 0 is always black, whatever the registers hold (SIRCADA manual, Timing, The First
+            // Line). The manual's sprite work for line 1 happens in it, which is not drawn yet.
+            self.buffer[(x + y) as usize] = if self.line == 0 {
+                BLACK
+            } else {
+                ppu_colour_to_rgb(self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as u8])
+            };
         }
 
         let start_of_frame = self.line_clock == 0 && self.line == 0;
@@ -1467,6 +1476,44 @@ mod tests {
         let picture = scene.draw();
         assert_eq!(runs(&picture[31]), vec![(0, 0)]);
         assert!(picture[24].iter().all(|lit| !lit));
+    }
+
+    #[test]
+    fn a_palette_offset_and_a_texel_that_pass_255_wrap_to_the_start_of_the_palette() {
+        use crate::resolve_first_visible_pixel;
+        assert_eq!(resolve_first_visible_pixel([1, 0, 0], [255, 0, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([0, 2, 0], [0, 254, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([3, 0, 0], [10, 0, 0]), 13);
+    }
+
+    #[test]
+    fn the_first_line_of_the_picture_is_black_whatever_the_registers_hold() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        copy_palettes_to_vram(&mut device);
+        copy_tiles_to_vram(&mut device);
+        copy_tilemaps_to_vram(&mut device);
+        device.ppu_registers.tilemap_addr = [0x8100, 0x8500, 0x8900, 0];
+        device.ppu_registers.tile_addr = [0x9000, 0xA000, 0xB000, 0];
+        for config in &mut device.ppu_registers.palette_config[..3] {
+            *config = PaletteRegister::new().with_palette_size(PaletteSize::Sixteen);
+        }
+        // The device writes the picture into a buffer as it goes, so poll one whole frame
+        for _ in 0..Region::Ntsc.cycles_per_frame() {
+            let _ = step(&mut device);
+        }
+        let width = usize::from(WIDTH_PIXELS);
+        let rows: Vec<&[u32]> = device.buffer.chunks(width).collect();
+        assert_eq!(rows.len(), usize::from(HEIGHT_PIXELS));
+        assert!(rows[0].iter().all(|pixel| *pixel == 0), "line 0 is black");
+        // The picture is not black as a whole, or the check above would say nothing
+        assert!(
+            rows[1..]
+                .iter()
+                .any(|row| row.iter().any(|pixel| *pixel != 0)),
+            "the lines after it are drawn"
+        );
+        // And line 1 is the first line of the picture that has the picture on it
+        assert!(rows[1].iter().any(|pixel| *pixel != 0), "line 1 is drawn");
     }
 
     #[test]
