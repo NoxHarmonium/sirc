@@ -205,11 +205,10 @@ impl Sircle {
             bus.load_binary_data_into_segment(SYSTEM_ROM, rom);
         }
         if let Some(cartridge) = &self.cartridge {
-            bus.map_region_of_words(
+            bus.map_region(
                 CARTRIDGE,
                 CARTRIDGE_REGION as usize,
                 true,
-                CARTRIDGE_WORDS,
                 Box::new(new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS)),
             );
             bus.load_binary_data_into_segment(CARTRIDGE, cartridge);

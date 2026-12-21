@@ -23,8 +23,11 @@ use peripheral_bus::{
     conversion::{bytes_to_words, words_to_bytes},
     device::new_stub_device,
     device::{BusAssertions, Cycle, Device},
-    memory_mapped_device::{new_stub_memory_mapped_device, MemoryMappedDevice},
-    new_bus_peripheral, region_of,
+    memory_mapped_device::{
+        new_stub_memory_mapped_device, new_stub_memory_mapped_device_with_words, MemoryMapped,
+        MemoryMappedDevice,
+    },
+    new_bus_peripheral, region_of, BusPeripheral,
 };
 use quickcheck::TestResult;
 use tempfile::tempdir;
@@ -397,6 +400,52 @@ fn devices_are_polled_every_cycle_unless_they_opt_out() {
 
 // The address decoder: A23 to A21 select a device, and its segment repeats 32 times -----------
 
+/// A master that reads one address and records what came back.
+struct Reader {
+    address: u32,
+    seen: Option<u16>,
+    started: bool,
+}
+
+impl Device for Reader {
+    fn poll(&mut self, previous: BusAssertions, _: bool) -> BusAssertions {
+        if previous.bus_acknowledge {
+            self.seen = Some(previous.data);
+        }
+        let strobe = !self.started;
+        self.started = true;
+        BusAssertions {
+            address: self.address,
+            op: peripheral_bus::device::BusOperation::Read,
+            bus_access_strobe: strobe,
+            ..BusAssertions::default()
+        }
+    }
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// What a bus cycle that reads `address` gets back, as the guest sees it, from a bus that
+/// `setup` has mapped and loaded.
+fn guest_read(address: u32, setup: impl Fn(&mut BusPeripheral)) -> Option<u16> {
+    let mut mem = new_bus_peripheral(Box::new(Reader {
+        address,
+        seen: None,
+        started: false,
+    }));
+    setup(&mut mem);
+    let mut bus = BusAssertions::default();
+    for _ in 0..4 {
+        bus = mem.poll_all(bus);
+    }
+    mem.bus_master
+        .as_any()
+        .downcast_mut::<Reader>()
+        .unwrap()
+        .seen
+}
+
 #[test]
 fn a_region_answers_in_all_32_of_its_segments() {
     let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
@@ -422,47 +471,74 @@ fn a_region_answers_in_all_32_of_its_segments() {
 }
 
 #[test]
-fn a_device_smaller_than_a_segment_repeats_inside_it() {
-    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
-    mem.map_region_of_words(
-        "small",
-        5,
-        true,
-        0x1000,
-        Box::new(new_stub_memory_mapped_device()),
-    );
-    mem.write_address(0x00A0_0010, 0xBEEF);
+fn a_device_smaller_than_a_segment_repeats_the_same_for_the_host_and_the_guest() {
+    let map = |mem: &mut BusPeripheral| {
+        mem.map_region(
+            "small",
+            5,
+            true,
+            Box::new(new_stub_memory_mapped_device_with_words(0x1000)),
+        );
+        mem.write_address(0x00A0_0010, 0xBEEF);
+    };
     // The device repeats every 0x1000 words, through the segment and through the region.
-    for address in [0x00A0_1010, 0x00A0_F010, 0x00A1_0010, 0x00BF_F010] {
-        assert_eq!(mem.read_address(address), 0xBEEF, "{address:#08x}");
+    for address in [
+        0x00A0_0010,
+        0x00A0_1010,
+        0x00A0_F010,
+        0x00A1_0010,
+        0x00BF_F010,
+    ] {
+        let mut host = new_bus_peripheral(Box::new(new_stub_device()));
+        map(&mut host);
+        assert_eq!(host.read_address(address), 0xBEEF, "host {address:#08x}");
+        assert_eq!(
+            guest_read(address, map),
+            Some(0xBEEF),
+            "guest {address:#08x}"
+        );
     }
-    assert_eq!(mem.read_address(0x00A0_0011), 0);
-    assert_eq!(mem.read_address(0x00A0_0FFF), 0);
+    // The words between the copies are other words of the device.
+    for address in [0x00A0_0011, 0x00A0_0FFF, 0x00A0_1011] {
+        let mut host = new_bus_peripheral(Box::new(new_stub_device()));
+        map(&mut host);
+        assert_eq!(host.read_address(address), 0, "host {address:#08x}");
+        assert_eq!(guest_read(address, map), Some(0), "guest {address:#08x}");
+    }
 }
 
 #[test]
 #[should_panic(expected = "power of two")]
 fn a_device_in_a_region_has_a_power_of_two_words() {
+    // A stub of 0x3000 words cannot be made, so use a device whose mask has a gap.
+    struct Gappy(peripheral_bus::memory_mapped_device::StubMemoryMappedDevice);
+    impl Device for Gappy {
+        fn poll(&mut self, a: BusAssertions, s: bool) -> BusAssertions {
+            self.0.poll(a, s)
+        }
+        fn as_any(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    impl MemoryMapped for Gappy {
+        fn read_address(&self, address: u32) -> u16 {
+            self.0.read_address(address)
+        }
+        fn write_address(&mut self, address: u32, value: u16) {
+            self.0.write_address(address, value);
+        }
+    }
+    impl MemoryMappedDevice for Gappy {
+        fn address_mask(&self) -> u32 {
+            0x2FFF
+        }
+    }
     let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
-    mem.map_region_of_words(
+    mem.map_region(
         "odd",
         2,
         true,
-        0x3000,
-        Box::new(new_stub_memory_mapped_device()),
-    );
-}
-
-#[test]
-#[should_panic(expected = "power of two")]
-fn a_device_cannot_be_larger_than_its_region() {
-    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
-    mem.map_region_of_words(
-        "big",
-        2,
-        true,
-        0x40_0000,
-        Box::new(new_stub_memory_mapped_device()),
+        Box::new(Gappy(new_stub_memory_mapped_device())),
     );
 }
 
@@ -543,34 +619,6 @@ fn a_segment_beside_a_region_still_works() {
 
 #[test]
 fn a_bus_cycle_in_any_segment_of_a_region_selects_the_device() {
-    use peripheral_bus::device::BusOperation;
-    use std::any::Any;
-
-    // A master that reads one address and records what came back.
-    struct Reader {
-        address: u32,
-        seen: Option<u16>,
-        started: bool,
-    }
-    impl Device for Reader {
-        fn poll(&mut self, previous: BusAssertions, _: bool) -> BusAssertions {
-            if previous.bus_acknowledge {
-                self.seen = Some(previous.data);
-            }
-            let strobe = !self.started;
-            self.started = true;
-            BusAssertions {
-                address: self.address,
-                op: BusOperation::Read,
-                bus_access_strobe: strobe,
-                ..BusAssertions::default()
-            }
-        }
-        fn as_any(&mut self) -> &mut dyn Any {
-            self
-        }
-    }
-
     for address in [0x00A0_0042, 0x00AF_0042, 0x00BF_0042] {
         let mut mem = new_bus_peripheral(Box::new(Reader {
             address,

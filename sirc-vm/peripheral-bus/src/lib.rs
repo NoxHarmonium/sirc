@@ -22,9 +22,6 @@ const ADDRESS_MASK: u32 = 0x00FF_FFFF;
 pub const REGION_COUNT: usize = 8;
 /// The address bit that the region number starts at (A21).
 const REGION_SHIFT: u32 = 21;
-/// A segment is 65,536 words, A0 to A15. A device sees nothing above them, so its segment repeats
-/// through the 32 segments of its region.
-const SEGMENT_WORDS: u32 = 0x1_0000;
 /// The words in a whole region, A0 to A20.
 pub const REGION_WORDS: u32 = 1 << REGION_SHIFT;
 
@@ -288,12 +285,17 @@ impl BusPeripheral {
     }
 
     /// Maps a device to a whole region of the address map, as the decoder of the hardware does:
-    /// A23 to A21 select the device, and its 64K-word segment repeats through the region's 32
-    /// segments because nothing decodes A16 to A20.
+    /// A23 to A21 select the device, and the device sees the address lines it is wired to, which
+    /// it says with `address_mask`. A standard device has A0 to A15, so its 64K-word segment
+    /// repeats through the region's 32 segments because nothing decodes A16 to A20. A device
+    /// wired to all of them, such as a cartridge, fills the region and does not repeat.
+    ///
+    /// The device's mask is the one place that says what repeats, for the guest and the host.
     ///
     /// # Panics
-    /// Will panic if `region` is not 0 to 7, the region already has a device, or a segment mapped
-    /// with `map_segment` overlaps the region.
+    /// Will panic if `region` is not 0 to 7, the region already has a device, a segment mapped
+    /// with `map_segment` overlaps the region, or the device's mask is not the lowest bits (a
+    /// power of two number of words, up to a whole region).
     pub fn map_region(
         &mut self,
         label: &str,
@@ -301,29 +303,13 @@ impl BusPeripheral {
         writable: bool,
         device: Box<dyn MemoryMappedDevice>,
     ) {
-        self.map_region_of_words(label, region, writable, SEGMENT_WORDS, device);
-    }
-
-    /// Maps a device that has `words` words to a whole region. The device sees the address bits
-    /// below `words`, and repeats through the region as many times as it fits. A device of
-    /// `REGION_WORDS` fills the region and does not repeat, like a cartridge that is wired to all
-    /// the address lines (system manual, The Bus and the Address Map).
-    ///
-    /// # Panics
-    /// Will panic for the reasons `map_region` does, or if `words` is not a power of two no larger
-    /// than a region.
-    pub fn map_region_of_words(
-        &mut self,
-        label: &str,
-        region: usize,
-        writable: bool,
-        words: u32,
-        device: Box<dyn MemoryMappedDevice>,
-    ) {
+        let words = u64::from(device.address_mask()) + 1;
         assert!(
-            words.is_power_of_two() && words <= REGION_WORDS,
+            words.is_power_of_two() && words <= u64::from(REGION_WORDS),
             "A device in a region has a power of two words, up to {REGION_WORDS}, not {words}"
         );
+        #[allow(clippy::cast_possible_truncation)] // Checked to be at most a region just above.
+        let words = words as u32;
         assert!(region < REGION_COUNT, "There is no region {region}");
         assert!(
             self.regions[region].is_none(),
