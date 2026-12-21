@@ -8,12 +8,12 @@
 .EQU $EXPECTED_CHAR                 #0x61
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0000
-.EQU $SCRATCH_SEGMENT               #0x0001
+.EQU $PROGRAM_SEGMENT               #0x0040
+.EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
 ; Serial
-.EQU $SERIAL_DEVICE_SEGMENT         #0x000A
+.EQU $SERIAL_DEVICE_SEGMENT         #0x00E0
 .EQU $SERIAL_DEVICE_BAUD            #0x0000
 .EQU $SERIAL_DEVICE_RECV_ENABLED    #0x0001
 .EQU $SERIAL_DEVICE_RECV_PENDING    #0x0002
@@ -30,7 +30,7 @@
 ;; Exception Vectors
 ; First vector is the reset vector
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 
 .ORG 0x0080
 .DQ @exception_handler_p3
@@ -38,7 +38,7 @@
 ;;;;;;; MAIN CODE SECTION
 
 .ORG 0x0200
-:start
+:main
 
 ; Enable all four maskable hardware interrupt lines (bits 9-12 of SR)
 ORRI sr, #0b0001_1110_0000_0000
@@ -128,7 +128,7 @@ RETS
 BRSR    @print_exit
 
 ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
-MOVI[N] ah, #0x000B
+MOVI[N] ah, #0x00E1
 MOVI[N] al, #0x0007
 MOVI[N] r7, #1
 STOR (a), r7
