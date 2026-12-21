@@ -1,33 +1,24 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use log::{debug, info};
+use log::info;
 
-pub fn start_loop(vsync_frequency: f64, mut closure: impl FnMut() -> (bool, u32)) {
-    let mut frame: f64 = 1f64;
-    #[allow(clippy::cast_precision_loss)]
-    let seconds_per_frame = Duration::from_secs(1).div_f64(vsync_frequency);
-
-    let mut interval = spin_sleep_util::interval(seconds_per_frame);
-    let mut reporter = spin_sleep_util::RateReporter::new(Duration::from_secs(5));
-
+/// Runs frames until the closure says to stop.
+///
+/// The closure runs the machine up to the end of a frame and returns whether the simulation is over.
+/// This loop does not keep time: a frontend that shows frames to a clock (`frontend::pacing`) holds
+/// each one back until it is due, and with none (headless, or no video) the simulation runs as fast as
+/// it can.
+pub fn start_loop(mut closure: impl FnMut() -> (bool, u32)) {
+    let mut frames: u64 = 0;
     let start_instant = Instant::now();
     loop {
         let (abort, _) = closure();
+        frames += 1;
 
         if abort {
             let elapsed = start_instant.elapsed().as_secs_f64();
-            let expected_frame = elapsed / seconds_per_frame.as_secs_f64();
-
-            let run_rate = frame / expected_frame;
-            info!("Exiting main loop. Actual Duration: {elapsed}s Expected frame: {expected_frame} Actual Frame: {frame} Seconds per frame: {} Run rate: {run_rate}",seconds_per_frame.as_secs_f64());
+            info!("Exiting main loop after {frames} frames in {elapsed}s");
             break;
         }
-
-        if let Some(fps) = reporter.increment_and_report() {
-            debug!("Frame: [{frame}] FPS: [{fps}]");
-        }
-
-        frame += 1f64;
-        interval.tick();
     }
 }

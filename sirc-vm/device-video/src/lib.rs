@@ -255,8 +255,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         "Only a round number of clocks per pixel is supported at this time"
     );
 
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    frontend.set_target_fps(vsync_frequency.floor() as usize);
+    frontend.set_frame_rate(vsync_frequency);
 
     VideoDevice {
         buffer: vec![0; total_pixels as usize],
@@ -681,7 +680,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct Seen {
         frames: Vec<(usize, usize, usize)>,
-        target_fps: Option<usize>,
+        frame_rate_hz: Option<f64>,
     }
 
     #[derive(Debug)]
@@ -706,8 +705,8 @@ mod tests {
         fn is_open(&self) -> bool {
             self.open
         }
-        fn set_target_fps(&mut self, fps: usize) {
-            self.seen.borrow_mut().target_fps = Some(fps);
+        fn set_frame_rate(&mut self, frame_rate_hz: f64) {
+            self.seen.borrow_mut().frame_rate_hz = Some(frame_rate_hz);
         }
     }
 
@@ -736,7 +735,7 @@ mod tests {
             vec![(usize::from(WIDTH_PIXELS), usize::from(HEIGHT_PIXELS), size); 3]
         );
         // The frontend is told the rate the chip runs at (the NTSC field rate, 60 a second).
-        assert_eq!(seen.target_fps, Some(60));
+        assert_eq!(seen.frame_rate_hz, Some(Region::Ntsc.frame_rate_hz()));
     }
 
     #[test]

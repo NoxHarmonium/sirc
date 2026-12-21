@@ -79,7 +79,6 @@ fn vm_that_stores_to_the_debug_exit_register(force_eager: bool) -> Vm {
     .unwrap();
     Vm {
         bus_peripheral: RefCell::new(bus),
-        vsync_frequency: 60f64,
     }
 }
 

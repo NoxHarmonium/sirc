@@ -25,8 +25,6 @@ thiserror = "2.0.0"
 postcard = { version = "1.0.8", features = ["alloc"] }
 serde = "1.0.200"
 line-col = "0.2.1"
-spin_sleep_util = "0.1.1"
-spin_sleep = "1.2.0"
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }

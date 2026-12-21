@@ -299,11 +299,10 @@ fn setup_vm(args: &Args) -> Vm {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
-    let vsync_frequency = map_sircle(args, &mut bus_peripheral);
+    map_sircle(args, &mut bus_peripheral);
 
     Vm {
         bus_peripheral: RefCell::new(bus_peripheral),
-        vsync_frequency,
     }
 }
 
@@ -328,7 +327,7 @@ fn read_image(path: &PathBuf) -> Vec<u8> {
 }
 
 /// SIRCLE's address map (see `sirc_vm::machine`), with what the command line asks for in it.
-fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
+fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) {
     let region = args.region;
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
@@ -352,22 +351,15 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
         });
     }
     #[cfg(feature = "video")]
-    let vsync_frequency = if args.enable_video {
+    if args.enable_video {
         let window = sirc_vm::minifb_frontend::MiniFbFrontend::open(
             "SIRC - Video Device",
             WIDTH_PIXELS as usize,
             HEIGHT_PIXELS as usize,
         )
         .expect("the window could not be opened");
-        let video_device = new_video_device(region, Box::new(window));
-        let vsync_frequency = video_device.vsync_frequency;
-        machine.video = Some(Box::new(video_device));
-        vsync_frequency
-    } else {
-        60f64
-    };
-    #[cfg(not(feature = "video"))]
-    let vsync_frequency = 60f64;
+        machine.video = Some(Box::new(new_video_device(region, Box::new(window))));
+    }
 
     // Check the file options against the RAM there will be, before anything is mapped.
     let preloads: Vec<(&SegmentFileArg, Vec<u8>)> = args
@@ -398,7 +390,6 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     for (file, bytes) in &preloads {
         bus_peripheral.load_binary_data_into_segment(&file.label, bytes);
     }
-    vsync_frequency
 }
 
 #[cfg(test)]
