@@ -44,6 +44,8 @@ const DEBUG_WORDS: u32 = 0xF;
 const ADDRESS_SPACE_END: u32 = 0x0100_0000;
 /// Where the old video device is, until SIRCADA replaces it.
 pub const VIDEO_ADDRESS: u32 = VIDEO_REGION << 21;
+/// The video device's segment is all 64K words of its offset, the last word of video memory included.
+pub const VIDEO_WORDS: u32 = 0x1_0000;
 
 /// Extra plain RAM for programs that need more than the 128 KB of working memory, which a real
 /// console does not have. It can only go in region 7.
@@ -109,6 +111,9 @@ impl Sircle {
         }
         // Every range here is half open: `size` words from `address`, as `map_segment` checks.
         let mut ranges: Vec<(&str, u32, u32)> = Vec::new();
+        if self.video.is_some() {
+            ranges.push((VIDEO, VIDEO_ADDRESS, VIDEO_WORDS));
+        }
         if self.terminal.is_some() {
             ranges.push((TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS));
         }
@@ -221,7 +226,7 @@ impl Sircle {
         );
 
         if let Some(video) = self.video {
-            bus.map_segment(VIDEO, VIDEO_ADDRESS, 0xFFFF, true, video);
+            bus.map_segment(VIDEO, VIDEO_ADDRESS, VIDEO_WORDS, true, video);
         }
         if let Some(terminal) = self.terminal {
             bus.map_segment(TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS, true, terminal);
