@@ -422,6 +422,51 @@ fn a_region_answers_in_all_32_of_its_segments() {
 }
 
 #[test]
+fn a_device_smaller_than_a_segment_repeats_inside_it() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region_of_words(
+        "small",
+        5,
+        true,
+        0x1000,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+    mem.write_address(0x00A0_0010, 0xBEEF);
+    // The device repeats every 0x1000 words, through the segment and through the region.
+    for address in [0x00A0_1010, 0x00A0_F010, 0x00A1_0010, 0x00BF_F010] {
+        assert_eq!(mem.read_address(address), 0xBEEF, "{address:#08x}");
+    }
+    assert_eq!(mem.read_address(0x00A0_0011), 0);
+    assert_eq!(mem.read_address(0x00A0_0FFF), 0);
+}
+
+#[test]
+#[should_panic(expected = "power of two")]
+fn a_device_in_a_region_has_a_power_of_two_words() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region_of_words(
+        "odd",
+        2,
+        true,
+        0x3000,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+}
+
+#[test]
+#[should_panic(expected = "power of two")]
+fn a_device_cannot_be_larger_than_its_region() {
+    let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
+    mem.map_region_of_words(
+        "big",
+        2,
+        true,
+        0x40_0000,
+        Box::new(new_stub_memory_mapped_device()),
+    );
+}
+
+#[test]
 fn each_region_selects_its_own_device() {
     let mut mem = new_bus_peripheral(Box::new(new_stub_device()));
     for region in 0..8 {

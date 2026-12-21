@@ -169,16 +169,82 @@ fn extra_ram_can_only_go_in_region_7() {
     assert_eq!(bus.read_address(SIMULATOR_BASE + 0x2_0001), 0x1234);
 }
 
+/// The cartridge is 2M words. `last_word` is what its last word holds.
+fn full_cartridge(last_word: u16) -> Vec<u8> {
+    let mut cartridge = vec![0_u8; 0x40_0000];
+    cartridge[0x3F_FFFE..].copy_from_slice(&last_word.to_be_bytes());
+    cartridge
+}
+
 #[test]
-fn an_image_larger_than_a_segment_is_refused() {
+fn an_image_larger_than_the_cartridge_is_refused() {
     let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
     let error = Sircle {
-        cartridge: Some(vec![0; 0x2_0002]),
+        cartridge: Some(vec![0; 0x40_0002]),
         ..Sircle::default()
     }
     .map_onto(&mut bus)
     .unwrap_err();
     assert!(error.contains(CARTRIDGE), "{error}");
+}
+
+#[test]
+fn the_system_rom_is_still_one_segment() {
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    let error = Sircle {
+        rom: Some(vec![0; 0x2_0002]),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap_err();
+    assert!(error.contains("SYSTEM_ROM"), "{error}");
+}
+
+#[test]
+fn a_cartridge_fills_its_region_and_does_not_repeat() {
+    let mut bus = new_bus_peripheral(Box::new(new_cpu_peripheral()));
+    let mut cartridge = full_cartridge(0xCAFE);
+    // The first word of each segment of the region holds the number of the segment.
+    for segment in 0..32_usize {
+        cartridge[segment * 0x2_0000..segment * 0x2_0000 + 2]
+            .copy_from_slice(&(segment as u16 + 1).to_be_bytes());
+    }
+    Sircle {
+        cartridge: Some(cartridge),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    for segment in 0..32_u32 {
+        assert_eq!(
+            bus.read_address(CARTRIDGE_BASE + (segment << 16)),
+            segment as u16 + 1,
+            "segment {segment}"
+        );
+    }
+    assert_eq!(bus.read_address(CARTRIDGE_BASE + 0x1F_FFFF), 0xCAFE);
+    // Nothing in the next region's first word came from the cartridge.
+    assert_eq!(bus.read_address(CARTRIDGE_BASE + 0x1F_FFFE), 0);
+}
+
+#[test]
+fn a_cartridge_can_boot_into_code_beyond_its_first_segment() {
+    // The same program as `booting_cartridge`, placed in segment 0x12 of the region.
+    let code_at = 0x12_0000 + CODE as usize;
+    let mut cartridge = vec![0_u8; 0x25_0000];
+    let small = booting_cartridge();
+    cartridge[0..2].copy_from_slice(&(((CARTRIDGE_BASE >> 16) + 0x12) as u16).to_be_bytes());
+    cartridge[2..4].copy_from_slice(&(CODE as u16).to_be_bytes());
+    cartridge[code_at * 2..code_at * 2 + 8]
+        .copy_from_slice(&small[CODE as usize * 2..CODE as usize * 2 + 8]);
+    let mut bus = machine_bus(Sircle {
+        rom: Some(vec![0; 0x100]),
+        cartridge: Some(cartridge),
+        ..Sircle::default()
+    });
+    run(&mut bus, 100);
+    assert!(!bus.boot_overlay_active());
+    assert_eq!(bus.read_address(0x205), 0xBEEF);
 }
 
 #[test]

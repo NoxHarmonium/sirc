@@ -25,6 +25,8 @@ const REGION_SHIFT: u32 = 21;
 /// A segment is 65,536 words, A0 to A15. A device sees nothing above them, so its segment repeats
 /// through the 32 segments of its region.
 const SEGMENT_WORDS: u32 = 0x1_0000;
+/// The words in a whole region, A0 to A20.
+pub const REGION_WORDS: u32 = 1 << REGION_SHIFT;
 
 /// The address of the first word of a region.
 #[must_use]
@@ -61,8 +63,9 @@ pub struct Segment {
     pub address: u32,
     pub size: u32,
     pub writable: bool,
-    /// For a device mapped with `map_region`, the region that selects it. Its `address` and `size`
-    /// are then those of the first segment of the region, and it answers every segment of it.
+    /// For a device mapped with `map_region`, the region that selects it. Its `address` is then
+    /// that of the first word of the region, its `size` is the words the device has (a power of
+    /// two), and the device repeats through the region every `size` words.
     region: Option<usize>,
     device: Box<dyn MemoryMappedDevice>,
     /// The device has been run for every cycle before this one.
@@ -95,7 +98,8 @@ impl Segment {
     }
 
     /// How many words a binary may be loaded into the segment. A segment mapped with `map_segment`
-    /// has always taken `size + 1` (its `size` is the last offset), a region takes its whole 65,536.
+    /// has always taken `size + 1` (its `size` is the last offset), a region takes the words of its
+    /// device.
     fn load_capacity_words(&self) -> u32 {
         if self.region.is_some() {
             self.size
@@ -107,7 +111,7 @@ impl Segment {
     /// The word offset in the device that `address` selects.
     fn offset_of(&self, address: u32) -> u32 {
         if self.region.is_some() {
-            address & (SEGMENT_WORDS - 1)
+            address & (self.size - 1)
         } else {
             address - (self.address & ADDRESS_MASK)
         }
@@ -297,6 +301,29 @@ impl BusPeripheral {
         writable: bool,
         device: Box<dyn MemoryMappedDevice>,
     ) {
+        self.map_region_of_words(label, region, writable, SEGMENT_WORDS, device);
+    }
+
+    /// Maps a device that has `words` words to a whole region. The device sees the address bits
+    /// below `words`, and repeats through the region as many times as it fits. A device of
+    /// `REGION_WORDS` fills the region and does not repeat, like a cartridge that is wired to all
+    /// the address lines (system manual, The Bus and the Address Map).
+    ///
+    /// # Panics
+    /// Will panic for the reasons `map_region` does, or if `words` is not a power of two no larger
+    /// than a region.
+    pub fn map_region_of_words(
+        &mut self,
+        label: &str,
+        region: usize,
+        writable: bool,
+        words: u32,
+        device: Box<dyn MemoryMappedDevice>,
+    ) {
+        assert!(
+            words.is_power_of_two() && words <= REGION_WORDS,
+            "A device in a region has a power of two words, up to {REGION_WORDS}, not {words}"
+        );
         assert!(region < REGION_COUNT, "There is no region {region}");
         assert!(
             self.regions[region].is_none(),
@@ -312,7 +339,7 @@ impl BusPeripheral {
             "Region {region} overlaps a segment that is already mapped"
         );
         self.regions[region] = Some(self.segments.len());
-        self.push_segment(label, first, SEGMENT_WORDS, writable, Some(region), device);
+        self.push_segment(label, first, words, writable, Some(region), device);
     }
 
     pub fn map_segment(

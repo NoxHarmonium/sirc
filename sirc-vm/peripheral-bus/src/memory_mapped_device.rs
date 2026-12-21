@@ -17,6 +17,11 @@ pub trait MemoryMapped {
 
 #[allow(clippy::cast_possible_truncation)]
 pub trait MemoryMappedDevice: MemoryMapped + Device {
+    /// The address lines the device is wired to: the word it sees is `address & address_mask()`.
+    /// A device with more than 64K words overrides this, so it is not repeated every segment.
+    fn address_mask(&self) -> u32 {
+        ADDRESS_MASK
+    }
     /// Shortcut to get data out of the device fast for testing/debugging
     /// Does not represent anything in hardware
     fn read_raw_bytes(&self, limit: u32) -> Vec<u8> {
@@ -42,7 +47,7 @@ pub trait MemoryMappedDevice: MemoryMapped + Device {
 
     fn perform_bus_io(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         if selected && bus_assertions.bus_access_strobe {
-            let address = bus_assertions.address & ADDRESS_MASK;
+            let address = bus_assertions.address & self.address_mask();
             match bus_assertions.op {
                 BusOperation::Read => BusAssertions {
                     data: self.read_address(address),
