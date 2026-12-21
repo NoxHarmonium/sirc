@@ -109,6 +109,14 @@ struct FetchRegisters {
     backgrounds: [BackgroundWindow; 4],
     /// Each background's scroll, sampled once at the start of the line, as (x, y).
     scroll: [(u16, u16); 4],
+    /// Each background's disable bit, sampled with the scroll (114 cycles into the line).
+    disabled: [bool; 4],
+    /// `MODE`, sampled at the first cycle of the line.
+    mode: u8,
+    /// The word of 2-bit tile data last read for each background, with the plane position it covers
+    /// (eight pixels) and the tilemap entry it was read for: the second group of four pixels in a word
+    /// reuses it instead of reading it again (SIRCADA manual, Mode 1: Fetch Schedule).
+    two_bit_words: [Option<(u32, u16, u16)>; 4],
 }
 
 /// An access to video memory in progress (SIRCADA manual, Memory Map, Access Rules). Whether it takes
@@ -209,12 +217,12 @@ fn pixel_of(word: TileLine, index: u32) -> u8 {
 /// Compositing). A pixel of value 0 is transparent, and a disabled background is all transparent.
 /// Background 4 is drawn in Mode 1 only.
 fn mux_group(fetch_registers: &FetchRegisters, ppu_registers: &PpuRegisters) -> [u8; 4] {
-    let config = &ppu_registers.base_config;
+    // Background 4 is drawn in Mode 1 only
     let drawn = [
-        config.b1_disable() == 0,
-        config.b2_disable() == 0,
-        config.b3_disable() == 0,
-        config.b4_disable() == 0 && config.mode() == 0,
+        !fetch_registers.disabled[0],
+        !fetch_registers.disabled[1],
+        !fetch_registers.disabled[2],
+        !fetch_registers.disabled[3] && fetch_registers.mode == 0,
     ];
     let mut pixels = [0; 4];
     for (i, pixel) in (0u32..).zip(pixels.iter_mut()) {
@@ -372,7 +380,7 @@ impl VideoDevice {
     /// The four pixels of tile data for `entry`, in the order they are drawn: a horizontally flipped
     /// tile's word is read mirrored and its pixels reversed. A background with 2-bit tiles reads a word
     /// of eight pixels and gives the four of the half that `group` is in, each with its value 0 to 3.
-    fn fetch_word(&self, index: usize, entry: TilemapEntry, group: u32) -> TileLine {
+    fn fetch_word(&mut self, index: usize, entry: TilemapEntry, group: u32) -> TileLine {
         let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
         let flip_horizontal = entry.flip_horizontal() == 1;
         let flip_vertical = entry.flip_vertical() == 1;
@@ -389,7 +397,17 @@ impl VideoDevice {
                 flip_horizontal,
                 flip_vertical,
             );
-            fetch::expand_two_bit_half(self.fetch_vram(address), half)
+            // One word covers eight pixels: the second group of four in it uses the word already read
+            let key = (x / 8, u16::from(entry));
+            let word = match self.vram_fetch_register.two_bit_words[index] {
+                Some((column, tilemap_entry, word)) if (column, tilemap_entry) == key => word,
+                _ => {
+                    let word = self.fetch_vram(address);
+                    self.vram_fetch_register.two_bit_words[index] = Some((key.0, key.1, word));
+                    word
+                }
+            };
+            fetch::expand_two_bit_half(word, half)
         } else {
             let address = fetch::tile_word_address(
                 tiles,
@@ -418,11 +436,19 @@ impl VideoDevice {
                 self.ppu_registers.scroll_y[index].scroll_amount(),
             );
         }
+        let config = &self.ppu_registers.base_config;
+        self.vram_fetch_register.disabled = [
+            config.b1_disable() == 1,
+            config.b2_disable() == 1,
+            config.b3_disable() == 1,
+            config.b4_disable() == 1,
+        ];
     }
 
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
     /// the line, so that the first group can be drawn at once.
     fn start_line_fetch(&mut self) {
+        self.vram_fetch_register.two_bit_words = [None; 4];
         for index in 0..4 {
             let entries = [self.fetch_entry(index, 0), self.fetch_entry(index, 1)];
             let words = [
@@ -518,6 +544,7 @@ impl VideoDevice {
         let registers = &mut self.ppu_registers;
         if self.line_clock == 0 {
             self.graphics_disable_at_line_start = registers.base_config.graphics_disable();
+            self.vram_fetch_register.mode = registers.base_config.mode();
             registers.vertical_line = self.line;
             let blanking = self.line >= HEIGHT_PIXELS;
             registers.status.set_vertical_blanking(u8::from(blanking));
@@ -1560,6 +1587,62 @@ mod tests {
         let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][..8];
         let expected = [0, 3, 2, 1, 0, 3, 2, 1].map(Layers::colour);
         assert_eq!(row, expected);
+    }
+
+    #[test]
+    fn a_background_disable_is_sampled_114_cycles_into_the_line() {
+        // (cycles into line 4 at which B1D is written, colour of line 4, colour of line 5)
+        for (written_at, line_4, line_5) in [(113, 17, 17), (120, 1, 17), (300, 1, 17)] {
+            let mut layers = Layers::new();
+            layers.device.write_address(0x0000, Layers::GD_CLEAR);
+            step_n(&mut layers.device, 4 * CYCLES_PER_LINE + written_at);
+            layers
+                .device
+                .write_address(0x0000, Layers::GD_CLEAR | Layers::B1D);
+            step_n(
+                &mut layers.device,
+                Region::Ntsc.cycles_per_frame() - 4 * CYCLES_PER_LINE - written_at,
+            );
+            let width = usize::from(WIDTH_PIXELS);
+            let pixel = |line: usize| layers.device.buffer[line * width];
+            assert_eq!(
+                pixel(4),
+                Layers::colour(line_4),
+                "line 4, written at {written_at}"
+            );
+            assert_eq!(
+                pixel(5),
+                Layers::colour(line_5),
+                "line 5, written at {written_at}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_second_group_of_a_two_bit_word_uses_the_word_read_for_the_first() {
+        let mut layers = Layers::new();
+        // Background 1, 2-bit tiles: tile 1 at the second column of the map is eight pixels of value 1
+        layers.device.write_address(0x0012, 0x0006);
+        for row in 0..8 {
+            layers
+                .device
+                .write_address(Layers::tiles(0) + 8 + row, 0b01_01_01_01_01_01_01_01);
+        }
+        layers.device.write_address(Layers::map(0) + 1, 1);
+        layers
+            .device
+            .write_address(0x0000, Layers::GD_CLEAR | 0x3000 | 0x0800);
+        // Its word is read at the end of group 0 and again, if it were, at the end of group 1: change it
+        // between, 140 cycles into line 4
+        let word = Layers::tiles(0) + 8 + 4;
+        step_n(&mut layers.device, 4 * CYCLES_PER_LINE + 140);
+        layers.device.write_address(word, 0b10_10_10_10_10_10_10_10);
+        step_n(
+            &mut layers.device,
+            Region::Ntsc.cycles_per_frame() - 4 * CYCLES_PER_LINE - 140,
+        );
+        let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][8..16];
+        assert_eq!(row, [Layers::colour(1); 8], "one word, one colour");
     }
 
     /// The columns of `row` that are lit, as a list of runs (first, last).
