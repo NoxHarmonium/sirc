@@ -32,6 +32,7 @@ use peripheral_bus::{
     device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 use std::any::Any;
+use std::collections::VecDeque;
 // Some reference:
 // https://www.raphnet.net/divers/retro_challenge_2019_03/qsnesdoc.html#Reg2115
 // https://martin.hinner.info/vga/pal.html#:~:text=PAL%20details&text=CCIR%2FPAL%20standard%20video%20signal,Thus%20field%20rate%20is%2050.
@@ -129,13 +130,49 @@ struct IsoLayer {
     plan: iso::Group,
     entries: [u16; 2],
     words: [u16; 2],
+    /// The palette offset of each cell, worked out when its tile data word was read.
+    offsets: [u8; 2],
 }
+
+/// One pixel of Mode 2's status layer: its value (0 is transparent), the palette offset it was fetched
+/// with, and whether its tile has priority.
+#[derive(Debug, Default, Clone, Copy)]
+struct StatusPixel {
+    value: u8,
+    palette_offset: u8,
+    priority: bool,
+}
+
+/// Mode 2's status layer, background 3 (SIRCADA manual, Mode 2: The Status Layer). It has no fetch slots
+/// of its own: it reads in the slots the isometric layers leave idle, into a queue of groups that the
+/// picture takes from the front, one a group.
+#[derive(Debug, Default)]
+struct StatusLayer {
+    /// Groups of four pixels fetched ahead of the picture, with the screen group each is for.
+    queue: VecDeque<(u32, [StatusPixel; 4])>,
+    /// The next screen group to fetch.
+    next_group: u32,
+    /// The tile column and tilemap entry last read, and for 2-bit tiles the word read for it.
+    entry: Option<(u32, u16)>,
+    word: Option<u16>,
+    /// The four pixels being drawn.
+    pixels: [StatusPixel; 4],
+}
+
+/// Groups the status layer's queue holds: what the worst case needs.
+const STATUS_QUEUE_DEPTH: usize = 4;
+/// The status layer is 256 pixels across, so 64 groups.
+const STATUS_GROUPS: u32 = 64;
+/// Reads that fill the queue before the picture: two tilemap entries and four words of tile data.
+const STATUS_PREFETCH_CYCLES: u16 = 6;
 
 #[derive(Debug, Default)]
 struct FetchRegisters {
     backgrounds: [BackgroundWindow; 4],
     /// Mode 2's backgrounds 1 and 2.
     iso: [IsoLayer; 2],
+    /// Mode 2's status layer.
+    status: StatusLayer,
     /// Each background's scroll, sampled once at the start of the line, as (x, y).
     scroll: [(u16, u16); 4],
     /// Each background's disable bit, sampled with the scroll (114 cycles into the line).
@@ -272,13 +309,13 @@ fn mux_group(
     sprites: &LineBuffer,
     x: u32,
 ) -> [Shaded; 4] {
-    // Background 4 is drawn in Mode 1 only. Mode 2 draws the two isometric backgrounds; its status
-    // layer (background 3) is not drawn yet.
+    // Background 4 is drawn in Mode 1 only. Mode 2 draws the two isometric backgrounds, and background 3
+    // as its status layer, which does not scroll.
     let isometric = fetch_registers.mode == 1;
     let drawn = [
         !fetch_registers.disabled[0],
         !fetch_registers.disabled[1],
-        !fetch_registers.disabled[2] && !isometric,
+        !fetch_registers.disabled[2],
         !fetch_registers.disabled[3] && fetch_registers.mode == 0,
     ];
     let mut pixels = [(0, 0); 4];
@@ -290,8 +327,12 @@ fn mux_group(
             let fine = u32::from(fetch_registers.scroll[background].0 % 4) + i;
             let half = (fine / 4) as usize;
             let entry = window.entries[half];
-            if *drawn && isometric {
-                // The priority bit is ignored in Mode 2: every pixel is in row 1
+            if *drawn && isometric && background == 2 {
+                let pixel = fetch_registers.status.pixels[i as usize];
+                entries[usize::from(!pixel.priority)][2] =
+                    palette_entry(pixel.palette_offset, pixel.value).map(|entry| (entry, 0));
+            } else if *drawn && isometric {
+                // The priority bit is ignored by the isometric backgrounds: every pixel is in row 1
                 let pixel = fetch_registers.iso[background].groups[half][(fine % 4) as usize];
                 entries[1][background] = palette_entry(pixel.palette_offset, pixel.value)
                     .map(|entry| (entry, pixel.shade));
@@ -563,7 +604,8 @@ impl VideoDevice {
         let plan = self.vram_fetch_register.iso[index].plan;
         let cell = usize::from(slot % 4 >= 2);
         if cell >= usize::from(plan.cell_count) {
-            // A group with one cell leaves the slots of cell B idle
+            // A group with one cell leaves the slots of cell B idle: the status layer can use them
+            self.status_slot(false);
             return;
         }
         if slot.is_multiple_of(2) {
@@ -581,10 +623,134 @@ impl VideoDevice {
             )
             .wrapping_add(plan.word);
             self.vram_fetch_register.iso[index].words[cell] = self.fetch_vram(address);
+            self.vram_fetch_register.iso[index].offsets[cell] = resolve_palette_addr(
+                TilemapEntry::from(entry).palette_select(),
+                self.ppu_registers.palette_config[index],
+            );
         }
         if slot % 4 == 3 || (slot % 4 == 1 && plan.cell_count == 1) {
             self.finish_iso_group(index);
         }
+    }
+
+    /// Reads for the status layer if the queue has room, in a slot the isometric layers left idle. One read
+    /// a call, but a group that needs no read (the second half of a word of 2-bit tiles) is queued too.
+    ///
+    /// Nothing is read in an idle slot when the layer is disabled, by the sample taken with the scroll.
+    /// The reads that fill the queue come before that sample, so they are made whether it is or not
+    /// (`prefetch`): the layer is then shown or not as the sample says.
+    fn status_slot(&mut self, prefetch: bool) {
+        if self.vram_fetch_register.mode != 1 || (!prefetch && self.vram_fetch_register.disabled[2])
+        {
+            return;
+        }
+        let palette_config = self.ppu_registers.palette_config[2];
+        let two_bit = palette_config.two_bit_tiles() == 1;
+        // The picture is not scrolled: tile row and the row in the tile are from the line
+        let line = u32::from(self.line);
+        let mut read = false;
+        while self.vram_fetch_register.status.queue.len() < STATUS_QUEUE_DEPTH
+            && self.vram_fetch_register.status.next_group < STATUS_GROUPS
+        {
+            let group = self.vram_fetch_register.status.next_group;
+            let column = group / 2;
+            let Some((_, entry)) = self
+                .vram_fetch_register
+                .status
+                .entry
+                .filter(|(at, _)| *at == column)
+            else {
+                if read {
+                    return;
+                }
+                read = true;
+                let address = self.ppu_registers.tilemap_addr[2]
+                    .wrapping_add(u16::try_from(32 * ((line / 8) % 32) + column).unwrap_or(0));
+                let entry = self.fetch_vram(address);
+                let status = &mut self.vram_fetch_register.status;
+                status.entry = Some((column, entry));
+                status.word = None;
+                continue;
+            };
+            let tile = TilemapEntry::from(entry);
+            let tiles = self.ppu_registers.tile_addr[2];
+            let row = (line % 8) as u16;
+            let word = if two_bit {
+                // One word of eight 2-bit pixels covers both groups of the tile's row
+                let cached = self.vram_fetch_register.status.word;
+                if let Some(word) = cached {
+                    word
+                } else {
+                    if read {
+                        return;
+                    }
+                    read = true;
+                    let word = self.fetch_vram(
+                        tiles
+                            .wrapping_add(tile.tile_index().wrapping_mul(8))
+                            .wrapping_add(row),
+                    );
+                    self.vram_fetch_register.status.word = Some(word);
+                    word
+                }
+            } else {
+                if read {
+                    return;
+                }
+                read = true;
+                self.fetch_vram(
+                    tiles
+                        .wrapping_add(tile.tile_index().wrapping_mul(16))
+                        .wrapping_add(2 * row + (group % 2) as u16),
+                )
+            };
+            let word = if two_bit {
+                fetch::expand_two_bit_half(word, group % 2)
+            } else {
+                word
+            };
+            let offset = resolve_palette_addr(tile.palette_select(), palette_config);
+            let line_word = TileLine::from(word);
+            let pixels = [0, 1, 2, 3].map(|k| StatusPixel {
+                value: pixel_of(line_word, k),
+                palette_offset: offset,
+                priority: tile.priority() == 1,
+            });
+            let status = &mut self.vram_fetch_register.status;
+            status.queue.push_back((group, pixels));
+            status.next_group += 1;
+        }
+    }
+
+    /// The back porch reads that fill the status layer's queue: six cycles ending just before the scroll
+    /// is sampled. The manual says only that this is in the back porch, before the first visible pixel.
+    fn status_back_porch_slot(&mut self) {
+        let end = self.line_preamble_clocks - SCROLL_SAMPLE_CLOCK_BEFORE_PICTURE;
+        let start = end - 2 * STATUS_PREFETCH_CYCLES;
+        if self.vram_fetch_register.mode != 1 || self.line_clock < start || self.line_clock >= end {
+            return;
+        }
+        if self.line_clock == start {
+            self.vram_fetch_register.status = StatusLayer::default();
+        }
+        self.status_slot(true);
+    }
+
+    /// The group of the status layer for screen group `group`, taken from the front of the queue: one the
+    /// queue has not got in time is transparent, as is one that was fetched too late.
+    fn take_status_group(&mut self, group: u32) {
+        let status = &mut self.vram_fetch_register.status;
+        while status.queue.front().is_some_and(|(at, _)| *at < group) {
+            status.queue.pop_front();
+        }
+        status.pixels = match status.queue.front() {
+            Some((at, pixels)) if *at == group => {
+                let pixels = *pixels;
+                status.queue.pop_front();
+                pixels
+            }
+            _ => [StatusPixel::default(); 4],
+        };
     }
 
     /// The back porch of a Mode 2 line (SIRCADA manual, Mode 2: Per-Line Sequence): from the cycle the
@@ -605,17 +771,13 @@ impl VideoDevice {
 
     /// Puts the group just read into the layer's window: pixel `k` is nibble `k` of its cell's word.
     fn finish_iso_group(&mut self, index: usize) {
-        let palette_config = self.ppu_registers.palette_config[index];
         let layer = &mut self.vram_fetch_register.iso[index];
         let mut pixels = [IsoPixel::default(); 4];
         for (k, pixel) in (0u32..).zip(pixels.iter_mut()) {
             let cell = usize::from(layer.plan.pixel_cell[k as usize]);
             *pixel = IsoPixel {
                 value: ((layer.words[cell] >> (12 - 4 * k)) & 0xF) as u8,
-                palette_offset: resolve_palette_addr(
-                    TilemapEntry::from(layer.entries[cell]).palette_select(),
-                    palette_config,
-                ),
+                palette_offset: layer.offsets[cell],
                 shade: entry_shade(TilemapEntry::from(layer.entries[cell])),
             };
         }
@@ -914,6 +1076,7 @@ impl Device for VideoDevice {
         if self.line_clock == SCROLL_SAMPLE_CLOCK {
             self.sample_scroll();
         }
+        self.status_back_porch_slot();
         self.iso_back_porch_slot();
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
@@ -978,6 +1141,9 @@ impl Device for VideoDevice {
                     if group == 0 {
                         // The back porch: fetch the first two groups
                         self.start_line_fetch();
+                    }
+                    if self.vram_fetch_register.mode == 1 {
+                        self.take_status_group(group);
                     }
                     // First slot of a group: the data fetched in the groups before it is combined into
                     // the four pixels of this one (it is pipelined: they are shown from the buffer)
@@ -2165,6 +2331,255 @@ mod tests {
             .map(|x| Layers::colour(if x < 8 { 5 } else { 21 }))
             .collect();
         assert_eq!(row, expected);
+    }
+
+    /// The status layer of the tests: a tilemap of five tiles at 0xC000, tiles at 0xD000 and palette
+    /// offset 32. The pixel of tile `n` at (`p`, `r`) has value `(n + p + 2 * r) % 15 + 1`, and the tile in
+    /// column `c` and row `r` of the map is `(c + 3 * r) % 5 + 1`.
+    fn status_value(x: usize, y: usize) -> u32 {
+        let tile = (x / 8 + 3 * (y / 8)) % 5 + 1;
+        u32::try_from((tile + x % 8 + 2 * (y % 8)) % 15 + 1).unwrap()
+    }
+
+    fn status_device(priority: bool, two_bit: bool) -> VideoDevice {
+        let mut device = iso_device(false, false);
+        for row in 0..32_u32 {
+            for column in 0..32_u32 {
+                let tile = (column + 3 * row) % 5 + 1;
+                let entry = u16::try_from(tile).unwrap() | if priority { 0x2000 } else { 0 };
+                device.write_address(0xC000 + 32 * row + column, entry);
+            }
+        }
+        for tile in 1..6_u32 {
+            for row in 0..8_u32 {
+                let value = |pixel: u32| (tile + pixel + 2 * row) % 15 + 1;
+                if two_bit {
+                    // Eight 2-bit pixels, values 1 to 3
+                    let word = (0..8).fold(0_u32, |word, pixel| word << 2 | (value(pixel) % 3 + 1));
+                    device.write_address(0xD000 + 8 * tile + row, u16::try_from(word).unwrap());
+                } else {
+                    for half in 0..2 {
+                        let word =
+                            (0..4).fold(0_u32, |word, pixel| word << 4 | value(4 * half + pixel));
+                        device.write_address(
+                            0xD000 + 16 * tile + 2 * row + half,
+                            u16::try_from(word).unwrap(),
+                        );
+                    }
+                }
+            }
+        }
+        device.write_address(0x0004, 0xC000);
+        device.write_address(0x0008, 0xD000);
+        device.write_address(0x0014, 32 << 8 | if two_bit { 0x0004 } else { 0x0002 });
+        device
+    }
+
+    /// Mode 2 with only the status layer on.
+    const STATUS_ONLY: u16 = 0x6F79;
+
+    fn expected_status(x: usize, y: usize, two_bit: bool) -> u32 {
+        let value = status_value(x, y);
+        Layers::colour(32 + if two_bit { value % 3 + 1 } else { value })
+    }
+
+    #[test]
+    fn the_status_layer_is_a_map_of_8_by_8_tiles_that_does_not_scroll() {
+        for two_bit in [false, true] {
+            let mut device = status_device(false, two_bit);
+            // The scroll registers of background 3 are ignored
+            device.write_address(0x000C, 77);
+            device.write_address(0x0010, 55);
+            device.write_address(0x0000, STATUS_ONLY);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in 1..usize::from(HEIGHT_PIXELS) {
+                for x in 0..usize::from(WIDTH_PIXELS) {
+                    assert_eq!(
+                        device.buffer[y * usize::from(WIDTH_PIXELS) + x],
+                        expected_status(x, y, two_bit),
+                        "pixel ({x}, {y}), two bit {two_bit}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_layer_is_behind_the_isometric_layers_unless_its_tile_has_priority() {
+        for priority in [false, true] {
+            let mut device = status_device(priority, false);
+            let geometry = crate::iso::map_geometry(false, false);
+            // Background 1 is value 5 in the left half of the screen and transparent in the right
+            load_iso_layer(
+                &mut device,
+                0,
+                geometry,
+                (0, 0),
+                0,
+                0x8000,
+                0x9000,
+                &|x, _| if x < 128 { 5 } else { 0 },
+            );
+            device.write_address(0x0000, 0x6F79 & !0x4000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for (x, y) in [(10, 10), (100, 100), (200, 50), (250, 200)] {
+                let expected = if x < 128 && !priority {
+                    Layers::colour(5)
+                } else {
+                    expected_status(x, y, false)
+                };
+                assert_eq!(
+                    device.buffer[y * usize::from(WIDTH_PIXELS) + x],
+                    expected,
+                    "({x}, {y}), priority {priority}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_layer_is_whole_for_any_scrolls_of_the_isometric_layers_that_use_the_slots() {
+        // Both isometric layers are busy, and the status layer is in front of them: any group it was late
+        // with would show the ground, not its own tile
+        let geometry = crate::iso::map_geometry(false, false);
+        let art = |x: i32, y: i32| u8::try_from((x * 3 + y * 5 + (x ^ y)) & 0xF).unwrap() | 1;
+        for (scroll_1, scroll_2) in [
+            (0, 0),
+            (1, 2),
+            (2, 1),
+            (3, 3),
+            (5, 9),
+            (11, 6),
+            (13, 13),
+            (30, 17),
+        ] {
+            let mut device = status_device(true, false);
+            load_iso_layer(
+                &mut device,
+                0,
+                geometry,
+                (scroll_1, 0),
+                0,
+                0x8000,
+                0x9000,
+                &art,
+            );
+            load_iso_layer(
+                &mut device,
+                1,
+                geometry,
+                (scroll_2, 3),
+                16,
+                0xF000,
+                0xF400,
+                &art,
+            );
+            device.write_address(0x0000, 0x0F79 & !0x0700 | 0x0700);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in 1..usize::from(HEIGHT_PIXELS) {
+                for x in 0..usize::from(WIDTH_PIXELS) {
+                    assert_eq!(
+                        device.buffer[y * usize::from(WIDTH_PIXELS) + x],
+                        expected_status(x, y, false),
+                        "pixel ({x}, {y}), scrolls {scroll_1} and {scroll_2}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_write_to_b3d_takes_effect_on_the_next_line() {
+        let mut device = status_device(false, false);
+        device.write_address(0x0000, STATUS_ONLY);
+        // Part way along line 1, after its status queue was started
+        step_n(&mut device, 682 + 300);
+        device.write_address(0x0000, STATUS_ONLY | 0x1000);
+        // To the end of line 2's picture
+        step_n(&mut device, 1100);
+        for x in 0..usize::from(WIDTH_PIXELS) {
+            assert_eq!(
+                device.buffer[usize::from(WIDTH_PIXELS) + x],
+                expected_status(x, 1, false),
+                "line 1, column {x}"
+            );
+            assert_eq!(
+                device.buffer[2 * usize::from(WIDTH_PIXELS) + x],
+                Layers::colour(0),
+                "line 2, column {x}"
+            );
+        }
+    }
+
+    #[test]
+    fn b3d_is_sampled_at_clock_228_with_the_scroll_and_the_status_queue_is_filled_regardless() {
+        // A write is made before the poll at this clock of line 1, and the picture of line 1 is checked.
+        // The sample is taken at the poll at clock 228, so a write at 222 is in time and one at 230 is not.
+        for (write_at, disabled_before, disabled_after, shown) in [
+            (222, false, true, false),
+            (230, false, true, true),
+            (222, true, false, true),
+            (230, true, false, false),
+        ] {
+            let mut device = status_device(false, false);
+            let config = |disabled: bool| STATUS_ONLY | if disabled { 0x1000 } else { 0 };
+            device.write_address(0x0000, config(disabled_before));
+            step_n(&mut device, 682 + write_at / 2);
+            device.write_address(0x0000, config(disabled_after));
+            step_n(&mut device, 682);
+            for x in 0..usize::from(WIDTH_PIXELS) {
+                let expected = if shown {
+                    expected_status(x, 1, false)
+                } else {
+                    Layers::colour(0)
+                };
+                assert_eq!(
+                    device.buffer[usize::from(WIDTH_PIXELS) + x],
+                    expected,
+                    "write at {write_at}, {disabled_before} to {disabled_after}, column {x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_of_two_cells_has_the_palette_offset_of_each_cells_fetch() {
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0x9000,
+            &|_, _| 5,
+        );
+        device.write_address(0x0000, MODE_2 | 0x2000);
+        // The first group on line 1 that has a second cell, from the third, which is the first read in
+        // a visible slot (the picture's group G is read during group G - 2)
+        let line = 1;
+        let (target, plan) = (2..60)
+            .map(|group| (group, crate::iso::group_at(geometry, 4 * group, line)))
+            .find(|(_, plan)| plan.cell_count == 2)
+            .unwrap();
+        // The slots of group G start 2 clocks into it: B1's tile word for cell A is slot 1, and for cell
+        // B slot 3. Write between them, once the poll at 4 clocks has been made.
+        let group = u16::try_from(target - 2).unwrap();
+        let clock = 260 + 16 * group + 6;
+        step_n(&mut device, 682 + u32::from(clock / 2));
+        device.write_address(0x0012, 16 << 8 | 0x0002);
+        step_n(&mut device, 682);
+        for k in 0..4 {
+            let x = 4 * target + k;
+            let from_cell_a = plan.pixel_cell[usize::try_from(k).unwrap()] == 0;
+            assert_eq!(
+                drawn_pixel(&device, x, line),
+                Layers::colour(if from_cell_a { 5 } else { 21 }),
+                "pixel {x}"
+            );
+        }
     }
 
     #[test]
