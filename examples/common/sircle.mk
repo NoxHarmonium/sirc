@@ -20,8 +20,9 @@ rom.bin: rom.o
 boot.o: ../common/boot.sasm
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/boot.sasm --output-file boot.o
 
-$(NAME).o: $(NAME).sasm
-	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $(NAME).sasm --output-file $(NAME).o
+# The program's own source files, including any listed in EXTRA_OBJECTS
+%.o: %.sasm
+	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 $(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $(NAME).bin $(NAME).o $(EXTRA_OBJECTS) boot.o

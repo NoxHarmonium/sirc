@@ -2,14 +2,14 @@
 ; This test suite systematically exercises the SIRC-1 CPU instruction set
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0000
-.EQU $SCRATCH_SEGMENT               #0x0001
-.EQU $TEST_RUNNER_STORAGE           #0x0002
-.EQU $STACK                         #0x0003
+.EQU $PROGRAM_SEGMENT               #0x0040
+.EQU $SCRATCH_SEGMENT               #0x00E2
+.EQU $TEST_RUNNER_STORAGE           #0x00E3
+.EQU $STACK                         #0x00E4
 
 ;; Devices
 ; Serial
-.EQU $SERIAL_DEVICE_SEGMENT         #0x000A
+.EQU $SERIAL_DEVICE_SEGMENT         #0x00E0
 
 ;; Constants
 .EQU $TEST_RESULT_BASE_OFFSET       #0x000F
@@ -23,7 +23,7 @@
 
 ; Exception vector table
 .ORG 0x0000
-.DQ @main
+.DQ @boot
 
 ; Serial interrupt (p3)
 .ORG 0x0080
@@ -968,7 +968,7 @@
 
 ; Stop the simulator
     ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
-    MOVI[N] ah, #0x000B
+    MOVI[N] ah, #0x00E1
     MOVI[N] al, #0x0007
     MOVI[N] ll, #1     ; request data; the address is in a, not l
     STOR (a), ll      ; memory[a] = 1; keep the checked GPR results intact
