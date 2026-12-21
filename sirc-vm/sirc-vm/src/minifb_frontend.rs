@@ -26,14 +26,19 @@ impl MiniFbFrontend {
 impl Frontend for MiniFbFrontend {
     fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), FrontendError> {
         self.window
-            .update_with_buffer(frame.pixels, frame.width, frame.height)
+            .update_with_buffer(frame.pixels(), frame.width(), frame.height())
             .map_err(|error| FrontendError(error.to_string()))
     }
 
     // There is no audio output yet (E5.8).
     fn push_audio(&mut self, _samples: &[StereoSample]) {}
 
+    // minifb only learns that the window was closed when it handles events, which `update` does. So
+    // a poll handles them, and a host that is paused still sees a close. (Between polls and frames,
+    // `is_open` is minifb's last answer.) Its own frame limiter runs on each `update`, so a poll can
+    // wait for it.
     fn poll_input(&mut self) -> InputState {
+        self.window.update();
         InputState {
             quit_requested: !self.window.is_open(),
         }

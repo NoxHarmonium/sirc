@@ -12,30 +12,45 @@
 use std::fmt;
 
 /// A finished picture: `width * height` pixels, a row after the row above it, each `0x00RRGGBB`.
+///
+/// The size and the pixels cannot disagree: the only way to make one is `Frame::new`, which checks.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame<'a> {
-    pub pixels: &'a [u32],
-    pub width: usize,
-    pub height: usize,
+    pixels: &'a [u32],
+    width: usize,
+    height: usize,
 }
 
 impl<'a> Frame<'a> {
-    /// # Panics
-    /// Will panic if `pixels` is not `width * height` long.
-    #[must_use]
-    pub fn new(pixels: &'a [u32], width: usize, height: usize) -> Self {
-        assert_eq!(
-            pixels.len(),
-            width * height,
-            "a {width}x{height} frame has {} pixels, not {}",
-            width * height,
-            pixels.len()
-        );
-        Self {
+    /// # Errors
+    /// Fails if `pixels` is not `width * height` long (or `width * height` is too big to be).
+    pub fn new(pixels: &'a [u32], width: usize, height: usize) -> Result<Self, FrontendError> {
+        if width.checked_mul(height) != Some(pixels.len()) {
+            return Err(FrontendError(format!(
+                "a {width}x{height} frame cannot have {} pixels",
+                pixels.len()
+            )));
+        }
+        Ok(Self {
             pixels,
             width,
             height,
-        }
+        })
+    }
+
+    #[must_use]
+    pub const fn pixels(&self) -> &'a [u32] {
+        self.pixels
+    }
+
+    #[must_use]
+    pub const fn width(&self) -> usize {
+        self.width
+    }
+
+    #[must_use]
+    pub const fn height(&self) -> usize {
+        self.height
     }
 }
 
@@ -79,10 +94,13 @@ pub trait Frontend: fmt::Debug {
     /// Queues samples for playback, in order, at the console's sample rate.
     fn push_audio(&mut self, samples: &[StereoSample]);
 
-    /// Reads the controls.
+    /// Reads the controls. This is when the frontend takes in what the host has told it (a key, a
+    /// closed window), so the state returned is as fresh as the call, whether or not frames are being
+    /// shown. A host that is paused calls it to find out whether to stop.
     fn poll_input(&mut self) -> InputState;
 
-    /// Whether the frontend can still show frames. A closed window cannot.
+    /// Whether the frontend can still show frames. A closed window cannot. This is as of the last
+    /// `present_frame` or `poll_input`: it does not take in new events.
     fn is_open(&self) -> bool {
         true
     }
@@ -139,9 +157,9 @@ impl Frontend for HeadlessFrontend {
         // Reuse the last frame's allocation: a test can run for thousands of frames.
         let (pixels, width, height) = self.last_frame.get_or_insert_with(Default::default);
         pixels.clear();
-        pixels.extend_from_slice(frame.pixels);
-        *width = frame.width;
-        *height = frame.height;
+        pixels.extend_from_slice(frame.pixels());
+        *width = frame.width();
+        *height = frame.height();
         Ok(())
     }
 
@@ -165,9 +183,13 @@ mod tests {
         assert!(frontend.last_frame().is_none());
 
         let first = [1_u32, 2, 3, 4, 5, 6];
-        frontend.present_frame(Frame::new(&first, 3, 2)).unwrap();
+        frontend
+            .present_frame(Frame::new(&first, 3, 2).unwrap())
+            .unwrap();
         let second = [9_u32, 8, 7, 6];
-        frontend.present_frame(Frame::new(&second, 2, 2)).unwrap();
+        frontend
+            .present_frame(Frame::new(&second, 2, 2).unwrap())
+            .unwrap();
 
         assert_eq!(frontend.frames_presented(), 2);
         assert_eq!(frontend.last_frame(), Some((&second[..], 2, 2)));
@@ -189,8 +211,23 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a 3x2 frame has 6 pixels, not 5")]
     fn a_frame_must_be_as_big_as_it_says() {
-        let _ = Frame::new(&[0; 5], 3, 2);
+        assert!(Frame::new(&[0; 5], 3, 2).is_err());
+        assert!(Frame::new(&[0; 7], 3, 2).is_err());
+        let frame = Frame::new(&[0; 6], 3, 2).unwrap();
+        assert_eq!(
+            (frame.width(), frame.height(), frame.pixels().len()),
+            (3, 2, 6)
+        );
+    }
+
+    #[test]
+    fn a_frame_whose_size_overflows_is_refused_not_wrapped() {
+        // 2^32 * 2^32 wraps to 0 in a u64, which an empty buffer would otherwise match.
+        let huge = 1_usize << (usize::BITS / 2);
+        assert!(Frame::new(&[], huge, huge).is_err());
+        assert!(Frame::new(&[], usize::MAX, 2).is_err());
+        // An empty frame is fine.
+        assert!(Frame::new(&[], 0, 5).is_ok());
     }
 }

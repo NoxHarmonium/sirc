@@ -482,11 +482,10 @@ impl Device for VideoDevice {
             if self.frontend.is_open() {
                 // We unwrap here as we want this code to exit if it fails. Real applications may want to handle this in a different way
                 self.frontend
-                    .present_frame(Frame::new(
-                        &self.buffer,
-                        WIDTH_PIXELS as usize,
-                        HEIGHT_PIXELS as usize,
-                    ))
+                    .present_frame(
+                        Frame::new(&self.buffer, WIDTH_PIXELS as usize, HEIGHT_PIXELS as usize)
+                            .unwrap(),
+                    )
                     .unwrap();
             }
         }
@@ -693,10 +692,11 @@ mod tests {
 
     impl Frontend for Recorder {
         fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), frontend::FrontendError> {
-            self.seen
-                .borrow_mut()
-                .frames
-                .push((frame.width, frame.height, frame.pixels.len()));
+            self.seen.borrow_mut().frames.push((
+                frame.width(),
+                frame.height(),
+                frame.pixels().len(),
+            ));
             Ok(())
         }
         fn push_audio(&mut self, _: &[frontend::StereoSample]) {}
