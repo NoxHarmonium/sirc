@@ -11,7 +11,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
 };
-use sirc_vm::machine::{ExtraRam, Sircle, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE};
+use sirc_vm::machine::{ExtraRam, Sircle, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, VIDEO_ADDRESS};
 
 const CARTRIDGE_BASE: u32 = 2 << 21;
 const ROM_BASE: u32 = 1 << 21;
@@ -455,4 +455,63 @@ fn a_file_for_a_ram_segment_must_name_one_and_fit_in_it() {
         error.contains("small, ") || error.contains("WORKING_MEMORY"),
         "{error}"
     );
+}
+
+#[test]
+fn the_video_segment_answers_every_word_of_its_offset_and_nothing_beyond() {
+    use peripheral_bus::{
+        device::{BusOperation, Device},
+        memory_mapped_device::{MemoryMapped, MemoryMappedDevice},
+    };
+    use std::{any::Any, cell::Cell, rc::Rc};
+
+    struct Pins(Rc<Cell<BusAssertions>>);
+    impl Device for Pins {
+        fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+            self.0.get()
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+    // Stands in for the video device: it accepts every offset a 16 bit address can make
+    struct Video;
+    impl MemoryMapped for Video {
+        fn read_address(&self, _: u32) -> u16 {
+            0
+        }
+        fn write_address(&mut self, _: u32, _: u16) {}
+    }
+    impl Device for Video {
+        fn poll(&mut self, _: BusAssertions, selected: bool) -> BusAssertions {
+            BusAssertions {
+                device_was_activated: selected,
+                ..BusAssertions::default()
+            }
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+    impl MemoryMappedDevice for Video {}
+
+    let pins = Rc::new(Cell::new(BusAssertions::default()));
+    let mut bus = new_bus_peripheral(Box::new(Pins(pins.clone())));
+    Sircle {
+        rom: Some(vec![0; 2]),
+        video: Some(Box::new(Video)),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    for (offset, answers) in [(0, true), (0x8000, true), (0xFFFF, true), (0x1_0000, false)] {
+        pins.set(BusAssertions {
+            address: VIDEO_ADDRESS + offset,
+            op: BusOperation::Read,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        });
+        let response = bus.poll_all(BusAssertions::default());
+        assert_eq!(response.bus_error, !answers, "offset {offset:#x}");
+    }
 }
