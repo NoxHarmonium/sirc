@@ -8,5 +8,5 @@ description = "A desktop window for the simulator's frontend: winit for the wind
 frontend = { path = "../frontend" }
 winit = "0.30"
 pixels = "0.17"
-pollster = "0.4"
+pollster = "1.0"
 log = "0.4.21"
