@@ -15,8 +15,12 @@ on:
 
 # A new push to a PR cancels the run it supersedes. Every other run gets its own group, so runs on main
 # and merge queue branches are never cancelled and each keeps its result.
+#
+# An edit to a pull request (its description, say) starts a run whose jobs are all skipped. It has a group
+# of its own so that it cannot cancel a build that a push has just started; otherwise the commit is left
+# with a skipped run and no build.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'edited' && 'edited' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
