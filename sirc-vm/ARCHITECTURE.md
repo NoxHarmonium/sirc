@@ -13,7 +13,8 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
 | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
-| `device-video` | lib | The current video device (SIRCADA precursor), uses `minifb` for the window |
+| `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`) and a `HeadlessFrontend`. No dependencies |
+| `device-video` | lib | The current video device (SIRCADA precursor). Hands each frame to a `Frontend` |
 | `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
 | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
@@ -25,7 +26,7 @@ Devices depend on the bus only. `sirc-vm` depends on everything. `toolchain` dep
 (for instruction encodings) and `sirc-vm`.
 
 Direction: new crates for the audio device (`device-audio`), `sirc-umf` and `erence` (from the
-`claude/sircas-sfx-players` branch), a host `Frontend` crate, and a window-free core crate that builds for wasm32.
+`claude/sircas-sfx-players` branch), and a window-free core crate that builds for wasm32.
 
 ## The simulation model
 
@@ -138,8 +139,9 @@ interrupt, or an aborted vector fetch.
 
 ### Video (current)
 
-`device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and writes to a
-`minifb` window through a small `Window` trait (so tests use `MockWindow`). `tile_data.rs` and `types.rs` define
+`device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
+frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `sirc_vm` binary's `minifb_frontend` is the window for
+`--enable-video` until the windowed backend, E4.3). `tile_data.rs` and `types.rs` define
 formats with `modular-bitfield`. Tests use `insta` snapshots with PNGs. It follows the older design and does not
 match the SIRCADA manual (see the manual's `STATUS.md`). Reference code for sprites and isometric mode exists on
 the branch `claude/video-chip-reference-impl`.
@@ -180,7 +182,8 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
    wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
-   (winit, pixels, cpal and gilrs), with a headless implementation for tests. `minifb` and `spin_sleep` go.
+   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); `minifb` and `spin_sleep` go
+   with the windowed backend (E4.3).
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
 5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
    compile for `wasm32-unknown-unknown`. `spin_sleep` is on the way out.

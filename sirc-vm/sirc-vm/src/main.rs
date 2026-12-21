@@ -33,7 +33,7 @@ use peripheral_cpu::{
 use sirc_vm::machine::{ExtraRam, Sircle};
 
 #[cfg(feature = "video")]
-use device_video::new_video_device;
+use device_video::{new_video_device, HEIGHT_PIXELS, WIDTH_PIXELS};
 
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
     let format_error = || {
@@ -353,7 +353,13 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     }
     #[cfg(feature = "video")]
     let vsync_frequency = if args.enable_video {
-        let video_device = new_video_device(region);
+        let window = sirc_vm::minifb_frontend::MiniFbFrontend::open(
+            "SIRC - Video Device",
+            WIDTH_PIXELS as usize,
+            HEIGHT_PIXELS as usize,
+        )
+        .expect("the window could not be opened");
+        let video_device = new_video_device(region, Box::new(window));
         let vsync_frequency = video_device.vsync_frequency;
         machine.video = Some(Box::new(video_device));
         vsync_frequency

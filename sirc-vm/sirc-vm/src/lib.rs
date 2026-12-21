@@ -16,6 +16,8 @@
 pub mod debug_adapter;
 mod debugger;
 pub mod machine;
+#[cfg(feature = "video")]
+pub mod minifb_frontend;
 pub mod utils;
 
 use std::{

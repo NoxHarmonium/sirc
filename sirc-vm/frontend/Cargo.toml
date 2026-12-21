@@ -1,0 +1,7 @@
+[package]
+name = "frontend"
+version = "0.1.0"
+edition = "2021"
+description = "What the simulator needs from a host: somewhere to show frames, play audio and read input"
+
+[dependencies]
