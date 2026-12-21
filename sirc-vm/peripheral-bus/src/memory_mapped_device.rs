@@ -17,6 +17,11 @@ pub trait MemoryMapped {
 
 #[allow(clippy::cast_possible_truncation)]
 pub trait MemoryMappedDevice: MemoryMapped + Device {
+    /// The address lines the device is wired to: the word it sees is `address & address_mask()`.
+    /// A device with more than 64K words overrides this, so it is not repeated every segment.
+    fn address_mask(&self) -> u32 {
+        ADDRESS_MASK
+    }
     /// Shortcut to get data out of the device fast for testing/debugging
     /// Does not represent anything in hardware
     fn read_raw_bytes(&self, limit: u32) -> Vec<u8> {
@@ -42,7 +47,7 @@ pub trait MemoryMappedDevice: MemoryMapped + Device {
 
     fn perform_bus_io(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         if selected && bus_assertions.bus_access_strobe {
-            let address = bus_assertions.address & ADDRESS_MASK;
+            let address = bus_assertions.address & self.address_mask();
             match bus_assertions.op {
                 BusOperation::Read => BusAssertions {
                     data: self.read_address(address),
@@ -89,6 +94,11 @@ impl MemoryMapped for StubMemoryMappedDevice {
 }
 
 impl MemoryMappedDevice for StubMemoryMappedDevice {
+    fn address_mask(&self) -> u32 {
+        // The stub has a power of two words.
+        u32::try_from(self.data.len() - 1).unwrap_or(u32::MAX)
+    }
+
     fn read_raw_bytes(&self, limit: u32) -> Vec<u8> {
         let words = &self.data[..limit as usize];
         words_to_bytes(words)
@@ -105,5 +115,17 @@ impl MemoryMappedDevice for StubMemoryMappedDevice {
 pub fn new_stub_memory_mapped_device() -> StubMemoryMappedDevice {
     StubMemoryMappedDevice {
         data: vec![0; u16::MAX as usize + 1],
+    }
+}
+
+/// A stub of `words` words (a power of two), which sees only the address lines below them.
+///
+/// # Panics
+/// Will panic if `words` is not a power of two.
+#[must_use]
+pub fn new_stub_memory_mapped_device_with_words(words: usize) -> StubMemoryMappedDevice {
+    assert!(words.is_power_of_two(), "a stub has a power of two words");
+    StubMemoryMappedDevice {
+        data: vec![0; words],
     }
 }

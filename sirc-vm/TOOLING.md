@@ -17,7 +17,7 @@ linker --segment-offset <N> --output-file prog.bin prog.o [more.o ...]
 
 | Runs from | `--segment-offset` | Address |
 | --- | --- | --- |
-| Cartridge | `4194304` | `0x40_0000` |
+| Cartridge | `4194304` | `0x40_0000` (up to 4 MiB) |
 | System ROM | `2097152` | `0x20_0000` |
 | Working memory | `0` | `0x00_0000` |
 
@@ -49,7 +49,7 @@ sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS
 | `--optional-coprocessors LIST` | `dma`, `math`, `dma,math` or `none` (see [README.md](README.md)). |
 | `-v`, `-q` | More or less logging. |
 
-ROM and cartridge images are limited to one 64K-word segment (128 KB). A write to either is ignored without `BPER`.
+A system ROM image is limited to one 64K-word segment (128 KB). A cartridge fills its region, so its image can be up to 2M words (4 MiB) and does not repeat. A write to either is ignored without `BPER`.
 Working memory is always mapped. A cycle to a region with nothing in it signals `BERR`.
 
 `--force-eager`, `--trace-dir`, `--trace-full` and `--preload-stdin` are for comparing runs; see

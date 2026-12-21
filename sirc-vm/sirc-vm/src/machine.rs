@@ -4,12 +4,14 @@
 //! is in which region: working memory in region 0, the system ROM in region 1, the cartridge in
 //! region 2, and, for the simulator only, extra devices in region 7.
 
-use device_ram::{new_ram_device_with_latency, new_rom_device_with_latency};
+use device_ram::{
+    new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_words,
+};
 use log::warn;
 use peripheral_bus::{
     memory_mapped_device::MemoryMappedDevice,
     timing::{CARTRIDGE_CYCLES, SYSTEM_ROM_CYCLES, WORKING_MEMORY_CYCLES},
-    BusPeripheral,
+    BusPeripheral, REGION_WORDS,
 };
 
 pub const WORKING_MEMORY_REGION: u32 = 0;
@@ -28,6 +30,10 @@ pub const TERMINAL: &str = "TERMINAL";
 pub const DEBUG: &str = "DEBUG";
 
 /// The first word of region 7 is where the terminal is, and the debug device is a segment on.
+/// A cartridge fills its region: 2M words, 4 MiB.
+pub const CARTRIDGE_WORDS: u32 = REGION_WORDS;
+/// The system ROM is one 64K-word segment.
+const SEGMENT_BYTES: usize = 0x2_0000;
 pub const SIMULATOR_BASE: u32 = SIMULATOR_REGION << 21;
 pub const TERMINAL_ADDRESS: u32 = SIMULATOR_BASE;
 pub const DEBUG_ADDRESS: u32 = SIMULATOR_BASE + 0x1_0000;
@@ -155,10 +161,19 @@ impl Sircle {
                 }
             }
         }
-        for (label, image) in [(SYSTEM_ROM, &self.rom), (CARTRIDGE, &self.cartridge)] {
-            if image.as_ref().is_some_and(|image| image.len() > 0x2_0000) {
+        // The system ROM is one 64K-word segment, repeated through its region. A cartridge is wired
+        // to all the address lines, so it can fill its whole region.
+        for (label, image, limit_bytes) in [
+            (SYSTEM_ROM, &self.rom, SEGMENT_BYTES),
+            (CARTRIDGE, &self.cartridge, CARTRIDGE_WORDS as usize * 2),
+        ] {
+            if image
+                .as_ref()
+                .is_some_and(|image| image.len() > limit_bytes)
+            {
                 return Err(format!(
-                    "the {label} image is larger than one 128 KB segment"
+                    "the {label} image is {} bytes, larger than the {limit_bytes} bytes it can hold",
+                    image.as_ref().map_or(0, Vec::len)
                 ));
             }
         }
@@ -194,7 +209,7 @@ impl Sircle {
                 CARTRIDGE,
                 CARTRIDGE_REGION as usize,
                 true,
-                Box::new(new_rom_device_with_latency(CARTRIDGE_CYCLES)),
+                Box::new(new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS)),
             );
             bus.load_binary_data_into_segment(CARTRIDGE, cartridge);
         }

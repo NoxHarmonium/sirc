@@ -6,11 +6,12 @@ use peripheral_bus::{
     device::BusAssertions, device::Cycle, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 
+/// The words in a standard segment, A0 to A15.
+pub const SEGMENT_WORDS: u32 = 0x1_0000;
+
 pub enum SegmentMemCell {
-    // At the moment, all raw segments get the maximum allowable of memory allocated
-    // for a single segment (16 bit address). This is wasteful but not a huge issue
-    // at the moment running on a machine with GBs of memory
-    RawMemory(Box<[u8; (0xFFFF * 2) + 2]>),
+    /// The whole memory, two bytes a word. It is allocated at its full size, whatever is loaded.
+    RawMemory(Box<[u8]>),
 }
 
 pub struct RamDevice {
@@ -34,12 +35,28 @@ pub fn new_ram_device_standard() -> RamDevice {
 
 #[must_use]
 pub fn new_ram_device_with_latency(access_latency_clocks: u32) -> RamDevice {
+    new_ram_device_with_words(access_latency_clocks, SEGMENT_WORDS)
+}
+
+/// A RAM of `words` 16-bit words, which a device mapped over a larger window than a segment
+/// needs, such as a cartridge that fills a region.
+///
+/// # Panics
+/// Will panic if the latency is 0 or `words` is not a power of two.
+#[must_use]
+pub fn new_ram_device_with_words(access_latency_clocks: u32, words: u32) -> RamDevice {
+    assert!(
+        words.is_power_of_two(),
+        "a memory has a power of two words, not {words}"
+    );
     assert!(
         access_latency_clocks >= 1,
         "access_latency_clocks must be at least 1"
     );
     RamDevice {
-        mem_cell: RefCell::new(SegmentMemCell::RawMemory(Box::new([0; (0xFFFF * 2) + 2]))),
+        mem_cell: RefCell::new(SegmentMemCell::RawMemory(
+            vec![0; words as usize * 2].into_boxed_slice(),
+        )),
         access_latency_clocks,
         read_only: false,
         active_request: None,
@@ -55,9 +72,18 @@ pub fn new_ram_device_with_latency(access_latency_clocks: u32) -> RamDevice {
 /// Will panic if the latency is 0.
 #[must_use]
 pub fn new_rom_device_with_latency(access_latency_clocks: u32) -> RamDevice {
+    new_rom_device_with_words(access_latency_clocks, SEGMENT_WORDS)
+}
+
+/// A read-only memory of `words` words (see `new_rom_device_with_latency`).
+///
+/// # Panics
+/// Will panic if the latency is 0 or `words` is not a power of two.
+#[must_use]
+pub fn new_rom_device_with_words(access_latency_clocks: u32, words: u32) -> RamDevice {
     RamDevice {
         read_only: true,
-        ..new_ram_device_with_latency(access_latency_clocks)
+        ..new_ram_device_with_words(access_latency_clocks, words)
     }
 }
 
@@ -162,6 +188,12 @@ impl MemoryMapped for RamDevice {
 }
 
 impl MemoryMappedDevice for RamDevice {
+    fn address_mask(&self) -> u32 {
+        let cell = self.mem_cell.borrow();
+        let SegmentMemCell::RawMemory(ref mem) = *cell;
+        // The memory has a power of two words, so the mask is the address lines it is wired to.
+        u32::try_from(mem.len() / 2 - 1).unwrap_or(u32::MAX)
+    }
     fn read_raw_bytes(&self, limit: u32) -> Vec<u8> {
         let cell = self.mem_cell.borrow();
 

@@ -88,7 +88,9 @@ Constructors are free functions returning the concrete type: `new_ram_device_sta
 
 `map_region(label, region, writable, device)` maps a device the way the hardware decoder does: A23 to A21 select one of eight
 regions, the device sees only A0 to A15, so its segment repeats through the region's 32 segments, and a host access finds
-it by table lookup. `map_segment(label, address, size, writable, device)` maps an arbitrary range and is still a linear
+it by table lookup. The window is the device's own `address_mask()` (16 bits unless it overrides it), so the host and the guest cannot
+disagree about what repeats: a cartridge is wired to every address line, so its mask makes it fill region 2 and not repeat.
+A device sees `address & address_mask()`. `map_segment(label, address, size, writable, device)` maps an arbitrary range and is still a linear
 scan (`get_segment_for_address`, issue 93); the two cannot overlap. The VM still maps its devices with `map_segment` until
 the map moves (E2.7, E2.10). A write to a read-only segment raises BPER. `run_vm` setup is in
 `sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and

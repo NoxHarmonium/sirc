@@ -22,9 +22,8 @@ const ADDRESS_MASK: u32 = 0x00FF_FFFF;
 pub const REGION_COUNT: usize = 8;
 /// The address bit that the region number starts at (A21).
 const REGION_SHIFT: u32 = 21;
-/// A segment is 65,536 words, A0 to A15. A device sees nothing above them, so its segment repeats
-/// through the 32 segments of its region.
-const SEGMENT_WORDS: u32 = 0x1_0000;
+/// The words in a whole region, A0 to A20.
+pub const REGION_WORDS: u32 = 1 << REGION_SHIFT;
 
 /// The address of the first word of a region.
 #[must_use]
@@ -61,8 +60,9 @@ pub struct Segment {
     pub address: u32,
     pub size: u32,
     pub writable: bool,
-    /// For a device mapped with `map_region`, the region that selects it. Its `address` and `size`
-    /// are then those of the first segment of the region, and it answers every segment of it.
+    /// For a device mapped with `map_region`, the region that selects it. Its `address` is then
+    /// that of the first word of the region, its `size` is the words the device has (a power of
+    /// two), and the device repeats through the region every `size` words.
     region: Option<usize>,
     device: Box<dyn MemoryMappedDevice>,
     /// The device has been run for every cycle before this one.
@@ -95,7 +95,8 @@ impl Segment {
     }
 
     /// How many words a binary may be loaded into the segment. A segment mapped with `map_segment`
-    /// has always taken `size + 1` (its `size` is the last offset), a region takes its whole 65,536.
+    /// has always taken `size + 1` (its `size` is the last offset), a region takes the words of its
+    /// device.
     fn load_capacity_words(&self) -> u32 {
         if self.region.is_some() {
             self.size
@@ -107,7 +108,7 @@ impl Segment {
     /// The word offset in the device that `address` selects.
     fn offset_of(&self, address: u32) -> u32 {
         if self.region.is_some() {
-            address & (SEGMENT_WORDS - 1)
+            address & (self.size - 1)
         } else {
             address - (self.address & ADDRESS_MASK)
         }
@@ -284,12 +285,17 @@ impl BusPeripheral {
     }
 
     /// Maps a device to a whole region of the address map, as the decoder of the hardware does:
-    /// A23 to A21 select the device, and its 64K-word segment repeats through the region's 32
-    /// segments because nothing decodes A16 to A20.
+    /// A23 to A21 select the device, and the device sees the address lines it is wired to, which
+    /// it says with `address_mask`. A standard device has A0 to A15, so its 64K-word segment
+    /// repeats through the region's 32 segments because nothing decodes A16 to A20. A device
+    /// wired to all of them, such as a cartridge, fills the region and does not repeat.
+    ///
+    /// The device's mask is the one place that says what repeats, for the guest and the host.
     ///
     /// # Panics
-    /// Will panic if `region` is not 0 to 7, the region already has a device, or a segment mapped
-    /// with `map_segment` overlaps the region.
+    /// Will panic if `region` is not 0 to 7, the region already has a device, a segment mapped
+    /// with `map_segment` overlaps the region, or the device's mask is not the lowest bits (a
+    /// power of two number of words, up to a whole region).
     pub fn map_region(
         &mut self,
         label: &str,
@@ -297,6 +303,13 @@ impl BusPeripheral {
         writable: bool,
         device: Box<dyn MemoryMappedDevice>,
     ) {
+        let words = u64::from(device.address_mask()) + 1;
+        assert!(
+            words.is_power_of_two() && words <= u64::from(REGION_WORDS),
+            "A device in a region has a power of two words, up to {REGION_WORDS}, not {words}"
+        );
+        #[allow(clippy::cast_possible_truncation)] // Checked to be at most a region just above.
+        let words = words as u32;
         assert!(region < REGION_COUNT, "There is no region {region}");
         assert!(
             self.regions[region].is_none(),
@@ -312,7 +325,7 @@ impl BusPeripheral {
             "Region {region} overlaps a segment that is already mapped"
         );
         self.regions[region] = Some(self.segments.len());
-        self.push_segment(label, first, SEGMENT_WORDS, writable, Some(region), device);
+        self.push_segment(label, first, words, writable, Some(region), device);
     }
 
     pub fn map_segment(
