@@ -18,9 +18,10 @@ on:
 #
 # An edit to a pull request (its description, say) starts a run whose jobs are all skipped. It has a group
 # of its own so that it cannot cancel a build that a push has just started; otherwise the commit is left
-# with a skipped run and no build.
+# with a skipped run and no build. An edit that changes the base branch does build (see the jobs below),
+# so it is in the same group as the pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'edited' && 'edited' || 'code' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'edited' && github.event.changes.base == null && 'edited' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
