@@ -36,11 +36,6 @@ use peripheral_bus::{
 use peripheral_cpu::CpuPeripheral;
 use utils::{cpu_from_bus::cpu_from_bus, frame_reporter::start_loop};
 
-#[cfg(feature = "video")]
-use device_video::VSYNC_INTERRUPT;
-#[cfg(not(feature = "video"))]
-const VSYNC_INTERRUPT: u8 = 0x0;
-
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct DebugState {
@@ -98,9 +93,7 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
             }
 
             clocks += 1;
-            if bus_assertions.interrupt_assertion & VSYNC_INTERRUPT > 0
-                || bus_assertions.exit_simulation
-            {
+            if bus_assertions.frame_complete || bus_assertions.exit_simulation {
                 return (bus_assertions.exit_simulation, clocks);
             }
         }
@@ -234,9 +227,7 @@ pub fn run_vm_observed(
             observe(bus_peripheral.cycle(), &bus_assertions);
 
             clocks += 1;
-            if bus_assertions.interrupt_assertion & VSYNC_INTERRUPT > 0
-                || bus_assertions.exit_simulation
-            {
+            if bus_assertions.frame_complete || bus_assertions.exit_simulation {
                 return (bus_assertions.exit_simulation, clocks);
             }
         }

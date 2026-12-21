@@ -191,6 +191,7 @@ impl BitOr for BusAssertions {
             bus_access_type: self.bus_access_type | rhs.bus_access_type,
             device_was_activated: self.device_was_activated | rhs.device_was_activated,
             exit_simulation: self.exit_simulation | rhs.exit_simulation,
+            frame_complete: self.frame_complete | rhs.frame_complete,
             reset_requested: self.reset_requested | rhs.reset_requested,
             reset_devices_on_bus: self.reset_devices_on_bus | rhs.reset_devices_on_bus,
             halt_requested: self.halt_requested | rhs.halt_requested,
@@ -264,6 +265,9 @@ pub struct BusAssertions {
     /// Something that only exists in software and required because the hardware never stops
     /// Used to distinguish between programs that run successfully to completion and errors
     pub exit_simulation: bool,
+    /// Simulator-only: a video device has finished a frame, so the VM may present it and pace
+    /// itself to the display's rate. This is not an interrupt line, which belongs to the program.
+    pub frame_complete: bool,
 
     /// External reset input
     /// When asserted, the reset unit immediately halts the CPU and begins the 6-cycle RSTO hold.
