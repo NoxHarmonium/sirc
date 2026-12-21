@@ -109,11 +109,22 @@ impl IndexMut<u8> for PixelBuffer {
 // Palette Selection
 // Tile index
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Backgrounds {
     Bg1,
     Bg2,
     Bg3,
+}
+
+impl Backgrounds {
+    /// The background's place in the register arrays, 0 to 2.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Bg1 => 0,
+            Self::Bg2 => 1,
+            Self::Bg3 => 2,
+        }
+    }
 }
 
 #[bitfield(bits = 16)]

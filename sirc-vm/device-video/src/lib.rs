@@ -12,9 +12,14 @@
     clippy::missing_panics_doc
 )]
 
+mod fetch;
 mod types;
 
-use crate::types::{PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, PIXEL_BUFFER_SIZE};
+use crate::fetch::Geometry;
+use crate::types::{
+    Backgrounds, PaletteRegister, PaletteSize, PixelBuffer, PpuPixel, PpuRegisters, TileLine,
+    TileSize, TilemapEntry, TilemapSize, PIXEL_BUFFER_SIZE,
+};
 use frontend::{Frame, Frontend, HeadlessFrontend};
 use log::info;
 use peripheral_bus::clock::Region;
@@ -24,7 +29,6 @@ use peripheral_bus::{
     device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 use std::any::Any;
-use types::{Backgrounds, PixelBuffer, TileLine, TilemapEntry};
 // Some reference:
 // https://www.raphnet.net/divers/retro_challenge_2019_03/qsnesdoc.html#Reg2115
 // https://martin.hinner.info/vga/pal.html#:~:text=PAL%20details&text=CCIR%2FPAL%20standard%20video%20signal,Thus%20field%20rate%20is%2050.
@@ -76,7 +80,7 @@ fn ppu_colour_to_rgb(ppu_colour: PpuPixel) -> u32 {
     )
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 enum RenderStateMachine {
     FrontPorch, // TODO: Load sprite data in front porch
     // We have a budget of 4 x 4 = 16 master cycles = 8 ppu cycles to load a group of four pixels
@@ -87,14 +91,21 @@ enum RenderStateMachine {
     BackPorch,
 }
 
+/// What the renderer holds for one background: the tilemap entries and tile data words of two groups
+/// of four pixels in a row, because a line that is not scrolled by a multiple of four shows the end of one
+/// group and the start of the next in every group it draws (SIRCADA manual, Mode 3: Scrolling).
+/// Index 0 is the earlier group.
+#[derive(Debug, Default, Clone, Copy)]
+struct BackgroundWindow {
+    entries: [TilemapEntry; 2],
+    words: [TileLine; 2],
+}
+
 #[derive(Debug, Default)]
 struct FetchRegisters {
-    bg1_tilemap: TilemapEntry,
-    bg2_tilemap: TilemapEntry,
-    bg3_tilemap: TilemapEntry,
-    bg1_tile: TileLine,
-    bg2_tile: TileLine,
-    bg3_tile: TileLine,
+    backgrounds: [BackgroundWindow; 3],
+    /// Each background's scroll, sampled once at the start of the line, as (x, y).
+    scroll: [(u16, u16); 3],
 }
 
 #[derive(Debug)]
@@ -163,60 +174,40 @@ fn resolve_palette_addr(palette_select: u8, palette_register: PaletteRegister) -
         .wrapping_add(palette_register.palette_offset())
 }
 
-#[allow(clippy::cast_possible_truncation)]
-fn resolve_tile_line(
-    fetch_registers: &FetchRegisters,
-    ppu_registers: &PpuRegisters,
-) -> (u8, u8, u8, u8) {
-    // TODO: This will be efficient in hardware but not sure how well this code will optimise
-    // Would be good to check since it will be in a hot loop
-    let palette_offsets = [
-        resolve_palette_addr(
-            fetch_registers.bg3_tilemap.palette_select(),
-            ppu_registers.palette_config[2],
-        ),
-        resolve_palette_addr(
-            fetch_registers.bg2_tilemap.palette_select(),
-            ppu_registers.palette_config[1],
-        ),
-        resolve_palette_addr(
-            fetch_registers.bg1_tilemap.palette_select(),
-            ppu_registers.palette_config[0],
-        ),
-    ];
-    let p1 = resolve_first_visible_pixel(
-        [
-            fetch_registers.bg3_tile.p1(),
-            fetch_registers.bg2_tile.p1(),
-            fetch_registers.bg1_tile.p1(),
-        ],
-        palette_offsets,
-    );
-    let p2 = resolve_first_visible_pixel(
-        [
-            fetch_registers.bg3_tile.p2(),
-            fetch_registers.bg2_tile.p2(),
-            fetch_registers.bg1_tile.p2(),
-        ],
-        palette_offsets,
-    );
-    let p3 = resolve_first_visible_pixel(
-        [
-            fetch_registers.bg3_tile.p3(),
-            fetch_registers.bg2_tile.p3(),
-            fetch_registers.bg1_tile.p3(),
-        ],
-        palette_offsets,
-    );
-    let p4 = resolve_first_visible_pixel(
-        [
-            fetch_registers.bg3_tile.p4(),
-            fetch_registers.bg2_tile.p4(),
-            fetch_registers.bg1_tile.p4(),
-        ],
-        palette_offsets,
-    );
-    (p1, p2, p3, p4)
+/// The nibble of a word of tile data that is pixel `index` (0 is the leftmost) of its four.
+fn pixel_of(word: TileLine, index: u32) -> u8 {
+    match index {
+        0 => word.p1(),
+        1 => word.p2(),
+        2 => word.p3(),
+        _ => word.p4(),
+    }
+}
+
+/// Combines the three backgrounds into four finished pixels for the group of four screen pixels that
+/// the fetched data covers. Each background shows pixels `fine` to `fine + 3` of its two-group window,
+/// `fine` being its scroll modulo four.
+fn mux_group(fetch_registers: &FetchRegisters, ppu_registers: &PpuRegisters) -> [u8; 4] {
+    let mut pixels = [0; 4];
+    for (i, pixel) in (0u32..).zip(pixels.iter_mut()) {
+        let position = |background: usize| {
+            let window = &fetch_registers.backgrounds[background];
+            let fine = u32::from(fetch_registers.scroll[background].0 % 4) + i;
+            let half = (fine / 4) as usize;
+            let value = pixel_of(window.words[half], fine % 4);
+            let offset = resolve_palette_addr(
+                window.entries[half].palette_select(),
+                ppu_registers.palette_config[background],
+            );
+            (value, offset)
+        };
+        // Background 3 is first in line, as before the layer order is brought up to the manual
+        let (v3, o3) = position(2);
+        let (v2, o2) = position(1);
+        let (v1, o1) = position(0);
+        *pixel = resolve_first_visible_pixel([v3, v2, v1], [o3, o2, o1]);
+    }
+    pixels
 }
 
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
@@ -295,6 +286,87 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
 }
 
 impl VideoDevice {
+    /// The shape of background `index` (0 to 2) from the Tile Size register.
+    fn geometry(&self, index: usize) -> Geometry {
+        let size = &self.ppu_registers.tile_size;
+        let (tiles, wide, high) = match index {
+            0 => (
+                size.b1_size(),
+                size.b1_tilemap_size_x(),
+                size.b1_tilemap_size_y(),
+            ),
+            1 => (
+                size.b2_size(),
+                size.b2_tilemap_size_x(),
+                size.b2_tilemap_size_y(),
+            ),
+            _ => (
+                size.b3_size(),
+                size.b3_tilemap_size_x(),
+                size.b3_tilemap_size_y(),
+            ),
+        };
+        Geometry::new(
+            matches!(tiles, TileSize::SixteenBySixteen),
+            matches!(wide, TilemapSize::Double),
+            matches!(high, TilemapSize::Double),
+        )
+    }
+
+    /// The tilemap entry of background `index` for plane group `group` of the line (counted from the
+    /// first group drawn).
+    fn fetch_entry(&self, index: usize, group: u32) -> TilemapEntry {
+        let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
+        let x = fetch::plane_x(scroll_x, group);
+        let y = u32::from(self.line) + u32::from(scroll_y);
+        let address = fetch::tilemap_entry_address(
+            self.ppu_registers.tilemap_addr[index],
+            self.geometry(index),
+            x,
+            y,
+        );
+        self.fetch_vram(address).into()
+    }
+
+    /// The four pixels of tile data for `entry`, in the order they are drawn: a horizontally flipped
+    /// tile's word is read mirrored and its pixels reversed.
+    fn fetch_word(&self, index: usize, entry: TilemapEntry, group: u32) -> TileLine {
+        let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
+        let flip_horizontal = entry.flip_horizontal() == 1;
+        let address = fetch::tile_word_address(
+            self.ppu_registers.tile_addr[index],
+            self.geometry(index),
+            entry.tile_index(),
+            fetch::plane_x(scroll_x, group),
+            u32::from(self.line) + u32::from(scroll_y),
+            flip_horizontal,
+            entry.flip_vertical() == 1,
+        );
+        let word = self.fetch_vram(address);
+        TileLine::from(if flip_horizontal {
+            fetch::mirror_word(word)
+        } else {
+            word
+        })
+    }
+
+    /// The back porch of a line: the scroll registers are sampled, and the first two groups are
+    /// fetched so that the first group can be drawn at once.
+    fn start_line_fetch(&mut self) {
+        for index in 0..3 {
+            self.vram_fetch_register.scroll[index] = (
+                self.ppu_registers.scroll_x[index].scroll_amount(),
+                self.ppu_registers.scroll_y[index].scroll_amount(),
+            );
+            let entries = [self.fetch_entry(index, 0), self.fetch_entry(index, 1)];
+            let words = [
+                self.fetch_word(index, entries[0], 0),
+                self.fetch_word(index, entries[1], 1),
+            ];
+            self.vram_fetch_register.backgrounds[index] = BackgroundWindow { entries, words };
+        }
+    }
+
     /// A read made by the renderer. Its address arithmetic wraps at 16 bits, and an address below the
     /// start of video memory gives zero: the renderer does not read the registers, the palette or the
     /// sprite table, and does not alias into video memory (SIRCADA manual, Memory Map).
@@ -393,111 +465,55 @@ impl Device for VideoDevice {
         // The PPU is outputting each of the four pixels of the output buffer in a loop
         //
 
-        let tilemap_size: u16 = 32; // 32x32 - TODO Support double tile maps
-        let tile_size: u16 = 8; // 8x8 - TODO: Support 16x16 tiles (are the tilemaps the same size?, how can BGs with different tile sizes fit together?)
-        let pixels_per_read = 4; // 4bpp - 16 bit data bus = 4 pixels with every read
-        let read_cycles_per_tile_line = tile_size / pixels_per_read;
-        let clocks_per_read_cycle = 16;
-        let clocks_per_tile = clocks_per_read_cycle * read_cycles_per_tile_line; // 32 master clocks = 16 ppu clocks = 8 ppu clocks per four pixels * 2 (8 pixels per tile line)
-        let tile_size_words = read_cycles_per_tile_line * tile_size;
-
-        match &self.state {
+        match self.state {
             RenderStateMachine::FrontPorch => {
                 // No drawing happens in the pre/postable TODO: (should load sprite data out of memory here) and cache it in registers
-                // TODO: Also the tilemap fetching should start before the first pixel
-                // TODO: The PPU  should get a head start accessing accessing 2-3 tiles ahead of the pixel output.
+                // The tilemap fetch for the first groups starts in the back porch (`start_line_fetch`), two groups ahead of the picture
                 if self.line_clock >= self.line_preamble_clocks {
                     self.state = RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg1);
                 }
             }
             RenderStateMachine::FetchTilemapEntry(background) => {
-                let tilemap_x = pixel_clock / clocks_per_tile; // 32 ppu cycles per tile
-                let tilemap_y = (self.line / tile_size) * tilemap_size; // 32 x 32 tile map
-                let base_address = match background {
-                    Backgrounds::Bg1 => self.ppu_registers.tilemap_addr[0],
-                    Backgrounds::Bg2 => self.ppu_registers.tilemap_addr[1],
-                    Backgrounds::Bg3 => self.ppu_registers.tilemap_addr[2],
-                };
-                let tilemap_entry_address: u16 =
-                    base_address.wrapping_add(tilemap_x).wrapping_add(tilemap_y);
-                let tilemap_data: TilemapEntry = self.fetch_vram(tilemap_entry_address).into();
-                match background {
-                    Backgrounds::Bg1 => {
-                        if tilemap_x > 0 {
-                            // First clock muxes the result from the last cycle (it is pipelined, needs an entire cycle to fill the buffer)
-                            let (p1, p2, p3, p4) =
-                                resolve_tile_line(&self.vram_fetch_register, &self.ppu_registers);
-                            self.pixel_mux_buffer_register = PixelBuffer {
-                                p1: self.palette[p1 as usize],
-                                p2: self.palette[p2 as usize],
-                                p3: self.palette[p3 as usize],
-                                p4: self.palette[p4 as usize],
-                            };
-                        } else {
-                            // Flush buffer so the last chunk of the line doesn't end up on the next line
-                            // (We won't need this when is implemented properly and the fetch starts early)
-                            self.pixel_mux_buffer_register = PixelBuffer::default();
-                        }
-
-                        self.vram_fetch_register.bg1_tilemap = tilemap_data;
-                        self.state = RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2);
+                // Group of four screen pixels this fetch is part of: 16 master clocks each
+                let group = u32::from(pixel_clock / 16);
+                let index = background.index();
+                if background == Backgrounds::Bg1 {
+                    if group == 0 {
+                        // The back porch: sample the scroll registers, and fetch the first two groups
+                        self.start_line_fetch();
                     }
-                    Backgrounds::Bg2 => {
-                        self.vram_fetch_register.bg2_tilemap = tilemap_data;
-                        self.state = RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg3);
-                    }
-                    Backgrounds::Bg3 => {
-                        self.vram_fetch_register.bg3_tilemap = tilemap_data;
-                        self.state = RenderStateMachine::FetchTile(Backgrounds::Bg1);
-                    }
+                    // First slot of a group: the data fetched in the groups before it is combined into
+                    // the four pixels of this one (it is pipelined: they are shown from the buffer)
+                    let pixels = mux_group(&self.vram_fetch_register, &self.ppu_registers);
+                    self.pixel_mux_buffer_register = PixelBuffer {
+                        p1: self.palette[pixels[0] as usize],
+                        p2: self.palette[pixels[1] as usize],
+                        p3: self.palette[pixels[2] as usize],
+                        p4: self.palette[pixels[3] as usize],
+                    };
                 }
+                // Two groups ahead of the one being drawn: the window keeps this and the group before
+                let entry = self.fetch_entry(index, group + 2);
+                let window = &mut self.vram_fetch_register.backgrounds[index];
+                window.entries = [window.entries[1], entry];
+                self.state = match background {
+                    Backgrounds::Bg1 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2),
+                    Backgrounds::Bg2 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg3),
+                    Backgrounds::Bg3 => RenderStateMachine::FetchTile(Backgrounds::Bg1),
+                };
             }
             RenderStateMachine::FetchTile(background) => {
-                let tile_address = match background {
-                    // Yes the tilemaps are fetched twice redundantly and we should probably
-                    // just fetch it once and do two tile fetches for the full 8 pixels but
-                    // I'd have to increase the pixel buffers, so for now I'll leave this redundant fetch
-                    Backgrounds::Bg1 => self.ppu_registers.tile_addr[0].wrapping_add(
-                        self.vram_fetch_register
-                            .bg1_tilemap
-                            .tile_index()
-                            .wrapping_mul(tile_size_words),
-                    ),
-                    Backgrounds::Bg2 => self.ppu_registers.tile_addr[1].wrapping_add(
-                        self.vram_fetch_register
-                            .bg2_tilemap
-                            .tile_index()
-                            .wrapping_mul(tile_size_words),
-                    ),
-                    Backgrounds::Bg3 => self.ppu_registers.tile_addr[2].wrapping_add(
-                        self.vram_fetch_register
-                            .bg3_tilemap
-                            .tile_index()
-                            .wrapping_mul(tile_size_words),
-                    ),
+                let group = u32::from(pixel_clock / 16);
+                let index = background.index();
+                let entry = self.vram_fetch_register.backgrounds[index].entries[1];
+                let word = self.fetch_word(index, entry, group + 2);
+                let window = &mut self.vram_fetch_register.backgrounds[index];
+                window.words = [window.words[1], word];
+                self.state = match background {
+                    Backgrounds::Bg1 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
+                    Backgrounds::Bg2 => RenderStateMachine::FetchTile(Backgrounds::Bg3),
+                    Backgrounds::Bg3 => RenderStateMachine::FetchSpriteTilemapEntry,
                 };
-
-                let tile_x = ((pixel_clock - 8) / (tile_size * 2)) % 2; // minus 8 for the cycles to load the tile maps
-                let tile_y = (self.line % tile_size) * read_cycles_per_tile_line;
-                let tile_data: TileLine = self
-                    .fetch_vram(tile_address.wrapping_add(tile_x).wrapping_add(tile_y))
-                    .into();
-                match background {
-                    Backgrounds::Bg1 => {
-                        // TODO: Pixel offset per line (e.g. scrolling) (tiles are 8x8, we read one line at a time)
-                        // TODO: We probably should read the full 8 pixels at once, which is two reads for the 32 bits
-                        self.vram_fetch_register.bg1_tile = tile_data;
-                        self.state = RenderStateMachine::FetchTile(Backgrounds::Bg2);
-                    }
-                    Backgrounds::Bg2 => {
-                        self.vram_fetch_register.bg2_tile = tile_data;
-                        self.state = RenderStateMachine::FetchTile(Backgrounds::Bg3);
-                    }
-                    Backgrounds::Bg3 => {
-                        self.vram_fetch_register.bg3_tile = tile_data;
-                        self.state = RenderStateMachine::FetchSpriteTilemapEntry;
-                    }
-                }
             }
             RenderStateMachine::FetchSpriteTilemapEntry => {
                 // TODO: Sprites
@@ -1217,6 +1233,194 @@ mod tests {
     #[test]
     fn a_frontend_that_has_closed_is_shown_nothing() {
         assert_eq!(polls_with_a_frontend(false, 2).frames, vec![]);
+    }
+
+    /// A small picture to check the geometry with. Background 1 has tilemap at 0x9000 and tile data at
+    /// 0xA000; backgrounds 2 and 3 are all transparent. Tile 1 is solid (every pixel 15), and tile 0 is
+    /// transparent.
+    struct Scene {
+        device: VideoDevice,
+    }
+
+    impl Scene {
+        const MAP: u32 = 0x9000;
+        const TILES: u32 = 0xA000;
+
+        fn new() -> Self {
+            let mut device = new_headless_video_device(Region::Ntsc);
+            device.write_address(0x6000 + 15, 0x7FFF); // the colour of pixel value 15
+                                                       // Tile 1, 8 by 8: every word is solid
+            for word in 0..16 {
+                device.write_address(Self::TILES + 16 + word, 0xFFFF);
+            }
+            device.write_address(0x0002, u16::try_from(Self::MAP).unwrap());
+            device.write_address(0x0006, u16::try_from(Self::TILES).unwrap());
+            // Backgrounds 2 and 3 read zeros from the end of video memory
+            for background in 1..3 {
+                device.write_address(0x0002 + background, 0xE000);
+                device.write_address(0x0006 + background, 0xE000);
+            }
+            for background in 0..3 {
+                device.write_address(0x0012 + background, 0x0002); // 16 colours, offset 0
+            }
+            device.write_address(0x0000, 0x0078);
+            Self { device }
+        }
+
+        fn entry(&mut self, column: u32, row: u32, value: u16) {
+            self.device
+                .write_address(Self::MAP + row * 32 + column, value);
+        }
+
+        fn draw(&mut self) -> Vec<Vec<bool>> {
+            step_n(&mut self.device, Region::Ntsc.cycles_per_frame());
+            let width = usize::from(WIDTH_PIXELS);
+            self.device
+                .buffer
+                .chunks(width)
+                .map(|row| row.iter().map(|pixel| *pixel != 0).collect())
+                .collect()
+        }
+    }
+
+    /// The columns of `row` that are lit, as a list of runs (first, last).
+    fn runs(row: &[bool]) -> Vec<(usize, usize)> {
+        let mut runs: Vec<(usize, usize)> = vec![];
+        for (x, lit) in row.iter().enumerate() {
+            if *lit {
+                match runs.last_mut() {
+                    Some(run) if run.1 + 1 == x => run.1 = x,
+                    _ => runs.push((x, x)),
+                }
+            }
+        }
+        runs
+    }
+
+    fn column_zero_is_solid() -> Scene {
+        let mut scene = Scene::new();
+        for row in 0..32 {
+            scene.entry(0, row, 1);
+        }
+        scene
+    }
+
+    #[test]
+    fn an_unscrolled_background_starts_at_the_left_edge_of_the_picture() {
+        let mut scene = column_zero_is_solid();
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[20]), vec![(0, 7)]);
+    }
+
+    #[test]
+    fn horizontal_scroll_moves_the_picture_a_pixel_at_a_time_and_the_plane_wraps() {
+        for (scroll, expected) in [
+            (1, vec![(0, 6), (255, 255)]),
+            (3, vec![(0, 4), (253, 255)]),
+            (4, vec![(0, 3), (252, 255)]),
+            (8, vec![(248, 255)]),
+            (11, vec![(245, 252)]),
+            (256, vec![(0, 7)]),
+        ] {
+            let mut scene = column_zero_is_solid();
+            scene.device.write_address(0x000A, scroll);
+            let picture = scene.draw();
+            assert_eq!(runs(&picture[20]), expected, "SCRX {scroll}");
+        }
+    }
+
+    #[test]
+    fn vertical_scroll_moves_the_picture_up_and_the_plane_wraps() {
+        let mut scene = Scene::new();
+        for column in 0..32 {
+            scene.entry(column, 4, 1); // plane lines 32 to 39
+        }
+        scene.device.write_address(0x000E, 5);
+        let picture = scene.draw();
+        let lit: Vec<usize> = (0..224).filter(|y| picture[*y][100]).collect();
+        assert_eq!(lit, (27..=34).collect::<Vec<_>>());
+        // A scroll that puts the lit row over the wrap: 256 pixels of plane
+        scene.device.write_address(0x000E, 32 + 256 - 3);
+        let picture = scene.draw();
+        let lit: Vec<usize> = (0..224).filter(|y| picture[*y][100]).collect();
+        assert_eq!(lit, (3..=10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_background_can_use_16_by_16_tiles() {
+        let mut scene = column_zero_is_solid();
+        // The 8 by 8 tile 1 of the scene overlaps 16 by 16 tile 0: blank it, as tile 0 is transparent
+        for word in 0..16 {
+            scene.device.write_address(Scene::TILES + 16 + word, 0);
+        }
+        // Tile 1 of a 16 by 16 set is words 64 to 127
+        for word in 0..64 {
+            scene.device.write_address(Scene::TILES + 64 + word, 0xFFFF);
+        }
+        scene.device.write_address(0x0001, 1 << 15); // B1S
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[20]), vec![(0, 15)]);
+        // Rows: the map rows are 16 lines now, so column 0 is lit all the way down
+        assert!(picture[100][5] && picture[223][5]);
+        // 32 entries of 16 pixels is 512: at a scroll of 496 the last column is the first on screen, and
+        // the lit first column comes round after it
+        scene.device.write_address(0x000A, 496);
+        let picture = scene.draw();
+        assert_eq!(
+            runs(&picture[20]),
+            vec![(16, 31)],
+            "the plane wraps at 512, not 256"
+        );
+    }
+
+    #[test]
+    fn a_tilemap_can_be_two_screens_wide_and_two_high() {
+        let mut scene = Scene::new();
+        // Screen B is 1024 words after screen A, and a map 64 wide wraps after 512 pixels
+        scene.device.write_address(0x0001, 1 << 7); // B1X
+        scene.device.write_address(Scene::MAP + 1024 + 2, 1); // column 34 of row 0
+        scene.device.write_address(0x000A, 34 * 8 - 16);
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[3]), vec![(16, 23)]);
+        // 64 entries: column 64 is column 0 again
+        let mut scene = Scene::new();
+        scene.device.write_address(0x0001, 1 << 7);
+        scene.entry(0, 0, 1);
+        scene.device.write_address(0x000A, 512 - 8);
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[3]), vec![(8, 15)]);
+
+        // Two high: screen B is under A
+        let mut scene = Scene::new();
+        scene.device.write_address(0x0001, 1 << 3); // B1Y
+        scene.device.write_address(Scene::MAP + 1024, 1); // column 0, row 32
+        scene.device.write_address(0x000E, 32 * 8 - 10);
+        let picture = scene.draw();
+        let lit: Vec<usize> = (0..224).filter(|y| picture[*y][3]).collect();
+        assert_eq!(lit, (10..=17).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flipping_a_tile_mirrors_it() {
+        // A tile with only its top left pixel set
+        let mut scene = Scene::new();
+        scene.device.write_address(Scene::TILES + 32, 0xF000); // tile 2, row 0, left half
+        scene.entry(0, 3, 2);
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[24]), vec![(0, 0)]);
+        assert_eq!(
+            (0..224).filter(|y| picture[*y][0]).collect::<Vec<_>>(),
+            vec![24]
+        );
+
+        scene.entry(0, 3, 2 | 1 << 14); // H
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[24]), vec![(7, 7)]);
+
+        scene.entry(0, 3, 2 | 1 << 15); // V
+        let picture = scene.draw();
+        assert_eq!(runs(&picture[31]), vec![(0, 0)]);
+        assert!(picture[24].iter().all(|lit| !lit));
     }
 
     #[test]
