@@ -4,6 +4,11 @@
 //! These are plain functions of the table and the registers. When the device scans, fetches and
 //! paints is the renderer's business.
 
+// Suppress warnings caused by the bitfield macro's generated code
+#![allow(clippy::trivially_copy_pass_by_ref)]
+
+use modular_bitfield::prelude::*;
+
 /// Entries in the sprite table.
 pub const SPRITES: usize = 128;
 /// Sprites kept for one line: any more on a line are dropped.
@@ -12,6 +17,29 @@ pub const SPRITES_PER_LINE: usize = 32;
 const PALETTE_BASE: u8 = 0x80;
 /// The layer field value that hides a sprite.
 const HIDDEN: u8 = 3;
+
+/// The first word of a sprite table entry (Sprite Table Entry), as the bits of the manual: `V H PPP LL X`.
+/// The fields are declared from the least significant bit up.
+#[bitfield(bits = 16)]
+#[repr(u16)]
+#[derive(Debug, Clone, Copy)]
+pub struct SpriteFirstWord {
+    /// The left edge as a 9-bit two's complement number.
+    pub x: B9,
+    pub layer: B2,
+    pub palette: B3,
+    pub flip_horizontal: B1,
+    pub flip_vertical: B1,
+}
+
+/// The second word of a sprite table entry: `YYYYYYYY TTTTTTTT`.
+#[bitfield(bits = 16)]
+#[repr(u16)]
+#[derive(Debug, Clone, Copy)]
+pub struct SpriteSecondWord {
+    pub tile: B8,
+    pub y: B8,
+}
 
 /// A sprite table entry (Sprite Table Entry, two words).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,16 +60,18 @@ pub struct Sprite {
 impl Sprite {
     #[must_use]
     pub fn from_words(first: u16, second: u16) -> Self {
+        let first = SpriteFirstWord::from(first);
+        let second = SpriteSecondWord::from(second);
         // Sign extend the 9 bits
-        let x = i16::try_from(first & 0x01FF).unwrap_or(0);
+        let x = i16::try_from(first.x()).unwrap_or(0);
         Self {
-            flip_vertical: first & 0x8000 != 0,
-            flip_horizontal: first & 0x4000 != 0,
-            palette: ((first >> 11) & 7) as u8,
-            layer: ((first >> 9) & 3) as u8,
+            flip_vertical: first.flip_vertical() == 1,
+            flip_horizontal: first.flip_horizontal() == 1,
+            palette: first.palette(),
+            layer: first.layer(),
             x: if x >= 256 { x - 512 } else { x },
-            y: (second >> 8) as u8,
-            tile: (second & 0xFF) as u8,
+            y: second.y(),
+            tile: second.tile(),
         }
     }
 

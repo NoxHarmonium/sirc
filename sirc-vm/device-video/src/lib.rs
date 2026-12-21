@@ -1013,6 +1013,7 @@ mod tile_data;
 #[cfg(test)]
 mod tests {
     use crate::new_headless_video_device;
+    use crate::sprite::{SpriteFirstWord, SpriteSecondWord};
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
     use crate::types::PpuPixel;
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
@@ -1886,7 +1887,10 @@ mod tests {
             }
             // The table is undefined at power on: a program hides every entry it does not use (layer 3)
             for index in 0..128 {
-                device.write_address(0x7000 + 2 * index, 0x0600);
+                device.write_address(
+                    0x7000 + 2 * index,
+                    SpriteFirstWord::new().with_layer(3).into(),
+                );
             }
             // Backgrounds draw nothing: take their solid tiles away
             for background in 0..4 {
@@ -1910,12 +1914,17 @@ mod tests {
             y: u16,
             tile: u16,
         ) {
-            self.device.write_address(
-                0x7000 + 2 * index,
-                (flips << 14) | (palette << 11) | (layer << 9) | (x & 0x1FF),
-            );
-            self.device
-                .write_address(0x7001 + 2 * index, (y << 8) | tile);
+            let first = SpriteFirstWord::new()
+                .with_x(x & 0x1FF)
+                .with_layer(u8::try_from(layer).unwrap())
+                .with_palette(u8::try_from(palette).unwrap())
+                .with_flip_horizontal(u8::try_from(flips & 1).unwrap())
+                .with_flip_vertical(u8::try_from(flips >> 1).unwrap());
+            let second = SpriteSecondWord::new()
+                .with_y(u8::try_from(y).unwrap())
+                .with_tile(u8::try_from(tile).unwrap());
+            self.device.write_address(0x7000 + 2 * index, first.into());
+            self.device.write_address(0x7001 + 2 * index, second.into());
         }
 
         fn draw(&mut self, config: u16) {
