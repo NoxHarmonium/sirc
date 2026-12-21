@@ -6,7 +6,7 @@
 ; per word -- SIRC-1 is word-addressed, there is no narrower unit; see
 ; docs/reference/chapters/04-data-representation.tex), converts the result
 ; to 5 zero-padded decimal ASCII digits via itoa5, then writes those 5 bytes
-; into the report_file segment (0x00E00000) by calling the supervisor-mode
+; into the report_file segment (0x00E30000) by calling the supervisor-mode
 ; monitor in monitor.sasm through EXCP -- never by touching the segment's
 ; address-register high word directly.
 ; -
@@ -20,7 +20,7 @@
 ; ============================================================================
 
 .ORG 0x0000
-.DQ @main                          ; reset vector -- Chapter 6 "Reset and Startup": the PC is
+  .DQ @boot                          ; reset vector -- Chapter 6 "Reset and Startup": the PC is
                                     ; loaded from the stored pointer at 0x0000-0x0001, not from
                                     ; code placed there directly (see NOTES.md).
 
@@ -34,11 +34,14 @@
     .DW @monitor_halt              ; vector 0x81 ("halt")       -> 0x102/0x103
 
 :main
-    MOVI ah, #0x0001               ; still supervisor mode here: a direct
+    MOVI ah, #0x00E2               ; still supervisor mode here: a direct
                                     ; write to ah is allowed. This is the
                                     ; only direct ah write in the whole main
                                     ; program; from here on `a` only ever
                                     ; gets a new low word (al).
+    MOVI lh, #0x0040                ; the link register's high word is the program's (the cartridge):
+                                    ; in protected mode a subroutine call cannot change it, and it
+                                    ; used to be 0 only because the program was in segment 0
     ORRI sr, #0x0100                ; enter protected mode -- stays set for
                                     ; the rest of the program (see header)
 

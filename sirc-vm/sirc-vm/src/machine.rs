@@ -62,6 +62,15 @@ pub struct Sircle {
 }
 
 impl Sircle {
+    /// The labels of the RAM segments a file can be loaded into or dumped from: working memory
+    /// and the extra RAM. (The ROM and the cartridge come from `--rom` and `--cartridge`.)
+    #[must_use]
+    pub fn ram_labels(&self) -> Vec<String> {
+        std::iter::once(WORKING_MEMORY.to_string())
+            .chain(self.extra_ram.iter().map(|ram| ram.label.clone()))
+            .collect()
+    }
+
     /// Maps the machine onto `bus`.
     ///
     /// Returns an error if nothing would answer the reset vector (no ROM and no cartridge, so the
