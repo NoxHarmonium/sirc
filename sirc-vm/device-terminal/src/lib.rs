@@ -12,6 +12,7 @@ use log::error;
 
 use peripheral_bus::device::BusAssertions;
 use peripheral_bus::device::Device;
+use peripheral_bus::device::InterruptLine;
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
 
 use std::any::Any;
@@ -183,7 +184,7 @@ impl Device for TerminalDevice {
                 && self.control_registers.send_pending == REGISTER_FALSE)
         {
             return BusAssertions {
-                interrupt_assertion: 0x2,
+                interrupt_assertion: InterruptLine::Irq2.pin(),
                 ..io_assertions
             };
         }

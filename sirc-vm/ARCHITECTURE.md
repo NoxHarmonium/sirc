@@ -54,6 +54,13 @@ simulator-only fields (`device_was_activated`, `exit_simulation`).
 
 - **Pins are named after the manuals' signals** and documented with the pin name.
 - **All signals are active high in the simulator** (true means asserted), whatever the electrical polarity.
+- **Interrupt lines** are the bits of `interrupt_assertion`, named by `InterruptLine` (`Irq1` to `Irq4` and `Nmi`, levels 1
+  to 5, as the system manual's Interrupt Lines table has them). Every source is open drain: the bus ORs the devices'
+  assertions, so a line is up while any device holds it. IRQ1 to IRQ4 are level-sensitive, so the device keeps asserting
+  until the program clears the cause (a lazy device says what it holds in `held_outputs`, so the bus keeps the line up
+  without polling it). The NMI is a one-cycle pulse. The CPU decides what to take first; a device only says which lines
+  it holds. The debug device can hold IRQ1 to IRQ4 (`HELD_INTERRUPT_LINES_REGISTER`) and pulse any level, for programs
+  that need a source before the real chip exists (`examples/interrupts`).
 - **Adding a field means updating the `BitOr` impl.** The comment in it says so; forgetting makes the signal vanish.
 - Nothing stops a device asserting a master-only signal. This is deliberate, so conflicts can be simulated.
 
