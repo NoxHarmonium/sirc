@@ -64,7 +64,11 @@ fn main() -> io::Result<()> {
 
     write(args.output_file.clone(), linked_program)?;
 
-    write_debug_map(&debug_info_map, args.output_file)?;
+    // The debugger looks positions up by the physical address the program counter has.
+    write_debug_map(
+        &debug_info_map.offset_by(args.segment_offset),
+        args.output_file,
+    )?;
 
     Ok(())
 }

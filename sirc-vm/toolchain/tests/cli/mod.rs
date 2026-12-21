@@ -244,3 +244,42 @@ fn transfer_operand_hints_follow_the_direction_of_the_transfer() {
     assert_assembly_error("ETFR #0, a\n", "ETFR a, #n", "1:");
     assert_assembly_error("ETFR #0, r7\n", "ETFR r7, #n", "1:");
 }
+
+#[test]
+fn linker_writes_the_debug_map_at_the_address_the_program_is_linked_to() {
+    use sirc_vm::debug_adapter::debug_map::read_debug_map;
+
+    let directory = tempdir().unwrap();
+    let (output, object) = assemble(
+        directory.path(),
+        "program",
+        ".ORG 0x0000\n.DQ @main\n.ORG 0x0200\n:main\nNOOP\n",
+    );
+    assert_success(&output);
+    let link = |name: &str, segment_offset: &str| {
+        let image = directory.path().join(name);
+        let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+            .arg(&object)
+            .arg("-o")
+            .arg(&image)
+            .arg("-s")
+            .arg(segment_offset)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        read_debug_map(image).unwrap()
+    };
+    let at_zero = link("at-zero.bin", "0");
+    let in_the_cartridge = link("in-the-cartridge.bin", "4194304");
+
+    // The program counter is a physical address, so the cartridge's map starts at 0x40_0000.
+    assert_eq!(
+        in_the_cartridge,
+        at_zero.clone().offset_by(0x0040_0000),
+        "{at_zero:?}"
+    );
+    let first = in_the_cartridge.debug_info_map.values().next().unwrap();
+    assert!(first
+        .program_to_input_offset_mapping
+        .contains_key(&0x0040_0200));
+}
