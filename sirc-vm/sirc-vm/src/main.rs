@@ -23,12 +23,8 @@ use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
 use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
 use device_debug::new_debug_device;
-use device_ram::{
-    new_ram_device_file_mapped, new_ram_device_standard, new_ram_device_with_latency,
-};
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use peripheral_bus::clock::Region;
-use peripheral_bus::timing::WORKING_MEMORY_CYCLES;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
@@ -39,61 +35,22 @@ use sirc_vm::machine::{ExtraRam, Sircle};
 #[cfg(feature = "video")]
 use device_video::new_video_device;
 
-static PROGRAM_SEGMENT: &str = "PROGRAM";
-static TERMINAL_SEGMENT: &str = "TERMINAL";
-static DEBUG_SEGMENT: &str = "DEBUG";
-static VIDEO_SEGMENT: &str = "VIDEO";
-
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
-    let segment_args: Vec<_> = s.split(':').collect();
-    if segment_args.len() < 3 || segment_args.len() > 4 {
-        return Err(format!(
-            "Incorrect format for segment args [${s}] . Should in the format <label>:<offset>:<length>:<optional_mapped_file>:<writable>.",
-        ));
-    }
-    match segment_args.as_slice() {
-        [label, offset_str, length_str] => {
-            // TODO: Clean up `segment_arg_parser`
-            // category=Refactor
-            // - Surely there is a cleaner idomatic way to do these guards
-            // - Also see the match arm below
-            let offset = match u32::from_str_radix(offset_str, 16) {
-                Ok(x) => x,
-                Err(error) => return Err(error.to_string()),
-            };
-            let length = match u32::from_str_radix(length_str, 16) {
-                Ok(x) => x,
-                Err(error) => return Err(error.to_string()),
-            };
-
-            Ok(SegmentArg {
-                label: (*label).to_string(),
-                offset,
-                length,
-                mapped_file: None,
-                writeable: true,
-            })
-        }
-        [label, offset_str, length_str, file] => {
-            let offset = match u32::from_str_radix(offset_str, 16) {
-                Ok(x) => x,
-                Err(error) => return Err(error.to_string()),
-            };
-            let length = match u32::from_str_radix(length_str, 16) {
-                Ok(x) => x,
-                Err(error) => return Err(error.to_string()),
-            };
-
-            Ok(SegmentArg {
-                label: (*label).to_string(),
-                offset,
-                length,
-                mapped_file: Some(PathBuf::from(file)),
-                writeable: true,
-            })
-        }
-        _ => Err("Error".to_string()),
-    }
+    let format_error = || {
+        format!(
+            "Incorrect format for segment args [{s}]. Should be <label>:<offset>:<length> (hexadecimal); \
+             to put a file in a segment use --preload-segment, and --dump-segment to get one back."
+        )
+    };
+    let [label, offset, length] = s.split(':').collect::<Vec<_>>()[..] else {
+        return Err(format_error());
+    };
+    Ok(SegmentArg {
+        label: label.to_string(),
+        offset: u32::from_str_radix(offset, 16).map_err(|error| error.to_string())?,
+        length: u32::from_str_radix(length, 16).map_err(|error| error.to_string())?,
+        writeable: true,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,23 +76,7 @@ struct SegmentArg {
     pub label: String,
     pub offset: u32,
     pub length: u32,
-    pub mapped_file: Option<PathBuf>,
     pub writeable: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-enum Machine {
-    Legacy,
-    Sircle,
-}
-
-impl std::fmt::Display for Machine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Legacy => "legacy",
-            Self::Sircle => "sircle",
-        })
-    }
 }
 
 // These are built-in hardware implementations, selected once at VM startup.
@@ -165,42 +106,38 @@ impl std::str::FromStr for OptionalHardware {
 #[derive(Parser, Debug, Clone)]
 #[clap(author, version, about, long_about = None)]
 pub struct Args {
-    /// The program, loaded at address 0 of the original memory map. Not used with `--machine sircle`,
-    /// which takes `--cartridge`.
-    #[clap(short, long, value_parser, value_name = "FILE")]
-    program_file: Option<PathBuf>,
-
-    /// The memory map: `legacy` (the original, which the examples still use) or `sircle`, the
-    /// console of the system manual (working memory in region 0, the system ROM in 1, the cartridge
-    /// in 2, a bus error in 6 and 7, and a boot overlay).
-    #[arg(long, default_value_t = Machine::Legacy, value_enum)]
-    machine: Machine,
-
-    /// The cartridge image (`--machine sircle`). While the boot overlay is set it answers in region
-    /// 0, which is where the reset vector is read from.
-    #[clap(long, value_parser, value_name = "FILE")]
+    /// The cartridge image. While the boot overlay is set it answers in region 0, which is where
+    /// the reset vector is read from. (`--program-file` is the old name.)
+    #[clap(
+        short = 'c',
+        long,
+        alias = "program-file",
+        value_parser,
+        value_name = "FILE"
+    )]
     cartridge: Option<PathBuf>,
 
-    /// The system ROM image (`--machine sircle`). It answers in region 0 instead of the cartridge
-    /// if there is none, and a write to it clears the boot overlay.
+    /// The system ROM image. It answers in region 0 instead of the cartridge if there is none, and
+    /// a write to it clears the boot overlay.
     #[clap(long, value_parser, value_name = "FILE")]
     rom: Option<PathBuf>,
 
     /// Map the simulator's own devices, the terminal and the debug device, in region 7
-    /// (`--machine sircle`; the original map always has them).
+    /// .
     #[clap(long)]
     dev_devices: bool,
 
+    /// Extra RAM in region 7, `LABEL:ADDRESS:LENGTH` in hexadecimal.
     #[clap(short, long, value_parser = segment_arg_parser)]
     segment: Vec<SegmentArg>,
 
     /// Load a file into a RAM segment before the first clock: `LABEL:FILE`. The label is
-    /// `WORKING_MEMORY` or one of the `--segment` labels (`--machine sircle`).
+    /// `WORKING_MEMORY` or one of the `--segment` labels .
     #[clap(long, value_parser = segment_file_parser, value_name = "LABEL:FILE")]
     preload_segment: Vec<SegmentFileArg>,
 
     /// Write a RAM segment to a file when the simulation ends: `LABEL:FILE`. The labels are the same
-    /// as for `--preload-segment` (`--machine sircle`).
+    /// as for `--preload-segment` .
     #[clap(long, value_parser = segment_file_parser, value_name = "LABEL:FILE")]
     dump_segment: Vec<SegmentFileArg>,
 
@@ -368,10 +305,7 @@ fn setup_vm(args: &Args) -> Vm {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
-    let vsync_frequency = match args.machine {
-        Machine::Legacy => map_legacy(args, &mut bus_peripheral),
-        Machine::Sircle => map_sircle(args, &mut bus_peripheral),
-    };
+    let vsync_frequency = map_sircle(args, &mut bus_peripheral);
 
     Vm {
         bus_peripheral: RefCell::new(bus_peripheral),
@@ -379,101 +313,13 @@ fn setup_vm(args: &Args) -> Vm {
     }
 }
 
-fn map_legacy(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
-    let program_ram_device = new_ram_device_with_latency(WORKING_MEMORY_CYCLES);
-    let terminal_device = if args.preload_stdin {
-        new_terminal_device_with_preloaded_stdin(args.region.clki_hz())
-    } else {
-        new_terminal_device(args.region.clki_hz())
-    };
-    let debug_device = new_debug_device();
-
-    bus_peripheral.map_segment(
-        PROGRAM_SEGMENT,
-        0x0,
-        0xFFFF,
-        false,
-        Box::new(program_ram_device),
-    );
-    bus_peripheral.map_segment(
-        TERMINAL_SEGMENT,
-        0x000A_0000,
-        0xF,
-        true,
-        Box::new(terminal_device),
-    );
-    bus_peripheral.map_segment(
-        DEBUG_SEGMENT,
-        0x000B_0000,
-        0xF,
-        true,
-        Box::new(debug_device),
-    );
-
-    #[cfg(feature = "video")]
-    let vsync_frequency = if args.enable_video {
-        let video_device = new_video_device(args.region);
-        let vsync_frequency = video_device.vsync_frequency;
-        bus_peripheral.map_segment(
-            VIDEO_SEGMENT,
-            0x000C_0000,
-            0xFFFF,
-            true,
-            Box::new(video_device),
-        );
-        vsync_frequency
-    } else {
-        // If there isn't a video device, there is no need to limit the VM to a specific FPS
-        // but to keep things simple for now, lets default to 60 FPS
-        60f64
-    };
-
-    #[cfg(not(feature = "video"))]
-    let vsync_frequency = 60f64;
-
-    let program_file = args.program_file.as_ref().unwrap_or_else(|| {
-        Args::command()
-            .error(
-                clap::error::ErrorKind::MissingRequiredArgument,
-                "--program-file is required with --machine legacy",
-            )
-            .exit()
-    });
-    bus_peripheral.load_binary_data_into_segment_from_file(PROGRAM_SEGMENT, program_file);
-
-    for segment in args.segment.clone() {
-        if let Some(mapped_file) = segment.mapped_file {
-            let mm_ram_device = new_ram_device_file_mapped(mapped_file);
-            bus_peripheral.map_segment(
-                segment.label.as_str(),
-                segment.offset,
-                segment.length,
-                segment.writeable,
-                Box::new(mm_ram_device),
-            );
-        } else {
-            let standard_ram_device = new_ram_device_standard();
-            bus_peripheral.map_segment(
-                segment.label.as_str(),
-                segment.offset,
-                segment.length,
-                segment.writeable,
-                Box::new(standard_ram_device),
-            );
-        }
-    }
-
-    vsync_frequency
-}
-
-/// The image whose debug info (`<image>.dbg`) the debugger uses: the program of the original map,
-/// or the cartridge of SIRCLE, or the ROM if it boots from that alone.
+/// The image whose debug info (`<image>.dbg`) the debugger uses: the cartridge, or the ROM if it
+/// boots from that alone.
 fn debug_image_path(args: &Args) -> Result<PathBuf, String> {
-    match args.machine {
-        Machine::Legacy => args.program_file.clone(),
-        Machine::Sircle => args.cartridge.clone().or_else(|| args.rom.clone()),
-    }
-    .ok_or_else(|| "--debug needs a program to read debug info from".to_string())
+    args.cartridge
+        .clone()
+        .or_else(|| args.rom.clone())
+        .ok_or_else(|| "--debug needs a program to read debug info from".to_string())
 }
 
 fn read_image(path: &PathBuf) -> Vec<u8> {
@@ -504,14 +350,6 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
         machine.debug = Some(Box::new(new_debug_device()));
     }
     for segment in &args.segment {
-        if segment.mapped_file.is_some() {
-            Args::command()
-                .error(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    "--segment with a mapped file is only for --machine legacy",
-                )
-                .exit();
-        }
         machine.extra_ram.push(ExtraRam {
             label: segment.label.clone(),
             address: segment.offset,
@@ -569,7 +407,7 @@ mod hardware_tests {
 
     fn parse(selection: &[&str]) -> Args {
         Args::try_parse_from(
-            ["sirc-vm", "--program-file", "unused.bin"]
+            ["sirc-vm", "--cartridge", "unused.bin"]
                 .into_iter()
                 .chain(selection.iter().copied()),
         )
@@ -577,11 +415,9 @@ mod hardware_tests {
     }
 
     #[test]
-    fn the_sircle_machine_takes_a_cartridge_and_a_rom_instead_of_a_program_file() {
+    fn the_machine_takes_a_cartridge_and_a_rom() {
         let args = Args::try_parse_from([
             "sirc-vm",
-            "--machine",
-            "sircle",
             "--cartridge",
             "game.bin",
             "--rom",
@@ -589,11 +425,15 @@ mod hardware_tests {
             "--dev-devices",
         ])
         .unwrap();
-        assert_eq!(args.machine, Machine::Sircle);
         assert_eq!(args.cartridge, Some(PathBuf::from("game.bin")));
         assert_eq!(args.rom, Some(PathBuf::from("rom.bin")));
         assert!(args.dev_devices);
-        assert!(args.program_file.is_none());
+    }
+
+    #[test]
+    fn program_file_is_the_old_name_of_cartridge() {
+        let args = Args::try_parse_from(["sirc-vm", "--program-file", "game.bin"]).unwrap();
+        assert_eq!(args.cartridge, Some(PathBuf::from("game.bin")));
     }
 
     #[test]
@@ -605,19 +445,10 @@ mod hardware_tests {
             )
         };
         assert_eq!(
-            path(&["--program-file", "p.bin"]),
-            Ok(PathBuf::from("p.bin"))
-        );
-        let sircle = ["--machine", "sircle"];
-        assert_eq!(
-            path(&[&sircle[..], &["--cartridge", "c.bin", "--rom", "r.bin"]].concat()),
+            path(&["--cartridge", "c.bin", "--rom", "r.bin"]),
             Ok(PathBuf::from("c.bin"))
         );
-        assert_eq!(
-            path(&[&sircle[..], &["--rom", "r.bin"]].concat()),
-            Ok(PathBuf::from("r.bin"))
-        );
-        assert!(path(&sircle).is_err());
+        assert_eq!(path(&["--rom", "r.bin"]), Ok(PathBuf::from("r.bin")));
         assert!(path(&[]).is_err());
     }
 
@@ -625,8 +456,6 @@ mod hardware_tests {
     fn segments_can_be_loaded_from_and_dumped_to_files() {
         let args = Args::try_parse_from([
             "sirc-vm",
-            "--machine",
-            "sircle",
             "--rom",
             "r.bin",
             "--preload-segment",
@@ -652,9 +481,15 @@ mod hardware_tests {
     }
 
     #[test]
-    fn the_original_map_is_the_default() {
-        assert_eq!(parse(&[]).machine, Machine::Legacy);
-        assert!(Args::try_parse_from(["sirc-vm", "--machine", "snes"]).is_err());
+    fn a_segment_is_a_label_an_address_and_a_length_and_cannot_map_a_file() {
+        let args = Args::try_parse_from(["sirc-vm", "--segment", "scratch:00E20000:FFFF"]).unwrap();
+        assert_eq!(args.segment[0].label, "scratch");
+        assert_eq!(args.segment[0].offset, 0x00E2_0000);
+        assert_eq!(args.segment[0].length, 0xFFFF);
+        let error = Args::try_parse_from(["sirc-vm", "--segment", "file:00F00000:FFFF:./mem.bin"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--preload-segment"), "{error}");
     }
 
     #[test]
@@ -734,7 +569,7 @@ mod hardware_tests {
         for selection in ["unknown", "dma,unknown"] {
             let error = Args::try_parse_from([
                 "sirc-vm",
-                "--program-file",
+                "--cartridge",
                 "unused.bin",
                 "--optional-coprocessors",
                 selection,

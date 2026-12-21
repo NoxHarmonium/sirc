@@ -9,7 +9,7 @@
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
 # Word address of the RAM segment that faults-high.bin is loaded into: 0xE3_0000
 FAULTS_HIGH_OFFSET=14876672
-RUN_ARGS=-vv --machine sircle --cartridge ./faults.bin --dev-devices --segment SCRATCH:00E20000:10000 --segment FAULTS_HIGH:00E30000:10000 --preload-segment FAULTS_HIGH:./faults-high.bin --register-dump-file ./faults.register-dump
+RUN_ARGS=-vv --cartridge ./faults.bin --dev-devices --segment SCRATCH:00E20000:10000 --segment FAULTS_HIGH:00E30000:10000 --preload-segment FAULTS_HIGH:./faults-high.bin --register-dump-file ./faults.register-dump
 
 all: faults.bin
 

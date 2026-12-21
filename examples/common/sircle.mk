@@ -1,4 +1,4 @@
-# Shared by the examples that run on the SIRCLE memory map (--machine sircle).
+# Shared by the examples that run on the SIRCLE memory map.
 #
 # An example's Makefile sets NAME (and EXTRA_OBJECTS, if it has more than one source file), includes
 # this, and gets NAME.bin: the program linked into the cartridge (region 2) together with the shared
@@ -9,7 +9,7 @@ CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
 ROM_OFFSET=2097152
 .DEFAULT_GOAL := all
 CARTRIDGE_OFFSET=4194304
-SIRCLE_RUN_ARGS=--machine sircle --rom ./rom.bin --cartridge ./$(NAME).bin --dev-devices
+SIRCLE_RUN_ARGS=--rom ./rom.bin --cartridge ./$(NAME).bin --dev-devices
 
 rom.o: ../common/rom.sasm
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/rom.sasm --output-file rom.o
