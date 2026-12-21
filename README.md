@@ -109,7 +109,7 @@ $ cargo run --bin sirc_vm -- --help
 Usage: sirc_vm [OPTIONS]
 
 Options:
-  -c, --cartridge <FILE>           The cartridge (--program-file is the old name)
+  -c, --cartridge <FILE>           The cartridge
       --rom <FILE>                 The system ROM
       --dev-devices                The simulator's terminal and debug device
   -s, --segment <SEGMENT>          Extra RAM in region 7

@@ -107,14 +107,8 @@ impl std::str::FromStr for OptionalHardware {
 #[clap(author, version, about, long_about = None)]
 pub struct Args {
     /// The cartridge image. While the boot overlay is set it answers in region 0, which is where
-    /// the reset vector is read from. (`--program-file` is the old name.)
-    #[clap(
-        short = 'c',
-        long,
-        alias = "program-file",
-        value_parser,
-        value_name = "FILE"
-    )]
+    /// the reset vector is read from.
+    #[clap(short = 'c', long, value_parser, value_name = "FILE")]
     cartridge: Option<PathBuf>,
 
     /// The system ROM image. It answers in region 0 instead of the cartridge if there is none, and
@@ -431,9 +425,12 @@ mod hardware_tests {
     }
 
     #[test]
-    fn program_file_is_the_old_name_of_cartridge() {
-        let args = Args::try_parse_from(["sirc-vm", "--program-file", "game.bin"]).unwrap();
-        assert_eq!(args.cartridge, Some(PathBuf::from("game.bin")));
+    fn the_old_program_file_option_is_gone_not_an_alias() {
+        // An image linked for the old map would boot wrongly in the new one, so it must be an error.
+        let error = Args::try_parse_from(["sirc-vm", "--program-file", "game.bin"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--program-file"), "{error}");
     }
 
     #[test]
