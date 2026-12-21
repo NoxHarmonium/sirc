@@ -35,7 +35,7 @@ ExceptionUnitRegisters {
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x4003fe,
+            return_address: 0x400528,
             return_status_register: 0x1e00,
             saved_exception_level: 0x0,
         },
@@ -50,7 +50,7 @@ ExceptionUnitRegisters {
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x400400,
+            return_address: 0x40052a,
             return_status_register: 0x1e00,
             saved_exception_level: 0x0,
         },

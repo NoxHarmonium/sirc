@@ -185,28 +185,31 @@ MOVI    r4, $PPU_BG1_SCROLL_X
 MOVI    r6, #0x0180
 BRSR    @update_layer
 
-; BG2, the mountains: one pixel a frame
+; BG2, the mountains: one and a half pixels a frame
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $ANIM_FRAME
 LOAD    r1, (a)
+MOVR    r2, r1
+SHFT[N] r2, LSL #1
+ADDR    r1, r2
+SHFT[N] r1, LSR #1
 MOVI    r4, $PPU_BG2_SCROLL_X
 MOVI    r6, #0x0188
 BRSR    @update_layer
 
-; BG3, the far mountains: one pixel every two frames
+; BG3, the far mountains: one pixel a frame
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $ANIM_FRAME
 LOAD    r1, (a)
-SHFT[N] r1, LSR #1
 MOVI    r4, $PPU_BG3_SCROLL_X
 MOVI    r6, #0x0190
 BRSR    @update_layer
 
-; BG4, the sky: one pixel every eight frames
+; BG4, the sky: one pixel every two frames
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $ANIM_FRAME
 LOAD    r1, (a)
-SHFT[N] r1, LSR #3
+SHFT[N] r1, LSR #1
 MOVI    r4, $PPU_BG4_SCROLL_X
 MOVI    r6, #0x0198
 BRSR    @update_layer
@@ -252,13 +255,16 @@ LOAD    r4, (#4, a)
 ORRR    r4, r3
 STOR    (l), r4
 
-; Y: the base line plus a triangle wave from 0 to 15, with the ship's own phase
+; Y: the base line plus a triangle wave from 0 to 7, with the ship's own phase. The wave repeats every
+; 32 frames and the ships move a whole number of pixels a frame, so after 544 frames, the least time in
+; which every layer has also scrolled round a whole number of times, everything is back where it began
+; and the show loops.
 LOAD    r2, (#3, a)
 ADDR    r2, r5
-ANDI    r2, #31
-CMPI    r2, #16
+ANDI    r2, #15
+CMPI    r2, #8
 BRAN|<< @ship_wobble_done
-MOVI    r3, #31
+MOVI    r3, #15
 SUBR    r3, r2
 MOVR    r2, r3
 
