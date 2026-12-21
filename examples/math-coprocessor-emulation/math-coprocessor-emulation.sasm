@@ -15,8 +15,8 @@
 ;; r6 = 0x0000 (failure code, zero means no failure)
 ;; r7 = 0x7773 (caller value preserved across the final emulated MULU)
 
-.EQU $PROGRAM_SEGMENT #0x0000
-.EQU $SCRATCH_SEGMENT #0x0001
+.EQU $PROGRAM_SEGMENT #0x0040
+.EQU $SCRATCH_SEGMENT #0x0000
 .EQU $FRAME_CALLER_AH #0
 .EQU $FRAME_CALLER_AL #1
 .EQU $FRAME_CALLER_R4 #2
@@ -29,7 +29,7 @@
 .EQU $FRAME_WORDS #9
 
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 
 .ORG 0x0008
 .DQ @invalid_opcode_fault_handler
@@ -43,12 +43,12 @@
 ;; "User" Code
 ;;
 
-:start
+:main
 
 MOVI ah, $PROGRAM_SEGMENT
 MOVI al, #0
 ; Reserve l for simulator exit before entering protected mode.
-MOVI lh, #0x000B
+MOVI lh, #0x00E1
 MOVI ll, #0x0007
 ; The emulation frame is writable; PROGRAM is read-only.
 MOVI sh, $SCRATCH_SEGMENT

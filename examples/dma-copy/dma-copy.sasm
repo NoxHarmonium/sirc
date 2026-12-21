@@ -1,14 +1,14 @@
 ;; The same binary copies eight words with either the DMA chip or a small
 ;; invalid-opcode fallback. R6=CAFE means pointers and every copied word passed.
 ;; R5=0 identifies hardware; R5=1 identifies the software fallback.
-; The read-only program segment contains the eight source words.
-.EQU $PROGRAM_SEGMENT #0
-; Writable RAM holds the copy destination and the path marker.
-.EQU $SCRATCH_SEGMENT #1
+; The cartridge (region 2, read-only) contains the eight source words.
+.EQU $PROGRAM_SEGMENT #0x0040
+; Working memory, above the vector table copied to its start, holds the copy destination and the path marker.
+.EQU $SCRATCH_SEGMENT #0x0000
 ; Word offset of the source data within PROGRAM (see the final .ORG).
 .EQU $SOURCE_OFFSET #0x0800
-; First destination word within SCRATCH; l addresses this buffer.
-.EQU $DESTINATION_OFFSET #0x0100
+; First destination word within working memory; l addresses this buffer.
+.EQU $DESTINATION_OFFSET #0x0300
 ; Scratch word recording who copied: 0 = hardware, 1 = software fallback.
 .EQU $PATH_MARKER_OFFSET #0x0200
 ; Eight words exercise a full seven-register chunk and a short final chunk.
@@ -16,7 +16,7 @@
 ; Expected source low word after advancing SOURCE_OFFSET by COPY_WORDS.
 .EQU $SOURCE_END #0x0808
 ; Expected destination low word after advancing DESTINATION_OFFSET by COPY_WORDS.
-.EQU $DESTINATION_END #0x0108
+.EQU $DESTINATION_END #0x0308
 ; Raw command reported in fault metadata for this fixed DMAT a,l,#8 call.
 .EQU $DMAT_EIGHT_WORDS_COMMAND #0x2A08
 ; EU link 6 holds the faulting PC and saved SR; advance its PC after emulation.
@@ -30,7 +30,7 @@
 ; Failure signature in r6 if any pointer or data comparison fails.
 .EQU $CHECK_FAILED #0xDEAD
 ; Simulator debug MMIO segment, used only to terminate this example.
-.EQU $DEBUG_SEGMENT #0x000B
+.EQU $DEBUG_SEGMENT #0x00E1
 ; Word offset of the debug device exit-request register.
 .EQU $DEBUG_EXIT_OFFSET #7
 ; The debug device exits when its exit-request register is written with 1.
@@ -39,12 +39,12 @@
 .EQU $SOFTWARE_PATH #1
 
 .ORG 0x0000
-.DQ @start
+.DQ @boot
 .ORG 0x0008
 .DQ @missing_dma
 
 .ORG 0x0200
-:start
+:main
 MOVI ah, $PROGRAM_SEGMENT
 MOVI al, $SOURCE_OFFSET
 MOVI lh, $SCRATCH_SEGMENT
