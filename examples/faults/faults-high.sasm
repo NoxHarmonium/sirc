@@ -1,11 +1,11 @@
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0000
+.EQU $PROGRAM_SEGMENT               #0x0040
 .EQU $SCRATCH_SEGMENT               #0x00E2
 .EQU $PROGRAM_SEGMENT_HIGH          #0x00E3
 
 ; Section to test program counter overflow
 ; without trying to execute the vector table
-; that lives at 0x0000 in the main segment
+; that lives at 0x0000 in working memory
 
 ; Note: This is not linked together with the main program
 ; This is compiled as a separate program and mapped as a separate segment

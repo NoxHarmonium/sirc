@@ -1,5 +1,6 @@
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0000
+;; The program runs from the cartridge (boot.sasm jumps to :main), so its segment is the cartridge's
+.EQU $PROGRAM_SEGMENT               #0x0040
 .EQU $SCRATCH_SEGMENT               #0x00E2
 .EQU $PROGRAM_SEGMENT_HIGH          #0x00E3
 
@@ -19,7 +20,7 @@
 
 ; Reserved space for 256x32 bit exception vectors
 .ORG 0x0000
-.DQ @init
+.DQ @boot
 .ORG 0x0002
 .DQ @bus_fault_handler
 .ORG 0x0004
@@ -43,7 +44,7 @@
 .DQ @level_five_interrupt_handler
 
 .ORG 0x0200
-:init
+:main
 MOVI    r1, #1
 MOVI    r2, #1
 ; Final r3 is 1 + 0x000F (LOAD overflow) + 0x0F00 (PC overflow) = 0x0F10.
@@ -327,6 +328,11 @@ ANDI    r7, #0x7FFF
 ETTR    #6, r7
 RETE
 
-; Trampoline for faults-high to come back
+; Trampoline for faults-high to come back, at the end of the cartridge's first segment.
 .ORG 0xFFF0
 MOVI    pl, @return_from_testing_pc_overflow_no_fault
+
+; The program counter does not carry into the next segment, so the shared boot code, which the linker
+; puts after this file, has to start a segment of its own: pad this file to the end of its segment.
+.ORG 0xFFFE
+MOVR    r1, r1

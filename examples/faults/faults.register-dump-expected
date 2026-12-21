@@ -14,7 +14,7 @@ Registers {
     al: 0x7,
     sh: 0x0,
     sl: 0x0,
-    ph: 0x0,
+    ph: 0x40,
     pl: 0x25e,
     coprocessor_select_register: 0x0,
 }
@@ -50,12 +50,12 @@ ExceptionUnitRegisters {
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x254,
+            return_address: 0x400254,
             return_status_register: 0x0,
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x256,
+            return_address: 0x400256,
             return_status_register: 0x0,
             saved_exception_level: 0x7,
         },
