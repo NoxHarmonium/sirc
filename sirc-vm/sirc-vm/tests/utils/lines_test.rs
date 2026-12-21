@@ -118,3 +118,25 @@ pub fn test_translate_line_column_to_pc() {
         translate_line_column_to_pc(&program_debug_info, "UNIT_TEST.sasm", (22, 1))
     );
 }
+
+#[test]
+pub fn a_debug_map_moved_to_the_cartridge_finds_lines_by_physical_address() {
+    // The VM reports the program counter as a physical word address, and a program linked into
+    // the cartridge runs at 0x40_0000 and up, so the debug map is moved by the same amount.
+    const CARTRIDGE: u32 = 0x0040_0000;
+    let moved = get_debug_info().offset_by(CARTRIDGE);
+
+    // The old addresses are not in the program any more.
+    assert_eq!(None, translate_pc_to_line_column(&moved, 0x0200));
+    assert_eq!(
+        translate_pc_to_line_column(&get_debug_info(), 0x0200),
+        translate_pc_to_line_column(&moved, CARTRIDGE + 0x0200)
+    );
+    assert!(translate_pc_to_line_column(&moved, CARTRIDGE + 0x0200).is_some());
+    assert_eq!(
+        Some(CARTRIDGE + 0x0208),
+        translate_line_column_to_pc(&moved, "UNIT_TEST.sasm", (15, 1))
+    );
+    // Moving by nothing changes nothing.
+    assert_eq!(get_debug_info(), get_debug_info().offset_by(0));
+}

@@ -16,6 +16,10 @@ It should associate any files with the `.sasm` extension with the SIRC assembly 
 
 ### Debugging
 
+Link the program at the address it runs from (the cartridge is at word address `0x40_0000`, which is `--segment-offset 4194304`),
+so that the debug map the linker writes next to the image (`program.bin.dbg`) has the physical addresses that the VM reports.
+The examples' Makefiles do this (`examples/common/sircle.mk`), and `make debug` in an example starts the VM in debug mode.
+
 Start sirc-vm in debug mode. For example:
 
 ```
