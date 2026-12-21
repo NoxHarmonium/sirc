@@ -531,18 +531,24 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     #[cfg(not(feature = "video"))]
     let vsync_frequency = 60f64;
 
-    let ram_labels = machine.ram_labels();
-    for file in args.preload_segment.iter().chain(&args.dump_segment) {
-        if !ram_labels.contains(&file.label) {
+    // Check the file options against the RAM there will be, before anything is mapped.
+    let preloads: Vec<(&SegmentFileArg, Vec<u8>)> = args
+        .preload_segment
+        .iter()
+        .map(|file| (file, read_image(&file.file)))
+        .collect();
+    let checks = preloads
+        .iter()
+        .map(|(file, bytes)| (file.label.as_str(), bytes.len()))
+        .chain(
+            args.dump_segment
+                .iter()
+                .map(|file| (file.label.as_str(), 0)),
+        );
+    for (label, bytes) in checks {
+        if let Err(message) = machine.check_ram_file(label, bytes) {
             Args::command()
-                .error(
-                    clap::error::ErrorKind::InvalidValue,
-                    format!(
-                        "there is no RAM segment called {} (there is {})",
-                        file.label,
-                        ram_labels.join(", ")
-                    ),
-                )
+                .error(clap::error::ErrorKind::InvalidValue, message)
                 .exit();
         }
     }
@@ -551,8 +557,8 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
             .error(clap::error::ErrorKind::InvalidValue, message)
             .exit();
     }
-    for file in &args.preload_segment {
-        bus_peripheral.load_binary_data_into_segment(&file.label, &read_image(&file.file));
+    for (file, bytes) in &preloads {
+        bus_peripheral.load_binary_data_into_segment(&file.label, bytes);
     }
     vsync_frequency
 }

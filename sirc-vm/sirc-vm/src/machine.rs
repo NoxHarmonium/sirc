@@ -62,13 +62,34 @@ pub struct Sircle {
 }
 
 impl Sircle {
-    /// The labels of the RAM segments a file can be loaded into or dumped from: working memory
-    /// and the extra RAM. (The ROM and the cartridge come from `--rom` and `--cartridge`.)
-    #[must_use]
-    pub fn ram_labels(&self) -> Vec<String> {
-        std::iter::once(WORKING_MEMORY.to_string())
-            .chain(self.extra_ram.iter().map(|ram| ram.label.clone()))
-            .collect()
+    /// Checks that a file of `bytes` bytes can go into, or come from, the RAM segment `label`:
+    /// working memory or one of the extra RAM segments. (The ROM and the cartridge come from
+    /// `--rom` and `--cartridge`.)
+    ///
+    /// # Errors
+    /// Returns a message if there is no such RAM segment, or the file is larger than it.
+    pub fn check_ram_file(&self, label: &str, bytes: usize) -> Result<(), String> {
+        let segments = std::iter::once((WORKING_MEMORY, 0x1_0000))
+            .chain(
+                self.extra_ram
+                    .iter()
+                    .map(|ram| (ram.label.as_str(), ram.size)),
+            )
+            .collect::<Vec<_>>();
+        let Some((_, words)) = segments.iter().find(|(name, _)| *name == label) else {
+            let names: Vec<_> = segments.iter().map(|(name, _)| *name).collect();
+            return Err(format!(
+                "there is no RAM segment called {label} (there is {})",
+                names.join(", ")
+            ));
+        };
+        if bytes > *words as usize * 2 {
+            return Err(format!(
+                "the file is {bytes} bytes but RAM segment {label} is {words} words ({} bytes)",
+                *words as usize * 2
+            ));
+        }
+        Ok(())
     }
 
     /// Maps the machine onto `bus`.
@@ -88,7 +109,27 @@ impl Sircle {
         if self.debug.is_some() {
             ranges.push((DEBUG, DEBUG_ADDRESS, DEBUG_WORDS));
         }
-        for ram in &self.extra_ram {
+        let reserved = [
+            WORKING_MEMORY,
+            SYSTEM_ROM,
+            CARTRIDGE,
+            VIDEO,
+            TERMINAL,
+            DEBUG,
+        ];
+        for (index, ram) in self.extra_ram.iter().enumerate() {
+            if reserved.contains(&ram.label.as_str()) {
+                return Err(format!(
+                    "extra segment {} has the name of a built-in device; choose another label",
+                    ram.label
+                ));
+            }
+            if self.extra_ram[..index]
+                .iter()
+                .any(|other| other.label == ram.label)
+            {
+                return Err(format!("there are two extra segments called {}", ram.label));
+            }
             if ram.address < SIMULATOR_BASE
                 || ram
                     .address
