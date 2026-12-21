@@ -104,6 +104,46 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_682_cycles_and_a_frame_is_that_many_times_the_lines() {
+        assert_eq!(CYCLES_PER_LINE, 682);
+        for (region, lines, blanking_lines, frame, blanking) in [
+            (Region::Ntsc, 262, 38, 178_684, 25_916),
+            (Region::Pal, 312, 88, 212_784, 60_016),
+        ] {
+            assert_eq!(region.lines_per_frame(), lines);
+            assert_eq!(region.lines_per_frame() - VISIBLE_LINES, blanking_lines);
+            assert_eq!(region.cycles_per_frame(), 682 * u32::from(lines));
+            assert_eq!(region.cycles_per_frame(), frame);
+            assert_eq!(region.vertical_blanking_cycles(), blanking);
+            assert_eq!(
+                region.vertical_blanking_cycles(),
+                682 * u32::from(blanking_lines)
+            );
+        }
+    }
+
+    #[test]
+    fn the_times_in_the_rates_table_follow_from_the_clock() {
+        // System manual, Clocks, "Rates in Both Regions", to the digits it gives.
+        let seconds = |region: Region, cycles: u32| f64::from(cycles) / f64::from(region.clki_hz());
+        let near = |value: f64, expected: f64, tolerance: f64| (value - expected).abs() < tolerance;
+        let ntsc = |cycles| seconds(Region::Ntsc, cycles);
+        let pal = |cycles| seconds(Region::Pal, cycles);
+
+        assert!(near(ntsc(1) * 1e9, 93.1, 0.05) && near(pal(1) * 1e9, 94.0, 0.05));
+        assert!(near(ntsc(6) * 1e9, 558.7, 0.05) && near(pal(6) * 1e9, 563.9, 0.05));
+        assert!(near(ntsc(2) * 1e9, 186.2, 0.05) && near(pal(2) * 1e9, 188.0, 0.05));
+        assert!(near(ntsc(CYCLES_PER_LINE) * 1e6, 63.51, 0.005));
+        assert!(near(pal(CYCLES_PER_LINE) * 1e6, 64.09, 0.005));
+        let frame = |region: Region| seconds(region, region.cycles_per_frame()) * 1e3;
+        assert!(near(frame(Region::Ntsc), 16.64, 0.005));
+        assert!(near(frame(Region::Pal), 20.00, 0.005));
+        let blanking = |region: Region| seconds(region, region.vertical_blanking_cycles()) * 1e3;
+        assert!(near(blanking(Region::Ntsc), 2.41, 0.005));
+        assert!(near(blanking(Region::Pal), 5.64, 0.005));
+    }
+
+    #[test]
     fn the_frame_rates_match_the_system_manual() {
         assert!((Region::Ntsc.frame_rate_hz() - 60.10).abs() < 0.005);
         assert!((Region::Pal.frame_rate_hz() - 50.01).abs() < 0.005);

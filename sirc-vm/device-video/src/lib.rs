@@ -607,12 +607,13 @@ mod tile_data;
 mod tests {
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
+    use crate::{new_headless_video_device, VSYNC_INTERRUPT};
     use crate::{
         new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, WIDTH_PIXELS,
     };
     use image::ImageFormat;
     use oxipng::{optimize_from_memory, Options, StripChunks};
-    use peripheral_bus::clock::Region;
+    use peripheral_bus::clock::{Region, CYCLES_PER_LINE};
     use peripheral_bus::device::{BusAssertions, Device};
     use std::io::Cursor;
 
@@ -709,6 +710,39 @@ mod tests {
         assert_eq!((ntsc.total_lines, pal.total_lines), (262, 312));
         assert!((ntsc.vsync_frequency - 60.10).abs() < 0.005);
         assert!((pal.vsync_frequency - 50.01).abs() < 0.005);
+    }
+
+    #[test]
+    fn a_line_is_682_polls_and_a_frame_is_the_regions_cycles_per_frame() {
+        // One poll is one CLKI cycle (system manual, Clocks and Timing Between the Chips).
+        for region in [Region::Ntsc, Region::Pal] {
+            let frame = region.cycles_per_frame();
+            let mut video_device = new_headless_video_device(region);
+            let mut line = video_device.line;
+            let mut line_changes = vec![];
+            let mut frame_starts = vec![];
+            // Two frames and a bit: the start of a frame is the vertical sync pulse.
+            for poll in 0..frame * 2 + 10 {
+                let assertions = video_device.poll(BusAssertions::default(), false);
+                if assertions.interrupt_assertion & VSYNC_INTERRUPT != 0 {
+                    frame_starts.push(poll);
+                }
+                if video_device.line != line {
+                    line = video_device.line;
+                    line_changes.push(poll);
+                }
+            }
+            assert_eq!(frame_starts, vec![0, frame, frame * 2], "{region}: frame");
+            // Every line, the wrap to the next frame included, is the same length.
+            for pair in line_changes.windows(2) {
+                assert_eq!(pair[1] - pair[0], CYCLES_PER_LINE, "{region}: line");
+            }
+            assert_eq!(
+                line_changes.len(),
+                usize::from(region.lines_per_frame()) * 2,
+                "{region}: lines in two frames"
+            );
+        }
     }
 
     #[test]
