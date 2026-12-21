@@ -117,6 +117,9 @@ pub struct VideoDevice {
     quit_requested: bool,
     /// An access to video memory that has been taken and is waiting for its second cycle.
     vram_access: Option<VramAccess>,
+    /// `GD` as it was at the first cycle of the line: a change to `CONFIG` takes effect at the start of
+    /// the next line (SIRCADA manual, Base Configuration Register).
+    graphics_disable_at_line_start: u8,
 
     // Native
     vram: Vec<u16>,
@@ -282,6 +285,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         region,
         quit_requested: false,
         vram_access: None,
+        graphics_disable_at_line_start: 1,
         buffer: vec![0; total_pixels as usize],
         frontend,
         vram: vec![0; VRAM_SIZE],
@@ -322,7 +326,7 @@ impl VideoDevice {
     /// Video memory and the sprite table are the CPU's only in vertical blanking, or while the picture
     /// is turned off (`GD`), when the device makes no reads (SIRCADA manual, Access During Rendering).
     fn video_memory_is_open(&self) -> bool {
-        self.line >= HEIGHT_PIXELS || self.ppu_registers.base_config.graphics_disable() == 1
+        self.line >= HEIGHT_PIXELS || self.graphics_disable_at_line_start == 1
     }
 
     /// The device's side of a bus access. Registers, the palette and the sprite table answer in the
@@ -386,6 +390,7 @@ impl VideoDevice {
         let mut lines = 0;
         let registers = &mut self.ppu_registers;
         if self.line_clock == 0 {
+            self.graphics_disable_at_line_start = registers.base_config.graphics_disable();
             registers.vertical_line = self.line;
             let blanking = self.line >= HEIGHT_PIXELS;
             registers.status.set_vertical_blanking(u8::from(blanking));
@@ -645,6 +650,7 @@ impl Device for VideoDevice {
     fn reset(&mut self) {
         self.vram_access = None;
         self.ppu_registers = PpuRegisters::new(self.region);
+        self.graphics_disable_at_line_start = self.ppu_registers.base_config.graphics_disable();
         self.line_clock = 0;
         self.line = 0;
         self.state = RenderStateMachine::FrontPorch;
@@ -1375,8 +1381,10 @@ mod tests {
         assert_eq!(bus_write(&mut device, 0x0017, 9), 1);
         assert_eq!(bus_read(&mut device, 0x0017), (9, 1));
 
-        // Nothing was written: the old contents are there when it is open again
+        // Nothing was written: the old contents are there when it is open again (GD is sampled at the
+        // start of a line, so it is the next line that is open)
         device.write_address(0x0000, 0x8078);
+        step_n(&mut device, CYCLES_PER_LINE);
         assert_eq!(bus_read(&mut device, 0x8000), (0xAAAA, 2));
         assert_eq!(bus_read(&mut device, 0x7000), (0xBBBB, 1));
     }
@@ -1395,6 +1403,29 @@ mod tests {
         );
         assert_eq!(device.line, 0);
         assert_eq!(bus_read(&mut device, 0x8000), (0, 2));
+    }
+
+    #[test]
+    fn a_change_to_gd_takes_effect_at_the_start_of_the_next_line() {
+        // Setting GD in the middle of a drawn line does not open the memory until the next line
+        let mut device = drawing_device();
+        let line = device.line;
+        device.write_address(0x0000, 0x8078);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x1111), 2);
+        assert_eq!(bus_write(&mut device, 0x7000, 0x1111), 1);
+        assert_eq!((device.vram[0], device.sprite_table[0]), (0, 0));
+        step_n(&mut device, CYCLES_PER_LINE);
+        assert_ne!(device.line, line);
+        assert_eq!(bus_write(&mut device, 0x8000, 0x2222), 2);
+        assert_eq!(device.vram[0], 0x2222);
+
+        // And clearing GD in the middle of a line leaves the memory open until the line ends
+        device.write_address(0x0000, 0x0078);
+        assert_eq!(bus_write(&mut device, 0x8001, 0x3333), 2);
+        assert_eq!(device.vram[1], 0x3333);
+        step_n(&mut device, CYCLES_PER_LINE);
+        assert_eq!(bus_write(&mut device, 0x8001, 0x4444), 2);
+        assert_eq!(device.vram[1], 0x3333);
     }
 
     #[test]
