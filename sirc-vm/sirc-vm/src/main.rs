@@ -96,6 +96,24 @@ fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SegmentFileArg {
+    label: String,
+    file: PathBuf,
+}
+
+fn segment_file_parser(s: &str) -> Result<SegmentFileArg, String> {
+    match s.split_once(':') {
+        Some((label, file)) if !label.is_empty() && !file.is_empty() => Ok(SegmentFileArg {
+            label: label.to_string(),
+            file: PathBuf::from(file),
+        }),
+        _ => Err(format!(
+            "'{s}' is not in the format <label>:<file>, for example SCRATCH:./data.bin"
+        )),
+    }
+}
+
 #[derive(Clone, Debug)]
 struct SegmentArg {
     pub label: String,
@@ -175,6 +193,16 @@ pub struct Args {
 
     #[clap(short, long, value_parser = segment_arg_parser)]
     segment: Vec<SegmentArg>,
+
+    /// Load a file into a RAM segment before the first clock: `LABEL:FILE`. The label is
+    /// `WORKING_MEMORY` or one of the `--segment` labels (`--machine sircle`).
+    #[clap(long, value_parser = segment_file_parser, value_name = "LABEL:FILE")]
+    preload_segment: Vec<SegmentFileArg>,
+
+    /// Write a RAM segment to a file when the simulation ends: `LABEL:FILE`. The labels are the same
+    /// as for `--preload-segment` (`--machine sircle`).
+    #[clap(long, value_parser = segment_file_parser, value_name = "LABEL:FILE")]
+    dump_segment: Vec<SegmentFileArg>,
 
     #[clap(short, long, value_parser, value_name = "FILE")]
     register_dump_file: Option<PathBuf>,
@@ -304,6 +332,18 @@ fn main() {
         run_vm_traced(&vm, dump_file, &next_trace_path(trace_dir), detail);
     } else {
         run_vm(&vm, dump_file);
+    }
+
+    for file in &args.dump_segment {
+        let contents = vm.bus_peripheral.borrow_mut().dump_segment(&file.label);
+        if let Err(error) = std::fs::write(&file.file, contents) {
+            error!(
+                "Could not write segment {} to {}: {error}",
+                file.label,
+                file.file.display()
+            );
+            exit(1);
+        }
     }
 
     info!("Simulation termination requested. Exiting with code zero; example checks determine success from their output.");
@@ -491,10 +531,34 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> f64 {
     #[cfg(not(feature = "video"))]
     let vsync_frequency = 60f64;
 
+    // Check the file options against the RAM there will be, before anything is mapped.
+    let preloads: Vec<(&SegmentFileArg, Vec<u8>)> = args
+        .preload_segment
+        .iter()
+        .map(|file| (file, read_image(&file.file)))
+        .collect();
+    let checks = preloads
+        .iter()
+        .map(|(file, bytes)| (file.label.as_str(), bytes.len()))
+        .chain(
+            args.dump_segment
+                .iter()
+                .map(|file| (file.label.as_str(), 0)),
+        );
+    for (label, bytes) in checks {
+        if let Err(message) = machine.check_ram_file(label, bytes) {
+            Args::command()
+                .error(clap::error::ErrorKind::InvalidValue, message)
+                .exit();
+        }
+    }
     if let Err(message) = machine.map_onto(bus_peripheral) {
         Args::command()
             .error(clap::error::ErrorKind::InvalidValue, message)
             .exit();
+    }
+    for (file, bytes) in &preloads {
+        bus_peripheral.load_binary_data_into_segment(&file.label, bytes);
     }
     vsync_frequency
 }
@@ -555,6 +619,36 @@ mod hardware_tests {
         );
         assert!(path(&sircle).is_err());
         assert!(path(&[]).is_err());
+    }
+
+    #[test]
+    fn segments_can_be_loaded_from_and_dumped_to_files() {
+        let args = Args::try_parse_from([
+            "sirc-vm",
+            "--machine",
+            "sircle",
+            "--rom",
+            "r.bin",
+            "--preload-segment",
+            "SCRATCH:in.bin",
+            "--dump-segment",
+            "SCRATCH:out/report.bin",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.preload_segment,
+            [SegmentFileArg {
+                label: "SCRATCH".into(),
+                file: PathBuf::from("in.bin")
+            }]
+        );
+        assert_eq!(args.dump_segment[0].file, PathBuf::from("out/report.bin"));
+        for bad in ["SCRATCH", ":file", "SCRATCH:"] {
+            assert!(
+                Args::try_parse_from(["sirc-vm", "--dump-segment", bad]).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

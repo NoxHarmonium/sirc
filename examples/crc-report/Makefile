@@ -7,28 +7,19 @@
 # segment directly). See PLAN.md in this directory for the full spec.
 
 # --no-default-features disables the video device
-CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
-RUN_ARGS=-vv --program-file ./crc-report.bin --segment SCRATCH:00010000:10000 --segment report_file:00E00000:FFFF:./report_file.bin --register-dump-file ./crc-report.register-dump
+NAME=crc-report
+EXTRA_OBJECTS=monitor.o
+include ../common/sircle.mk
+RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --segment SCRATCH:00E20000:10000 --segment report_file:00E30000:FFFF --dump-segment report_file:./report_file.bin --register-dump-file ./crc-report.register-dump
 
 all: crc-report.bin
 
-crc-report.o: crc-report.sasm
-	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file crc-report.sasm --output-file crc-report.o
-
-monitor.o: monitor.sasm
-	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file monitor.sasm --output-file monitor.o
-
-crc-report.bin: crc-report.o monitor.o
-	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset 0 --output-file crc-report.bin crc-report.o monitor.o
-
-run: crc-report.bin
+run: crc-report.bin rom.bin
 	rm -f ./report_file.bin
-	truncate -s 131070 ./report_file.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS}
 
-debug: crc-report.bin
+debug: crc-report.bin rom.bin
 	rm -f ./report_file.bin
-	truncate -s 131070 ./report_file.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS} --debug
 
 # Prints the first bytes of the report file so a human (or the agent) can eyeball
@@ -42,7 +33,7 @@ check: run
 	od -An -tx1 -N10 ./report_file.bin | tr -d ' \n' | diff -u - ./report_file.expected
 
 clean:
-	rm -f crc-report.bin crc-report.o monitor.o crc-report.bin.dbg report_file.bin crc-report.register-dump
+	rm -f crc-report.bin crc-report.o boot.o rom.o rom.bin monitor.o crc-report.bin.dbg report_file.bin crc-report.register-dump
 
 clean_all: clean
 	cargo clean ${CARGO_ARGS}
