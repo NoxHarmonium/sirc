@@ -20,6 +20,16 @@
         "*"
       ],
       "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "pixels draws with a particular wgpu and the browser prototype must name the same one (two copies break the wasm build). Move wgpu only when pixels does.",
+      "matchPackageNames": [
+        "wgpu"
+      ],
+      "matchFileNames": [
+        "sirc-vm/design/frontend-prototype/Cargo.toml"
+      ],
+      "enabled": false
     }
   ]
 }
