@@ -1,0 +1,70 @@
+# Running programs: the `assembler`, `linker` and `sirc_vm` command lines
+
+The manuals describe a period toolchain (an assembler and a linker) and leave out how a host runs the result. This file
+is the reference for the modern tools in this repository, which do not have to match the manuals' toolchain chapter
+exactly. For how the simulator is built, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Use `--no-default-features` on all three unless you need the video window.
+
+## Assembling and linking
+
+```sh
+assembler --input-file prog.sasm --output-file prog.o
+linker --segment-offset <N> --output-file prog.bin prog.o [more.o ...]
+```
+
+`--segment-offset` is a decimal word address added to every label. Link to the address the program runs from:
+
+| Runs from | `--segment-offset` | Address |
+| --- | --- | --- |
+| Cartridge | `4194304` | `0x40_0000` |
+| System ROM | `2097152` | `0x20_0000` |
+| Working memory | `0` | `0x00_0000` |
+
+The linker writes `prog.bin` and a debug map `prog.bin.dbg` with the same offset applied, so the debug adapter reports
+source lines for the addresses the CPU runs at.
+
+## Running
+
+```sh
+sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS:LENGTH]...
+        [--preload-segment LABEL:FILE]... [--dump-segment LABEL:FILE]... [--register-dump-file FILE]
+```
+
+`sirc_vm` builds the SIRCLE machine from its options and starts the CPU through the reset vector. It needs a
+`--rom` or a `--cartridge`, because something has to answer the reset vector, and refuses to start without one.
+
+| Option | Meaning |
+| --- | --- |
+| `-c`, `--cartridge FILE` | Cartridge image in region 2. While the boot overlay is set it also answers in region 0 (unless there is a ROM). |
+| `--rom FILE` | System ROM image in region 1. It answers in region 0 while the overlay is set, and a CPU write to it clears the overlay. |
+| `--dev-devices` | Maps the terminal (`0xE0_0000`) and the debug device (`0xE1_0000`) in region 7. |
+| `-s`, `--segment LABEL:ADDRESS:LENGTH` | Extra RAM in region 7, in hexadecimal words. Repeatable. Labels must be unique and not a name already used. |
+| `--preload-segment LABEL:FILE` | Loads a file into `WORKING_MEMORY` or a `--segment` before the first clock. It must fit. |
+| `--dump-segment LABEL:FILE` | Writes the same kind of segment to a file when the simulation ends. |
+| `-r`, `--register-dump-file FILE` | Writes the final registers when the simulation ends. This is how the examples check their results. |
+| `-e`, `--enable-video` | Maps the video device in region 3 (needs the `video` feature). |
+| `-d`, `--debug` | Starts the debug adapter. |
+| `--region ntsc\|pal` | The television standard: oscillator and lines in a frame. Default `ntsc`. |
+| `--optional-coprocessors LIST` | `dma`, `math`, `dma,math` or `none` (see [README.md](README.md)). |
+| `-v`, `-q` | More or less logging. |
+
+ROM and cartridge images are limited to one 64K-word segment (128 KB). A write to either is ignored without `BPER`.
+Working memory is always mapped. A cycle to a region with nothing in it signals `BERR`.
+
+`--force-eager`, `--trace-dir`, `--trace-full` and `--preload-stdin` are for comparing runs; see
+[ARCHITECTURE.md](ARCHITECTURE.md) and `examples/check-lazy-equivalence.sh`.
+
+## The development devices
+
+`--dev-devices` adds two devices that the SIRCLE hardware does not have. Examples use them to report results.
+
+- **Terminal**, at `0xE0_0000`: serial-style input and output on the host's stdin and stdout.
+- **Debug device**, at `0xE1_0000`:
+  - Word `0x7`, the exit register: storing `1` stops the simulation. Other values and reads do nothing. The register dump is
+    written first, and the host exit status is zero, so a test must inspect the dump, not the status.
+  - Word `0x8`, the held interrupt lines: bits 0 to 3 hold IRQ1 to IRQ4 asserted. A reset clears them.
+
+A program stores to the exit register with ordinary instructions (`ah` = `0x00E1`, `al` = `0x0007`, then `STOR (a), r7`
+with `r7` = 1), which clobbers those registers and `r7`. See [examples/common/README.md](../examples/common/README.md)
+for the shared start-up code and Makefile rules the examples use.

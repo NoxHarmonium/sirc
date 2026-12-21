@@ -1,5 +1,8 @@
 # SIRC VM hardware configuration
 
+For the `assembler`, `linker` and `sirc_vm` command lines, the memory map options and the development devices, see
+[TOOLING.md](TOOLING.md).
+
 Optional coprocessors are selected when starting the VM. The default machine
 has only the mandatory processing and exception units. Missing optional units
 raise invalid opcode so programs can provide software emulation.
