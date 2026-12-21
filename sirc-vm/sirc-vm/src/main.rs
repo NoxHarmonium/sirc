@@ -13,7 +13,7 @@
 )]
 // #![deny(warnings)]
 
-use std::{cell::RefCell, path::PathBuf, process::exit, thread};
+use std::{cell::RefCell, path::PathBuf, process::exit, thread, time::Duration};
 
 use clap::{CommandFactory, Parser};
 use log::{error, info, Level};
@@ -31,6 +31,7 @@ use peripheral_cpu::{
     new_cpu_peripheral_with_config, CpuConfig,
 };
 use sirc_vm::machine::{ExtraRam, Sircle};
+use sirc_vm::utils::join::join_within;
 
 #[cfg(feature = "video")]
 use device_video::{new_video_device, HEIGHT_PIXELS, WIDTH_PIXELS};
@@ -198,6 +199,9 @@ impl Args {
     }
 }
 
+/// How long to wait, once the VM has ended, for the debug adapter to finish sending its last event.
+const DEBUGGER_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
 fn main() {
     const {
         assert!(
@@ -230,6 +234,7 @@ fn main() {
     let dump_file = args.register_dump_file.clone();
     let vm = setup_vm(&args);
 
+    let mut debugger_join_handle = None;
     if args.debug {
         let channels = create_server_channels();
 
@@ -244,16 +249,14 @@ fn main() {
                     .error(clap::error::ErrorKind::Io, message)
                     .exit()
             });
-        let debugger_join_handle = thread::spawn(move || {
+        debugger_join_handle = Some(thread::spawn(move || {
             let result = start_server(channels.debugger, &program_debug_info);
             if let Err(error) = result {
                 error!("Error occurred in debug server: {error:?}");
             }
-        });
+        }));
 
         run_vm_debug(&vm, dump_file, channels.vm);
-        info!("Waiting on debugger thread...");
-        debugger_join_handle.join().unwrap();
     } else if let Some(trace_dir) = &args.trace_dir {
         let detail = if args.trace_full {
             TraceDetail::Full
@@ -274,6 +277,15 @@ fn main() {
                 file.file.display()
             );
             exit(1);
+        }
+    }
+
+    // The debug adapter sends its last event when the VM ends and then waits for the client to
+    // disconnect. A client that stays connected must not keep the process, or the dumps above, waiting.
+    if let Some(handle) = debugger_join_handle {
+        info!("Waiting on debugger thread...");
+        if !join_within(handle, DEBUGGER_SHUTDOWN_WAIT) {
+            info!("The debug client is still connected; exiting without it.");
         }
     }
 
