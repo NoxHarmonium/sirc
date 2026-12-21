@@ -329,8 +329,18 @@ impl MemoryMapped for PpuRegisters {
             B1SCRX..=B4SCRX => self.scroll_x[(address - B1SCRX) as usize] = value.into(),
             B1SCRY..=B4SCRY => self.scroll_y[(address - B1SCRY) as usize] = value.into(),
             B1PAL..=B4PAL => self.palette_config[(address - B1PAL) as usize] = value.into(),
-            INTCTL => self.interrupt_control = value.into(),
-            LINE => self.line_compare = value,
+            INTCTL => {
+                self.interrupt_control = value.into();
+                // Clearing LIE lets go of a pending line-compare interrupt
+                if self.interrupt_control.line_interrupt_enable() == 0 {
+                    self.status.set_line_interrupt_pending(0);
+                }
+            }
+            // Any write to LINE acknowledges a pending line-compare interrupt
+            LINE => {
+                self.line_compare = value;
+                self.status.set_line_interrupt_pending(0);
+            }
             STILES => self.s_tile_addr = value,
             // STATUS and VLINE are read-only, and the rest is open bus
             _ => {}
