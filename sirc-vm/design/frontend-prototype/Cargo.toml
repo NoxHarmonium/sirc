@@ -26,5 +26,5 @@ console_error_panic_hook = "0.1"
 web-sys = { version = "0.3", features = ["console", "Window", "Document", "Element"] }
 # pixels 0.17 draws with wgpu 29 (not the latest, 31); this must be the same copy. The browser needs
 # its WebGL backend turned on
-wgpu = { version = "29", features = ["webgl"] }
+wgpu = { version = "31", features = ["webgl"] }
 cpal = { version = "0.18", features = ["wasm-bindgen"] }
