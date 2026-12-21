@@ -309,6 +309,9 @@ impl VideoDevice {
     }
 }
 
+/// The bits of `LINE` that name a line (the others are reserved and read back as written).
+const LINE_FIELD: u16 = 0x01FF;
+
 impl VideoDevice {
     /// What the beam does at the first cycle of a line, and the interrupt lines the device holds this
     /// cycle (SIRCADA manual, Timing, Interrupts).
@@ -329,7 +332,7 @@ impl VideoDevice {
                 lines |= InterruptLine::Nmi.pin();
             }
             if registers.interrupt_control.line_interrupt_enable() == 1
-                && registers.line_compare == self.line
+                && registers.line_compare & LINE_FIELD == self.line
             {
                 registers.status.set_line_interrupt_pending(1);
             }
@@ -899,6 +902,17 @@ mod tests {
             }
         }
         assert!(asserted_at.is_some(), "the next frame's line 100");
+    }
+
+    #[test]
+    fn only_the_line_field_of_line_is_compared_and_the_reserved_bits_read_back() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        // Bit 9 is reserved: the line is 0x064 = 100
+        device.write_address(0x0017, 0x0264);
+        device.write_address(0x0016, INTCTL_LIE);
+        assert_eq!(read(&device, 0x0017), 0x0264);
+        step_n(&mut device, 100 * CYCLES_PER_LINE);
+        assert_eq!(step(&mut device), IRQ4);
     }
 
     #[test]
