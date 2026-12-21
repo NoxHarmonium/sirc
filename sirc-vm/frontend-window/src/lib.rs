@@ -6,7 +6,8 @@
 //! is not being shown frames (a paused debugger) still sees a close. This must be used from the main
 //! thread on macOS and Windows, as winit requires.
 //!
-//! Frames are held to the console's rate with a `FramePacer`. The picture is scaled by `pixels` with a
+//! Frames are held to the console's rate with a `FramePacer`, and are not synchronised to the display
+//! (see `Shell::create`), so a display that is slower than the console does not slow it down. The picture is scaled by `pixels` with a
 //! nearest-neighbour filter and kept at its aspect ratio, with bars where the window is the wrong
 //! shape. Audio and gamepads are not handled here yet (E5.8, E8).
 //!
@@ -78,7 +79,13 @@ impl Shell {
         let size = window.inner_size();
         let surface = SurfaceTexture::new(size.width.max(1), size.height.max(1), window.clone());
         let pixels = pollster::block_on(
-            pixels::PixelsBuilder::new(self.width, self.height, surface).build_async(),
+            pixels::PixelsBuilder::new(self.width, self.height, surface)
+                // Not vsync. `render` runs on the simulation's thread, so a presentation queue that is
+                // full would hold the simulation to the display's rate (50 Hz for a 60 Hz console).
+                // The `FramePacer` sets the speed instead. `AutoNoVsync` is Mailbox, which replaces a
+                // queued frame, where there is one, and Immediate (which can tear) where there is not.
+                .present_mode(pixels::wgpu::PresentMode::AutoNoVsync)
+                .build_async(),
         )
         .map_err(|error| error.to_string())?;
         self.window = Some(window);

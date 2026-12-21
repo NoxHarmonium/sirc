@@ -98,6 +98,8 @@ pub struct VideoDevice {
     buffer: Vec<u32>,
 
     frontend: Box<dyn Frontend>,
+    /// The frontend has asked to stop (the window was closed): the simulation is ended at the next clock.
+    quit_requested: bool,
 
     // Native
     vram: Vec<u16>,
@@ -258,6 +260,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
     frontend.set_frame_rate(vsync_frequency);
 
     VideoDevice {
+        quit_requested: false,
         buffer: vec![0; total_pixels as usize],
         frontend,
         vram: vec![0; VRAM_SIZE],
@@ -462,10 +465,13 @@ impl Device for VideoDevice {
         }
 
         let start_of_frame = self.line_clock == 0 && self.line == 0;
+        let bus_io = self.perform_bus_io(bus_assertions, selected);
         let assertions = BusAssertions {
             interrupt_assertion: if start_of_frame { VSYNC_INTERRUPT } else { 0x0 },
             frame_complete: start_of_frame,
-            ..self.perform_bus_io(bus_assertions, selected)
+            // A frontend that has asked to stop (the window was closed) ends the simulation.
+            exit_simulation: bus_io.exit_simulation || self.quit_requested,
+            ..bus_io
         };
 
         // PPU runs at half the master clock rate
@@ -486,6 +492,11 @@ impl Device for VideoDevice {
                             .unwrap(),
                     )
                     .unwrap();
+            }
+            // The one place the frontend is asked what the host wants. It is asked even when it is no
+            // longer showing frames, as that is how a closed window is noticed.
+            if self.frontend.poll_input().quit_requested {
+                self.quit_requested = true;
             }
         }
 
@@ -687,6 +698,7 @@ mod tests {
     struct Recorder {
         seen: std::rc::Rc<std::cell::RefCell<Seen>>,
         open: bool,
+        quit: bool,
     }
 
     impl Frontend for Recorder {
@@ -700,7 +712,9 @@ mod tests {
         }
         fn push_audio(&mut self, _: &[frontend::StereoSample]) {}
         fn poll_input(&mut self) -> frontend::InputState {
-            frontend::InputState::default()
+            frontend::InputState {
+                quit_requested: self.quit,
+            }
         }
         fn is_open(&self) -> bool {
             self.open
@@ -717,6 +731,7 @@ mod tests {
             Box::new(Recorder {
                 seen: seen.clone(),
                 open,
+                quit: false,
             }),
         );
         for _ in 0..Region::Ntsc.cycles_per_frame() * frames + 10 {
@@ -736,6 +751,43 @@ mod tests {
         );
         // The frontend is told the rate the chip runs at (the NTSC field rate, 60 a second).
         assert_eq!(seen.frame_rate_hz, Some(Region::Ntsc.frame_rate_hz()));
+    }
+
+    /// The clock, counted from 1, at which the device first asks for the simulation to end, if ever.
+    fn first_exit_clock(quit: bool, frames: u32) -> Option<u32> {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Seen::default()));
+        let mut video_device = new_video_device(
+            Region::Ntsc,
+            Box::new(Recorder {
+                seen,
+                open: !quit,
+                quit,
+            }),
+        );
+        (1..=Region::Ntsc.cycles_per_frame() * frames + 10).find(|_| {
+            video_device
+                .poll(BusAssertions::default(), false)
+                .exit_simulation
+        })
+    }
+
+    #[test]
+    fn a_frontend_that_asks_to_quit_ends_the_simulation_when_the_frame_ends() {
+        // Not before the end of the first frame, and then at the very next clock.
+        let clock = first_exit_clock(true, 3).expect("the quit was never passed on");
+        assert!(
+            clock > Region::Ntsc.cycles_per_frame() / 2,
+            "ended at clock {clock}, before the frame was over"
+        );
+        assert!(
+            clock <= Region::Ntsc.cycles_per_frame() + 2,
+            "ended at clock {clock}, later than the first frame"
+        );
+    }
+
+    #[test]
+    fn a_frontend_that_does_not_ask_to_quit_leaves_the_simulation_running() {
+        assert_eq!(first_exit_clock(false, 3), None);
     }
 
     #[test]
