@@ -24,6 +24,7 @@
 .EQU $PPU_BG1_TILE_ADDR            #0x0006
 .EQU $PPU_BG2_TILE_ADDR            #0x0007
 .EQU $PPU_BG3_TILE_ADDR            #0x0008
+.EQU $PPU_INTERRUPT_CONTROL        #0x0016
 .EQU $PPU_BG1_PALETTE_CONFIG       #0x0012
 .EQU $PPU_BG2_PALETTE_CONFIG       #0x0013
 .EQU $PPU_BG3_PALETTE_CONFIG       #0x0014
@@ -45,8 +46,8 @@
 .ORG 0x0000
 .DQ @boot
 
-; v_sync interrupt (l4/p5)
-.ORG 0x0040
+; v_sync interrupt: the NMI (level 5) vector. The video device pulses it at the start of vertical blanking.
+.ORG 0x0020
 .DQ @exception_handler_p5
 
 ; Serial interrupt
@@ -64,6 +65,14 @@ ORRI sr, #0b0001_1110_0000_0000
 ; Setup stack frame - stack works backwards from end of segment
 MOVI sh, $SCRATCH_SEGMENT
 MOVI sl, #0xFFFF
+
+; Turn the vertical sync interrupt on first. Setup waits for the serial port with WAIT, and a frame
+; interrupt every 16 ms is what wakes it if the port's own interrupt came just before the WAIT.
+; The NMI cannot be masked, so the handler and stack above must be ready, as they are.
+MOVI ah, $VIDEO_DEVICE_SEGMENT
+MOVI al, $PPU_INTERRUPT_CONTROL
+MOVI r1, #0x0001
+STOR (a), r1
 
 ; Setup routines
 BRSR @setup_serial

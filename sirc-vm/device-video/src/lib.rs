@@ -18,6 +18,7 @@ use crate::types::{PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, PIXEL_B
 use frontend::{Frame, Frontend, HeadlessFrontend};
 use log::info;
 use peripheral_bus::clock::Region;
+use peripheral_bus::device::InterruptLine;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
     device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
@@ -53,7 +54,6 @@ pub const HEIGHT_PIXELS: u16 = 224;
 // The lines in a frame depend on the region (`Region::lines_per_frame`). This is the lines the TV
 // can technically display, and the console will output less than this.
 
-pub const VSYNC_INTERRUPT: u8 = 0x1 << 3; // l4 - 1
 fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
 }
@@ -305,6 +305,38 @@ impl VideoDevice {
     }
 }
 
+impl VideoDevice {
+    /// What the beam does at the first cycle of a line, and the interrupt lines the device holds this
+    /// cycle (SIRCADA manual, Timing, Interrupts).
+    ///
+    /// `VLINE` and `VBL` change at the first cycle of a line, vertical blanking starting at line 224. The
+    /// vertical sync is a one-cycle pulse on the NMI at that cycle when `VIE` is set. The line-compare
+    /// interrupt becomes pending at the first cycle of the line in `LINE` when `LIE` is set, and then
+    /// holds IRQ4 until a write to `LINE` or a clear of `LIE` lets it go.
+    fn beam_events(&mut self) -> u8 {
+        let mut lines = 0;
+        let registers = &mut self.ppu_registers;
+        if self.line_clock == 0 {
+            registers.vertical_line = self.line;
+            let blanking = self.line >= HEIGHT_PIXELS;
+            registers.status.set_vertical_blanking(u8::from(blanking));
+            if self.line == HEIGHT_PIXELS && registers.interrupt_control.vertical_sync_enable() == 1
+            {
+                lines |= InterruptLine::Nmi.pin();
+            }
+            if registers.interrupt_control.line_interrupt_enable() == 1
+                && registers.line_compare == self.line
+            {
+                registers.status.set_line_interrupt_pending(1);
+            }
+        }
+        if registers.status.line_interrupt_pending() == 1 {
+            lines |= InterruptLine::Irq4.pin();
+        }
+        lines
+    }
+}
+
 impl Device for VideoDevice {
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
         // RSTO resets the chips on the bus. It reaches a mapped device through this flag, not through
@@ -313,6 +345,7 @@ impl Device for VideoDevice {
             self.reset();
             return BusAssertions::default();
         }
+        let interrupt_assertion = self.beam_events();
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -502,7 +535,7 @@ impl Device for VideoDevice {
         let start_of_frame = self.line_clock == 0 && self.line == 0;
         let bus_io = self.perform_bus_io(bus_assertions, selected);
         let assertions = BusAssertions {
-            interrupt_assertion: if start_of_frame { VSYNC_INTERRUPT } else { 0x0 },
+            interrupt_assertion,
             frame_complete: start_of_frame,
             // A frontend that has asked to stop (the window was closed) ends the simulation.
             exit_simulation: bus_io.exit_simulation || self.quit_requested,
@@ -607,9 +640,9 @@ mod tile_data;
 
 #[cfg(test)]
 mod tests {
+    use crate::new_headless_video_device;
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
-    use crate::{new_headless_video_device, VSYNC_INTERRUPT};
     use crate::{
         new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, WIDTH_PIXELS,
     };
@@ -725,10 +758,10 @@ mod tests {
             let mut line = video_device.line;
             let mut line_changes = vec![];
             let mut frame_starts = vec![];
-            // Two frames and a bit: the start of a frame is the vertical sync pulse.
+            // Two frames and a bit. The device says it has a frame when the beam is back at the top.
             for poll in 0..frame * 2 + 10 {
                 let assertions = video_device.poll(BusAssertions::default(), false);
-                if assertions.interrupt_assertion & VSYNC_INTERRUPT != 0 {
+                if assertions.frame_complete {
                     frame_starts.push(poll);
                 }
                 if video_device.line != line {
@@ -747,6 +780,165 @@ mod tests {
                 "{region}: lines in two frames"
             );
         }
+    }
+
+    const NMI: u8 = peripheral_bus::device::LEVEL_FIVE_INTERRUPT;
+    const IRQ4: u8 = peripheral_bus::device::LEVEL_FOUR_INTERRUPT;
+    const INTCTL_VIE: u16 = 0b01;
+    const INTCTL_LIE: u16 = 0b10;
+    const VBL: u16 = 0x80;
+    const LIP: u16 = 0x40;
+
+    /// Polls the device once and gives back the interrupt lines it holds that cycle.
+    fn step(device: &mut VideoDevice) -> u8 {
+        device
+            .poll(BusAssertions::default(), false)
+            .interrupt_assertion
+    }
+
+    fn step_n(device: &mut VideoDevice, polls: u32) {
+        for _ in 0..polls {
+            let _ = step(device);
+        }
+    }
+
+    #[test]
+    fn vline_and_vbl_change_at_the_first_cycle_of_each_line() {
+        for region in [Region::Ntsc, Region::Pal] {
+            let mut device = new_headless_video_device(region);
+            for poll in 0..region.cycles_per_frame() * 2 {
+                let _ = step(&mut device);
+                // The poll that began a line has already published it
+                let line = (poll / CYCLES_PER_LINE) % u32::from(region.lines_per_frame());
+                let status = read(&device, 0x0019);
+                assert_eq!(
+                    u32::from(read(&device, 0x001A)),
+                    line,
+                    "{region}: VLINE after poll {poll}"
+                );
+                let blanking = line >= u32::from(HEIGHT_PIXELS);
+                assert_eq!(status & VBL != 0, blanking, "{region}: VBL on line {line}");
+                // The other bits of STATUS keep their reset values
+                assert_eq!(
+                    status & !VBL,
+                    if region == Region::Pal { 0x11 } else { 0x01 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_vertical_sync_is_one_nmi_pulse_at_the_first_cycle_of_line_224_when_vie_is_set() {
+        for region in [Region::Ntsc, Region::Pal] {
+            let mut device = new_headless_video_device(region);
+            device.write_address(0x0016, INTCTL_VIE);
+            let mut pulses = vec![];
+            for poll in 0..region.cycles_per_frame() * 2 {
+                let lines = step(&mut device);
+                assert_eq!(lines & IRQ4, 0, "{region}: no line compare asked for");
+                if lines & NMI != 0 {
+                    pulses.push(poll);
+                }
+            }
+            let first = 224 * CYCLES_PER_LINE;
+            assert_eq!(
+                pulses,
+                vec![first, first + region.cycles_per_frame()],
+                "{region}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_vie_clear_there_is_no_vertical_sync() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for _ in 0..Region::Ntsc.cycles_per_frame() * 2 {
+            assert_eq!(step(&mut device), 0);
+        }
+    }
+
+    #[test]
+    fn the_line_compare_holds_irq4_from_the_first_cycle_of_its_line_until_a_write_to_line() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x0017, 100);
+        device.write_address(0x0016, INTCTL_LIE);
+        // Up to the last cycle of line 99
+        step_n(&mut device, 100 * CYCLES_PER_LINE);
+        assert_eq!(read(&device, 0x0019) & LIP, 0, "not yet");
+        // The next poll is the first cycle of line 100
+        assert_eq!(step(&mut device), IRQ4);
+        assert_ne!(
+            read(&device, 0x0019) & LIP,
+            0,
+            "LIP is set while it is pending"
+        );
+        // Level-sensitive: it stays asserted through the rest of the frame
+        for _ in 0..Region::Ntsc.cycles_per_frame() / 2 {
+            assert_eq!(step(&mut device), IRQ4);
+        }
+        // Any value acknowledges it, and it lets go at once
+        device.write_address(0x0017, 100);
+        assert_eq!(read(&device, 0x0019) & LIP, 0);
+        assert_eq!(step(&mut device), 0);
+        // The line is reached again in the next frame
+        step_n(&mut device, Region::Ntsc.cycles_per_frame() - 2);
+        let mut asserted_at = None;
+        for poll in 0..Region::Ntsc.cycles_per_frame() {
+            if step(&mut device) == IRQ4 {
+                asserted_at = Some(poll);
+                break;
+            }
+        }
+        assert!(asserted_at.is_some(), "the next frame's line 100");
+    }
+
+    #[test]
+    fn clearing_lie_lets_go_of_a_pending_line_compare() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x0017, 3);
+        device.write_address(0x0016, INTCTL_LIE | INTCTL_VIE);
+        step_n(&mut device, 3 * CYCLES_PER_LINE + 1);
+        assert_eq!(step(&mut device), IRQ4);
+        device.write_address(0x0016, INTCTL_VIE);
+        assert_eq!(read(&device, 0x0019) & LIP, 0);
+        assert_eq!(step(&mut device), 0);
+    }
+
+    #[test]
+    fn a_line_at_or_beyond_the_frame_never_matches_and_line_compare_needs_lie() {
+        for compare in [262, 311, 0x1FF] {
+            let mut device = new_headless_video_device(Region::Ntsc);
+            device.write_address(0x0017, compare);
+            device.write_address(0x0016, INTCTL_LIE);
+            for _ in 0..Region::Ntsc.cycles_per_frame() * 2 {
+                assert_eq!(step(&mut device), 0, "LINE {compare}");
+            }
+        }
+        // Without LIE a matching line does nothing
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x0017, 5);
+        for _ in 0..Region::Ntsc.cycles_per_frame() {
+            assert_eq!(step(&mut device), 0);
+        }
+        // A line of a PAL frame that an NTSC frame does not have
+        let mut device = new_headless_video_device(Region::Pal);
+        device.write_address(0x0017, 300);
+        device.write_address(0x0016, INTCTL_LIE);
+        step_n(&mut device, 300 * CYCLES_PER_LINE);
+        assert_eq!(step(&mut device), IRQ4);
+    }
+
+    #[test]
+    fn a_reset_drops_the_interrupts_and_the_beam_starts_again() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x0017, 2);
+        device.write_address(0x0016, INTCTL_LIE | INTCTL_VIE);
+        step_n(&mut device, 2 * CYCLES_PER_LINE + 1);
+        assert_eq!(read(&device, 0x0019) & LIP, LIP);
+        let _ = device.poll(reset_signal(), false);
+        assert_eq!(read(&device, 0x0019), 0x0001);
+        assert_eq!(read(&device, 0x001A), 0);
+        assert_eq!(step(&mut device), 0, "INTCTL is zero again");
     }
 
     /// A frontend that writes down what it is asked, where the test can see it.
@@ -1041,14 +1233,8 @@ mod tests {
             // Clocks are divided by two to turn master clocks into PPU clocks
             for clock in 0..video_device.line_preamble_clocks / 2 {
                 let assertions = video_device.poll(BusAssertions::default(), true);
-                assert_eq!(
-                    assertions.interrupt_assertion,
-                    if line == 0 && clock == 0 {
-                        0x1 << 3
-                    } else {
-                        0x0
-                    }
-                );
+                // Neither interrupt is enabled, so the device asserts none
+                assert_eq!(assertions.interrupt_assertion, 0x0);
                 // The VM paces itself to the display on this, not on the interrupt line.
                 assert_eq!(assertions.frame_complete, line == 0 && clock == 0);
                 assert_eq!(video_device.state, RenderStateMachine::FrontPorch);
