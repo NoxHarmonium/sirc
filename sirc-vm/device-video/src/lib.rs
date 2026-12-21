@@ -13,12 +13,14 @@
 )]
 
 mod fetch;
+mod sprite;
 mod types;
 
 use crate::fetch::Geometry;
+use crate::sprite::{LineBuffer, Sprite, SpritePixel, SPRITES, SPRITES_PER_LINE};
 use crate::types::{
-    Backgrounds, PaletteRegister, PaletteSize, PixelBuffer, PpuPixel, PpuRegisters, TileLine,
-    TileSize, TilemapEntry, TilemapSize, PIXEL_BUFFER_SIZE,
+    Backgrounds, PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, TileLine, TileSize,
+    TilemapEntry, TilemapSize, PIXEL_BUFFER_SIZE,
 };
 use frontend::{Frame, Frontend, HeadlessFrontend};
 use log::info;
@@ -127,6 +129,28 @@ struct VramAccess {
     takes_effect: bool,
 }
 
+/// The sprite pipeline (SIRCADA manual, Sprites: Drawing a Line). During the visible part of a line the
+/// device scans the table for the sprites on the next; in the horizontal blanking interval after it, it
+/// reads one word of tile data each cycle and paints it into the line buffer, which the next line is
+/// then drawn from.
+#[derive(Debug, Default)]
+struct SpriteUnit {
+    /// Table indices kept by the scan for the next line, in table order.
+    scanned: Vec<u8>,
+    /// Those being fetched, for the line `fetching_line`.
+    fetching: Vec<u8>,
+    fetching_line: u16,
+    /// The next word to fetch: the position in `fetching`, and the word in its row.
+    cursor: (usize, u32),
+    fetch_active: bool,
+    buffer: LineBuffer,
+    /// `S1D` to `S3D` and `SHD` as they were when the registers were sampled, 114 cycles into the line
+    /// (see [`SCROLL_SAMPLE_CLOCK`]): the scan and the paint that follow it in the same line use them,
+    /// so a write after the sample first shows on the line after next.
+    disabled: [bool; 3],
+    shadows: bool,
+}
+
 #[derive(Debug)]
 pub struct VideoDevice {
     /// Fixed when the device is made: it sets the timing and the output mode in `STATUS`.
@@ -146,11 +170,13 @@ pub struct VideoDevice {
     // Native
     vram: Vec<u16>,
     palette: [PpuPixel; PALETTE_SIZE],
-    /// Stored only: sprites are not drawn yet (E4.9).
     sprite_table: [u16; SPRITE_TABLE_SIZE],
+    sprites: SpriteUnit,
     ppu_registers: PpuRegisters,
     vram_fetch_register: FetchRegisters,
-    pixel_mux_buffer_register: PixelBuffer,
+    /// The four pixels being drawn, as a palette entry and whether a shadow darkens it. The colour is
+    /// looked up as each pixel is output, so a palette write is seen by the next pixel drawn.
+    pixel_mux_buffer_register: [(u8, bool); PIXEL_BUFFER_SIZE as usize],
 
     // Other
     pub frame_count: usize,
@@ -170,14 +196,10 @@ pub struct VideoDevice {
     state: RenderStateMachine,
 }
 
-fn resolve_first_visible_pixel(pixel_values: [u8; 4], palette_offsets: [u8; 4]) -> u8 {
-    for i in 0..=3 {
-        if pixel_values[i] > 0 {
-            // The sum wraps to the start of the palette (SIRCADA manual, Palette Select)
-            return palette_offsets[i].wrapping_add(pixel_values[i]);
-        }
-    }
-    0
+/// The palette entry of a background pixel of value `value`, if it is not transparent. The sum wraps to
+/// the start of the palette (SIRCADA manual, Palette Select).
+fn palette_entry(offset: u8, value: u8) -> Option<u8> {
+    (value > 0).then(|| offset.wrapping_add(value))
 }
 
 fn resolve_palette_addr(palette_select: u8, palette_register: PaletteRegister) -> u8 {
@@ -208,15 +230,21 @@ fn pixel_of(word: TileLine, index: u32) -> u8 {
     }
 }
 
-/// Combines the backgrounds into four finished pixels for the group of four screen pixels that the
-/// fetched data covers. Each background shows pixels `fine` to `fine + 3` of its two-group window,
-/// `fine` being its scroll modulo four.
+/// Combines the layers into four finished pixels for the group of four screen pixels that start at
+/// column `x`, as a palette entry and whether it is darkened by a shadow. Each background shows pixels
+/// `fine` to `fine + 3` of its two-group window, `fine` being its scroll modulo four.
 ///
-/// The layers are taken front to back as background 1 to 4, except that a pixel of a tile with its
-/// priority bit set is in front of all those that have not (SIRCADA manual, Mode 1: Priority and
-/// Compositing). A pixel of value 0 is transparent, and a disabled background is all transparent.
-/// Background 4 is drawn in Mode 1 only.
-fn mux_group(fetch_registers: &FetchRegisters, ppu_registers: &PpuRegisters) -> [u8; 4] {
+/// The layers are taken front to back as S1, B1, S2, B2, S3, B3, B4, except that a pixel of a tile with
+/// its priority bit set is in front of all those that have not, sprite layer 1 included (SIRCADA manual,
+/// Mode 1: Priority and Compositing). A pixel of value 0 is transparent, and a disabled background is
+/// all transparent. Background 4 is drawn in Mode 1 only. A shadow in a sprite layer darkens whatever is
+/// behind that layer.
+fn mux_group(
+    fetch_registers: &FetchRegisters,
+    ppu_registers: &PpuRegisters,
+    sprites: &LineBuffer,
+    x: u32,
+) -> [(u8, bool); 4] {
     // Background 4 is drawn in Mode 1 only
     let drawn = [
         !fetch_registers.disabled[0],
@@ -224,32 +252,48 @@ fn mux_group(fetch_registers: &FetchRegisters, ppu_registers: &PpuRegisters) -> 
         !fetch_registers.disabled[2],
         !fetch_registers.disabled[3] && fetch_registers.mode == 0,
     ];
-    let mut pixels = [0; 4];
+    let mut pixels = [(0, false); 4];
     for (i, pixel) in (0u32..).zip(pixels.iter_mut()) {
-        let mut values = [[0; 4]; 2];
-        let mut offsets = [[0; 4]; 2];
+        // Row 0 holds the pixels of tiles with priority, row 1 the others
+        let mut entries: [[Option<u8>; 4]; 2] = [[None; 4]; 2];
         for (background, drawn) in drawn.iter().enumerate() {
             let window = &fetch_registers.backgrounds[background];
             let fine = u32::from(fetch_registers.scroll[background].0 % 4) + i;
             let half = (fine / 4) as usize;
             let entry = window.entries[half];
-            // Row 0 holds the pixels of tiles with priority, row 1 the others
-            let row = usize::from(entry.priority() == 0);
             if *drawn {
-                values[row][background] = pixel_of(window.words[half], fine % 4);
+                let offset = resolve_palette_addr(
+                    entry.palette_select(),
+                    ppu_registers.palette_config[background],
+                );
+                entries[usize::from(entry.priority() == 0)][background] =
+                    palette_entry(offset, pixel_of(window.words[half], fine % 4));
             }
-            offsets[row][background] = resolve_palette_addr(
-                entry.palette_select(),
-                ppu_registers.palette_config[background],
-            );
         }
-        *pixel = if values[0].iter().any(|value| *value > 0) {
-            resolve_first_visible_pixel(values[0], offsets[0])
-        } else {
-            resolve_first_visible_pixel(values[1], offsets[1])
-        };
+        *pixel = composite(&entries, sprites.get((x + i) as usize));
     }
     pixels
+}
+
+/// The first opaque layer at one pixel, front to back (see [`mux_group`]).
+fn composite(entries: &[[Option<u8>; 4]; 2], sprite: Option<SpritePixel>) -> (u8, bool) {
+    if let Some(entry) = entries[0].iter().flatten().next() {
+        return (*entry, false);
+    }
+    let mut darkened = false;
+    for (layer, background) in entries[1].iter().take(3).enumerate() {
+        if let Some(sprite) = sprite.filter(|sprite| usize::from(sprite.layer) == layer) {
+            if sprite.shadow {
+                darkened = true;
+            } else {
+                return (sprite.entry, false);
+            }
+        }
+        if let Some(entry) = background {
+            return (*entry, darkened);
+        }
+    }
+    (entries[1][3].unwrap_or(0), darkened)
 }
 
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
@@ -312,8 +356,9 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         vram: vec![0; VRAM_SIZE],
         palette: [PpuPixel::new(); PALETTE_SIZE],
         sprite_table: [0; SPRITE_TABLE_SIZE],
+        sprites: SpriteUnit::default(),
         vram_fetch_register: FetchRegisters::default(),
-        pixel_mux_buffer_register: PixelBuffer::default(),
+        pixel_mux_buffer_register: [(0, false); PIXEL_BUFFER_SIZE as usize],
         ppu_registers: PpuRegisters::new(region),
         frame_count: 0,
         line_clock: 0,
@@ -443,6 +488,12 @@ impl VideoDevice {
             config.b3_disable() == 1,
             config.b4_disable() == 1,
         ];
+        self.sprites.disabled = [
+            config.s1_disable() == 1,
+            config.s2_disable() == 1,
+            config.s3_disable() == 1,
+        ];
+        self.sprites.shadows = config.sprite_shadow_enable() == 1;
     }
 
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
@@ -456,6 +507,131 @@ impl VideoDevice {
                 self.fetch_word(index, entries[1], 1),
             ];
             self.vram_fetch_register.backgrounds[index] = BackgroundWindow { entries, words };
+        }
+    }
+
+    fn sprite(&self, index: u8) -> Sprite {
+        let at = 2 * usize::from(index);
+        Sprite::from_words(self.sprite_table[at], self.sprite_table[at + 1])
+    }
+
+    /// The size of the tiles of sprite layer `layer` (0 to 2), 8 or 16.
+    fn sprite_size(&self, layer: u8) -> u32 {
+        let size = &self.ppu_registers.tile_size;
+        let tiles = match layer {
+            0 => size.s1_size(),
+            1 => size.s2_size(),
+            _ => size.s3_size(),
+        };
+        if matches!(tiles, TileSize::SixteenBySixteen) {
+            16
+        } else {
+            8
+        }
+    }
+
+    /// One step of the sprite pipeline, in every cycle of every line.
+    fn sprite_step(&mut self) {
+        let visible_end = self.line_preamble_clocks + self.line_visible_clocks;
+        // The scan reads one entry a cycle, for the sprites on the next line. The last visible line has
+        // none to scan for.
+        // With the picture off (`GD`) the device makes no reads, so it neither scans nor fetches
+        let blank = self.graphics_disable_at_line_start == 1;
+        if !blank
+            && self.line_clock >= self.line_preamble_clocks
+            && self.line_clock < visible_end
+            && self.line + 1 < HEIGHT_PIXELS
+        {
+            let entry = (self.line_clock - self.line_preamble_clocks) / 2;
+            if usize::from(entry) < SPRITES {
+                self.scan_sprite(u8::try_from(entry).unwrap_or(0));
+            }
+        }
+        // The horizontal blanking interval begins: what was scanned is fetched for the next line
+        if self.line_clock == visible_end {
+            let unit = &mut self.sprites;
+            std::mem::swap(&mut unit.fetching, &mut unit.scanned);
+            unit.scanned.clear();
+            unit.fetching_line = self.line + 1;
+            unit.cursor = (0, 0);
+            unit.fetch_active = !blank;
+            unit.buffer.clear();
+        }
+        if self.sprites.fetch_active {
+            self.fetch_sprite_word();
+        }
+    }
+
+    /// Keeps entry `index` for the next line if it is on it, not hidden, not on a disabled layer, and
+    /// there is room: no more than 32 are kept, and a line that has more sets `SOV`.
+    fn scan_sprite(&mut self, index: u8) {
+        let sprite = self.sprite(index);
+        if sprite.is_hidden()
+            || self.sprites.disabled[usize::from(sprite.layer.min(2))]
+            || sprite
+                .row_on_line(self.line + 1, self.sprite_size(sprite.layer))
+                .is_none()
+        {
+            return;
+        }
+        if self.sprites.scanned.len() < SPRITES_PER_LINE {
+            self.sprites.scanned.push(index);
+        } else {
+            self.ppu_registers.status.set_sprite_overflow(1);
+        }
+    }
+
+    /// Reads the next word of tile data of the sprites kept for the line, one a cycle, and paints it. A
+    /// word with no pixel on the screen is not read, and does not take a cycle.
+    fn fetch_sprite_word(&mut self) {
+        loop {
+            let (position, word) = self.sprites.cursor;
+            let Some(&index) = self.sprites.fetching.get(position) else {
+                self.sprites.fetch_active = false;
+                return;
+            };
+            let sprite = self.sprite(index);
+            let size = self.sprite_size(sprite.layer);
+            let words = size / 4;
+            if word >= words {
+                self.sprites.cursor = (position + 1, 0);
+                continue;
+            }
+            self.sprites.cursor.1 += 1;
+            if !sprite::word_is_on_screen(sprite.x, word) {
+                continue;
+            }
+            let row = sprite
+                .row_on_line(self.sprites.fetching_line, size)
+                .unwrap_or(0);
+            let row = if sprite.flip_vertical {
+                size - 1 - row
+            } else {
+                row
+            };
+            // A flipped sprite reads the mirrored word and reverses its pixels
+            let source = if sprite.flip_horizontal {
+                words - 1 - word
+            } else {
+                word
+            };
+            let data = self.fetch_vram(sprite::word_address(
+                self.ppu_registers.s_tile_addr,
+                size,
+                sprite.tile,
+                row,
+                source,
+            ));
+            let pixels = if sprite.flip_horizontal {
+                fetch::mirror_word(data)
+            } else {
+                data
+            };
+            let shadows = self.sprites.shadows;
+            self.sprites
+                .buffer
+                .paint_word(sprite, index, word, pixels, shadows);
+            return;
         }
     }
 
@@ -546,6 +722,9 @@ impl VideoDevice {
             self.graphics_disable_at_line_start = registers.base_config.graphics_disable();
             self.vram_fetch_register.mode = registers.base_config.mode();
             registers.vertical_line = self.line;
+            if self.line == 0 {
+                registers.status.set_sprite_overflow(0);
+            }
             let blanking = self.line >= HEIGHT_PIXELS;
             registers.status.set_vertical_blanking(u8::from(blanking));
             if self.line == HEIGHT_PIXELS && registers.interrupt_control.vertical_sync_enable() == 1
@@ -574,6 +753,7 @@ impl Device for VideoDevice {
             return BusAssertions::default();
         }
         let interrupt_assertion = self.beam_events();
+        self.sprite_step();
         if self.line_clock == SCROLL_SAMPLE_CLOCK {
             self.sample_scroll();
         }
@@ -640,13 +820,13 @@ impl Device for VideoDevice {
                     }
                     // First slot of a group: the data fetched in the groups before it is combined into
                     // the four pixels of this one (it is pipelined: they are shown from the buffer)
-                    let pixels = mux_group(&self.vram_fetch_register, &self.ppu_registers);
-                    self.pixel_mux_buffer_register = PixelBuffer {
-                        p1: self.palette[pixels[0] as usize],
-                        p2: self.palette[pixels[1] as usize],
-                        p3: self.palette[pixels[2] as usize],
-                        p4: self.palette[pixels[3] as usize],
-                    };
+                    let pixels = mux_group(
+                        &self.vram_fetch_register,
+                        &self.ppu_registers,
+                        &self.sprites.buffer,
+                        group * 4,
+                    );
+                    self.pixel_mux_buffer_register = pixels;
                 }
                 // Two groups ahead of the one being drawn: the window keeps this and the group before
                 let entry = self.fetch_entry(index, group + 2);
@@ -704,7 +884,18 @@ impl Device for VideoDevice {
             self.buffer[(x + y) as usize] = if self.line == 0 {
                 BLACK
             } else {
-                ppu_colour_to_rgb(self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as u8])
+                let (entry, darkened) =
+                    self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as usize];
+                let colour = self.palette[usize::from(entry)];
+                ppu_colour_to_rgb(if darkened {
+                    // A shadow halves each colour channel
+                    colour
+                        .with_r(colour.r() >> 1)
+                        .with_g(colour.g() >> 1)
+                        .with_b(colour.b() >> 1)
+                } else {
+                    colour
+                })
             };
         }
 
@@ -751,6 +942,7 @@ impl Device for VideoDevice {
     // leaves their contents undefined at reset. The beam starts again at the top of a frame.
     fn reset(&mut self) {
         self.vram_access = None;
+        self.sprites = SpriteUnit::default();
         self.ppu_registers = PpuRegisters::new(self.region);
         self.graphics_disable_at_line_start = self.ppu_registers.base_config.graphics_disable();
         self.line_clock = 0;
@@ -1645,6 +1837,356 @@ mod tests {
         assert_eq!(row, [Layers::colour(1); 8], "one word, one colour");
     }
 
+    /// Sprites over a device that has four backgrounds (see `Layers`) or none. The sprite tile data is
+    /// at `0xB000`: tile 1 is solid with value 3, tile 2 has the pixels 1 2 3 4 5 6 7 8 in every row, and
+    /// tile 4 has the value `row + 1` across row `row`. Every palette entry is its own colour.
+    struct Sprites {
+        device: VideoDevice,
+    }
+
+    impl Sprites {
+        const TILES: u32 = 0xB000;
+
+        fn new() -> Self {
+            let mut layers = Layers::new();
+            let device = &mut layers.device;
+            device.write_address(0x0018, u16::try_from(Self::TILES).unwrap());
+            for word in 0..16 {
+                device.write_address(Self::TILES + 16 + word, 0x3333);
+                device.write_address(Self::TILES + 32 + word, [0x1234, 0x5678][word as usize % 2]);
+                device.write_address(
+                    Self::TILES + 64 + word,
+                    0x1111 * (u16::try_from(word).unwrap() / 2 + 1),
+                );
+            }
+            // The table is undefined at power on: a program hides every entry it does not use (layer 3)
+            for index in 0..128 {
+                device.write_address(0x7000 + 2 * index, 0x0600);
+            }
+            // Backgrounds draw nothing: take their solid tiles away
+            for background in 0..4 {
+                device.write_address(Layers::map(background), 0);
+            }
+            Self {
+                device: layers.device,
+            }
+        }
+
+        /// Entry `index` of the table: palette `palette` on layer `layer`, with its left edge at `x`, its
+        /// top at `y` and tile `tile`. `flips` are the V and H bits.
+        #[allow(clippy::too_many_arguments)]
+        fn put(
+            &mut self,
+            index: u32,
+            layer: u16,
+            palette: u16,
+            flips: u16,
+            x: u16,
+            y: u16,
+            tile: u16,
+        ) {
+            self.device.write_address(
+                0x7000 + 2 * index,
+                (flips << 14) | (palette << 11) | (layer << 9) | (x & 0x1FF),
+            );
+            self.device
+                .write_address(0x7001 + 2 * index, (y << 8) | tile);
+        }
+
+        fn draw(&mut self, config: u16) {
+            self.device.write_address(0x0000, config);
+            step_n(&mut self.device, Region::Ntsc.cycles_per_frame());
+        }
+
+        fn pixel(&self, column: usize, line: usize) -> u32 {
+            self.device.buffer[line * usize::from(WIDTH_PIXELS) + column]
+        }
+
+        /// The first and last columns of `line` that are not the backdrop.
+        fn extent(&self, line: usize) -> Option<(usize, usize)> {
+            let drawn: Vec<usize> = (0..256)
+                .filter(|column| self.pixel(*column, line) != Layers::colour(0))
+                .collect();
+            Some((*drawn.first()?, *drawn.last()?))
+        }
+    }
+
+    const GD_CLEAR: u16 = Layers::GD_CLEAR;
+
+    #[test]
+    fn a_sprite_is_drawn_at_its_position_and_a_pixel_selects_the_upper_half_of_the_palette() {
+        let mut sprites = Sprites::new();
+        sprites.put(0, 0, 2, 0, 10, 20, 1);
+        sprites.draw(GD_CLEAR);
+        for line in 20..28 {
+            assert_eq!(sprites.extent(line), Some((10, 17)), "line {line}");
+            // Palette 2, value 3
+            assert_eq!(sprites.pixel(10, line), Layers::colour(0x80 + 32 + 3));
+        }
+        assert_eq!(sprites.extent(19), None);
+        assert_eq!(sprites.extent(28), None);
+    }
+
+    #[test]
+    fn a_sprite_with_y_0_loses_its_first_row_because_line_0_is_blank() {
+        let mut sprites = Sprites::new();
+        sprites.put(0, 0, 0, 0, 0, 0, 1);
+        sprites.draw(GD_CLEAR);
+        assert_eq!(sprites.pixel(0, 0), crate::BLACK, "line 0 is blank");
+        assert_eq!(sprites.extent(1), Some((0, 7)));
+        assert_eq!(sprites.extent(7), Some((0, 7)));
+        assert_eq!(sprites.extent(8), None);
+    }
+
+    #[test]
+    fn a_sprite_enters_from_above_the_screen_and_from_the_left_and_is_cut_at_the_right() {
+        let mut sprites = Sprites::new();
+        // Y 252 is rows 0 to 3 off the top: rows 4 to 7 are on lines 0 to 3 (line 0 is blank)
+        sprites.put(0, 0, 0, 0, 100, 252, 1);
+        // X -3: the first three columns are off the left
+        sprites.put(1, 0, 0, 0, 0x1FD, 40, 1);
+        // X 252: only four columns are on
+        sprites.put(2, 0, 0, 0, 252, 60, 1);
+        sprites.draw(GD_CLEAR);
+        assert_eq!(sprites.extent(1), Some((100, 107)));
+        assert_eq!(sprites.extent(3), Some((100, 107)));
+        assert_eq!(sprites.extent(4), None);
+        assert_eq!(sprites.extent(40), Some((0, 4)));
+        assert_eq!(sprites.extent(60), Some((252, 255)));
+    }
+
+    #[test]
+    fn a_flipped_sprite_is_mirrored() {
+        let mut sprites = Sprites::new();
+        sprites.put(0, 0, 0, 0, 0, 10, 2);
+        sprites.put(1, 0, 0, 0b01, 16, 10, 2);
+        sprites.put(2, 0, 0, 0, 32, 30, 4);
+        sprites.put(3, 0, 0, 0b10, 48, 30, 4);
+        sprites.draw(GD_CLEAR);
+        let values = |column: usize, line: usize| -> Vec<u32> {
+            (column..column + 8)
+                .map(|column| sprites.pixel(column, line))
+                .collect()
+        };
+        let entries = |entries: [u16; 8]| -> Vec<u32> {
+            entries
+                .map(|value| Layers::colour(0x80 + u32::from(value)))
+                .to_vec()
+        };
+        assert_eq!(values(0, 10), entries([1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(values(16, 10), entries([8, 7, 6, 5, 4, 3, 2, 1]), "H");
+        // Tile 4 has the value row + 1 across each row
+        assert_eq!(values(32, 30), entries([1; 8]));
+        assert_eq!(values(32, 37), entries([8; 8]));
+        assert_eq!(values(48, 30), entries([8; 8]), "V");
+        assert_eq!(values(48, 37), entries([1; 8]), "V");
+    }
+
+    #[test]
+    fn a_16_by_16_sprite_is_four_quadrants() {
+        let mut sprites = Sprites::new();
+        // Layer 1 sprites are 16 by 16. Tile 1 is words 64 to 127: the quadrants hold 1, 2, 3, 4
+        let size = crate::types::TileSizeRegister::new()
+            .with_s1_size(crate::types::TileSize::SixteenBySixteen);
+        sprites.device.write_address(0x0001, size.into());
+        for quadrant in 0..4 {
+            for word in 0..16 {
+                sprites.device.write_address(
+                    Sprites::TILES + 64 + 16 * quadrant + word,
+                    0x1111 * u16::try_from(quadrant + 1).unwrap(),
+                );
+            }
+        }
+        sprites.put(0, 0, 0, 0, 20, 50, 1);
+        sprites.draw(GD_CLEAR);
+        let entry = |column, line| sprites.pixel(column, line);
+        assert_eq!(entry(20, 50), Layers::colour(0x81));
+        assert_eq!(entry(28, 50), Layers::colour(0x82));
+        assert_eq!(entry(20, 58), Layers::colour(0x83));
+        assert_eq!(entry(35, 65), Layers::colour(0x84));
+        assert_eq!(sprites.extent(66), None);
+        assert_eq!(sprites.extent(65), Some((20, 35)));
+    }
+
+    #[test]
+    fn sprite_layers_are_among_the_backgrounds_s1_b1_s2_b2_s3_b3_b4() {
+        // Backgrounds 1 to 4 are solid at the top left; a sprite on each layer covers it
+        let sprite = Layers::colour(0x83);
+        for (layer, disabled, expected) in [
+            (0, 0, sprite),
+            (1, 0, Layers::colour(1)),
+            (1, Layers::B1D, sprite),
+            (2, Layers::B1D, Layers::colour(17)),
+            (2, Layers::B1D | Layers::B2D, sprite),
+        ] {
+            let mut sprites = Sprites::new();
+            for background in 0..4 {
+                sprites.device.write_address(Layers::map(background), 1);
+            }
+            sprites.put(0, layer, 0, 0, 0, 2, 1);
+            sprites.draw(GD_CLEAR | disabled);
+            assert_eq!(
+                sprites.pixel(0, 4),
+                expected,
+                "layer {layer}, disabled {disabled:#x}"
+            );
+        }
+        // A tile with its priority bit is in front of sprite layer 1
+        let mut sprites = Sprites::new();
+        sprites.device.write_address(Layers::map(2), 0x2001);
+        sprites.put(0, 0, 0, 0, 0, 2, 1);
+        sprites.draw(GD_CLEAR);
+        assert_eq!(sprites.pixel(0, 4), Layers::colour(33));
+    }
+
+    #[test]
+    fn a_hidden_sprite_and_a_disabled_layer_are_not_drawn() {
+        let mut sprites = Sprites::new();
+        sprites.put(0, 3, 0, 0, 0, 20, 1);
+        sprites.put(1, 1, 0, 0, 20, 20, 1);
+        sprites.draw(GD_CLEAR | 0x0200);
+        assert_eq!(sprites.extent(20), None, "layer 3 is hidden and S2D is set");
+        sprites.draw(GD_CLEAR);
+        assert_eq!(sprites.extent(20), Some((20, 27)));
+    }
+
+    #[test]
+    fn no_more_than_32_sprites_are_kept_for_a_line_and_the_rest_set_sov() {
+        let mut sprites = Sprites::new();
+        for index in 0..33 {
+            sprites.put(index, 0, 0, 0, u16::try_from(index).unwrap() * 7, 100, 1);
+        }
+        sprites.draw(GD_CLEAR);
+        // The 33rd is the only one that reaches column 231
+        assert_eq!(sprites.extent(100), Some((0, 224)));
+        assert_eq!(sprites.device.read_address(0x0019) & 0x20, 0x20, "SOV");
+
+        // The flag is cleared at the start of the next frame
+        sprites.put(32, 3, 0, 0, 0, 0, 0);
+        step_n(&mut sprites.device, Region::Ntsc.cycles_per_frame());
+        assert_eq!(sprites.device.read_address(0x0019) & 0x20, 0);
+        assert_eq!(sprites.extent(100), Some((0, 224)));
+    }
+
+    #[test]
+    fn the_table_is_scanned_one_entry_a_cycle_through_the_visible_part_of_the_line_before() {
+        // Entry 0 is read 130 cycles into line 20, for line 21
+        for (written_at, drawn_on_21) in [(129, true), (131, false)] {
+            let mut sprites = Sprites::new();
+            sprites.device.write_address(0x0000, GD_CLEAR);
+            step_n(&mut sprites.device, 20 * CYCLES_PER_LINE + written_at);
+            sprites.put(0, 0, 0, 0, 10, 21, 1);
+            step_n(
+                &mut sprites.device,
+                Region::Ntsc.cycles_per_frame() - 20 * CYCLES_PER_LINE - written_at,
+            );
+            assert_eq!(
+                sprites.extent(21).is_some(),
+                drawn_on_21,
+                "written at {written_at}"
+            );
+            assert!(sprites.extent(22).is_some(), "the line after is in time");
+        }
+    }
+
+    #[test]
+    fn a_shadow_darkens_what_is_behind_its_layer_when_shd_is_set() {
+        // Background 1 is solid. A shadow on layer 1 is in front of it: halved
+        for (config, expected) in [
+            (GD_CLEAR | 0x0080, Layers::colour(0)),
+            (GD_CLEAR, Layers::colour(0xFF)),
+        ] {
+            let mut sprites = Sprites::new();
+            sprites.device.write_address(Layers::map(0), 1);
+            // Value 15 in every pixel of tile 1
+            for word in 0..16 {
+                sprites
+                    .device
+                    .write_address(Sprites::TILES + 16 + word, 0xFFFF);
+            }
+            sprites.put(0, 0, 7, 0, 0, 2, 1);
+            sprites.draw(config);
+            assert_eq!(sprites.pixel(0, 4), expected, "config {config:#x}");
+        }
+    }
+
+    #[test]
+    fn sprite_disables_and_shadows_are_sampled_114_cycles_into_the_line_before() {
+        // The sprite is scanned and painted during the line before each it is on. A write at or before the
+        // sample in line 20 (or line 2, for the shadow) is seen for the next line; one after it first
+        // shows on the line after that.
+        for (written_at, on_21, on_22) in [(114, false, false), (115, true, false)] {
+            let mut sprites = Sprites::new();
+            sprites.put(0, 0, 0, 0, 10, 21, 1);
+            sprites.device.write_address(0x0000, GD_CLEAR);
+            step_n(&mut sprites.device, 20 * CYCLES_PER_LINE + written_at);
+            sprites.device.write_address(0x0000, GD_CLEAR | 0x0400);
+            step_n(
+                &mut sprites.device,
+                Region::Ntsc.cycles_per_frame() - 20 * CYCLES_PER_LINE - written_at,
+            );
+            assert_eq!(sprites.extent(21).is_some(), on_21, "S1D at {written_at}");
+            assert_eq!(sprites.extent(22).is_some(), on_22, "S1D at {written_at}");
+        }
+        for (written_at, on_21, on_22) in [
+            (114, Layers::colour(0), Layers::colour(0)),
+            (115, Layers::colour(0xFF), Layers::colour(0)),
+        ] {
+            let mut sprites = Sprites::new();
+            sprites.device.write_address(Layers::map(0), 1);
+            for word in 0..16 {
+                sprites
+                    .device
+                    .write_address(Sprites::TILES + 16 + word, 0xFFFF);
+            }
+            sprites.put(0, 0, 7, 0, 0, 3, 1);
+            sprites.device.write_address(0x0000, GD_CLEAR);
+            step_n(&mut sprites.device, 2 * CYCLES_PER_LINE + written_at);
+            sprites.device.write_address(0x0000, GD_CLEAR | 0x0080);
+            step_n(
+                &mut sprites.device,
+                Region::Ntsc.cycles_per_frame() - 2 * CYCLES_PER_LINE - written_at,
+            );
+            assert_eq!(sprites.pixel(0, 3), on_21, "SHD at {written_at}");
+            assert_eq!(sprites.pixel(0, 4), on_22, "SHD at {written_at}");
+        }
+    }
+
+    #[test]
+    fn with_the_picture_off_nothing_is_scanned_or_drawn_and_sov_stays_clear() {
+        let mut sprites = Sprites::new();
+        for index in 0..33 {
+            sprites.put(index, 0, 0, 0, u16::try_from(index).unwrap() * 7, 100, 1);
+        }
+        sprites.draw(0x8078);
+        assert_eq!(sprites.device.read_address(0x0019) & 0x20, 0, "SOV");
+        // The backgrounds draw nothing here, so the picture is the backdrop with no sprite on it
+        for line in [1, 50, 100, 101, 223] {
+            assert_eq!(sprites.extent(line), None, "line {line}");
+        }
+        // Turning the picture on shows them from the next line
+        sprites.draw(GD_CLEAR);
+        assert_eq!(sprites.extent(100), Some((0, 224)));
+    }
+
+    #[test]
+    fn a_palette_write_is_seen_by_the_next_pixel_drawn() {
+        // A solid sprite on lines 21 to 28, palette 0 value 3: entry 0x83. Pixel 1 of line 21 is output at
+        // cycle 132 and 133 of the line, pixel 2 at 134.
+        let mut sprites = Sprites::new();
+        sprites.put(0, 0, 0, 0, 0, 21, 1);
+        sprites.device.write_address(0x0000, GD_CLEAR);
+        step_n(&mut sprites.device, 21 * CYCLES_PER_LINE + 134);
+        sprites.device.write_address(0x6083, Layers::word(0x90));
+        step_n(
+            &mut sprites.device,
+            Region::Ntsc.cycles_per_frame() - 21 * CYCLES_PER_LINE - 134,
+        );
+        assert_eq!(sprites.pixel(1, 21), Layers::colour(0x83));
+        assert_eq!(sprites.pixel(2, 21), Layers::colour(0x90));
+        assert_eq!(sprites.pixel(3, 21), Layers::colour(0x90));
+    }
+
     /// The columns of `row` that are lit, as a list of runs (first, last).
     fn runs(row: &[bool]) -> Vec<(usize, usize)> {
         let mut runs: Vec<(usize, usize)> = vec![];
@@ -1934,7 +2476,11 @@ mod tests {
         device.write_address(0x0000, 0x8078);
         assert_eq!(bus_write(&mut device, 0x8000, 0x1111), 2);
         assert_eq!(bus_write(&mut device, 0x7000, 0x1111), 1);
-        assert_eq!((device.vram[0], device.sprite_table[0]), (0, 0));
+        assert_eq!(
+            (device.vram[0], device.sprite_table[0]),
+            (0, 0),
+            "neither was written"
+        );
         step_n(&mut device, CYCLES_PER_LINE);
         assert_ne!(device.line, line);
         assert_eq!(bus_write(&mut device, 0x8000, 0x2222), 2);
@@ -1980,10 +2526,11 @@ mod tests {
 
     #[test]
     fn a_palette_offset_and_a_texel_that_pass_255_wrap_to_the_start_of_the_palette() {
-        use crate::resolve_first_visible_pixel;
-        assert_eq!(resolve_first_visible_pixel([1, 0, 0, 0], [255, 0, 0, 0]), 0);
-        assert_eq!(resolve_first_visible_pixel([0, 2, 0, 0], [0, 254, 0, 0]), 0);
-        assert_eq!(resolve_first_visible_pixel([3, 0, 0, 0], [10, 0, 0, 0]), 13);
+        use crate::palette_entry;
+        assert_eq!(palette_entry(255, 1), Some(0));
+        assert_eq!(palette_entry(254, 2), Some(0));
+        assert_eq!(palette_entry(10, 3), Some(13));
+        assert_eq!(palette_entry(10, 0), None, "transparent");
     }
 
     #[test]

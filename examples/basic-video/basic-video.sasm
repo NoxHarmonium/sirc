@@ -31,6 +31,8 @@
 
 ; VRAM Layout
 .EQU $CGRAM_PALETTE_BASE           #0x6000
+; 128 entries of two words each. Undefined at power on
+.EQU $SPRITE_TABLE_BASE            #0x7000
 ; Start tileset at the bottom of the VRAM to allow room to grow
 .EQU $VRAM_TILESET_BASE            #0x8000
 ; Tilemaps can live in 0xF000-0xFFFF to give the tilesets some breathing room
@@ -192,7 +194,23 @@ BRSR @memcpy
 
 BRSR @print_delimiter
 
-; 3. Copy Palette (9 words)
+; 3. Hide every sprite. The table is undefined at power on, and an entry of zeros is a visible sprite.
+; Layer 3 (bits 10-9 of the first word) hides one; the second word does not matter.
+MOVI ah, $VIDEO_DEVICE_SEGMENT
+MOVI al, #0
+MOVI r3, $SPRITE_TABLE_BASE
+MOVI r1, #0x0600
+MOVI r5, #128
+
+:hide_sprites_loop
+STOR (r3, a), r1
+ADDI r3, #2
+SUBI r5, #1
+BRAN|>> @hide_sprites_loop
+
+BRSR @print_delimiter
+
+; 4. Copy Palette (9 words)
 MOVI r1, @palette__0_0.l
 MOVI r2, @palette__0_0.u
 MOVI r3, $CGRAM_PALETTE_BASE
@@ -202,7 +220,7 @@ BRSR @memcpy
 
 BRSR @print_delimiter
 
-; 4. Setup PPU Registers
+; 5. Setup PPU Registers
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 
 ; Tile Size (all 8x8, all Single tilemap size)
