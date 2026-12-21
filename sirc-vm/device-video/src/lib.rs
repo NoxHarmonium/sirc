@@ -801,6 +801,11 @@ impl Device for VideoDevice {
         // The PPU is outputting each of the four pixels of the output buffer in a loop
         //
 
+        // The group of four screen pixels a fetch slot is part of: 16 master clocks each. The first slot is
+        // the cycle after the back porch ends, so a group's eight slots are the 2 to 16 clocks into it, and
+        // the last of them must not be counted as the first of the next.
+        let group = u32::from(pixel_clock.saturating_sub(2) / 16);
+
         match self.state {
             RenderStateMachine::FrontPorch => {
                 // No drawing happens in the pre/postable TODO: (should load sprite data out of memory here) and cache it in registers
@@ -810,8 +815,6 @@ impl Device for VideoDevice {
                 }
             }
             RenderStateMachine::FetchTilemapEntry(background) => {
-                // Group of four screen pixels this fetch is part of: 16 master clocks each
-                let group = u32::from(pixel_clock / 16);
                 let index = background.index();
                 if background == Backgrounds::Bg1 {
                     if group == 0 {
@@ -840,7 +843,6 @@ impl Device for VideoDevice {
                 };
             }
             RenderStateMachine::FetchTile(background) => {
-                let group = u32::from(pixel_clock / 16);
                 let index = background.index();
                 let entry = self.vram_fetch_register.backgrounds[index].entries[1];
                 let word = self.fetch_word(index, entry, group + 2);
@@ -1724,6 +1726,29 @@ mod tests {
             Layers::colour(0),
             "the backdrop"
         );
+    }
+
+    #[test]
+    fn the_last_slot_of_a_group_reads_the_tile_data_of_its_own_group() {
+        // Background 4's tile data is read in the last slot of the group: its tile 2 has a row of
+        // 1 2 3 4 5 6 7 8, and each half of it must be drawn in its own group of four pixels
+        let mut layers = Layers::new();
+        layers
+            .device
+            .write_address(Layers::tiles(3) + 32 + 8, 0x1234);
+        layers
+            .device
+            .write_address(Layers::tiles(3) + 32 + 9, 0x5678);
+        for column in 0..4 {
+            layers.device.write_address(Layers::map(3) + column, 2);
+        }
+        let behind_three = Layers::GD_CLEAR | Layers::B1D | Layers::B2D | Layers::B3D;
+        layers.top_left(behind_three);
+        let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][..32];
+        let expected: Vec<u32> = (0..32)
+            .map(|pixel| Layers::colour(48 + pixel % 8 + 1))
+            .collect();
+        assert_eq!(row, expected);
     }
 
     #[test]

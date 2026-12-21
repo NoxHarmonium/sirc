@@ -1,6 +1,6 @@
 .EQU $FALSE                         #0x0
 .EQU $TRUE                          #0x1
-.EQU $MAX_FRAMES                    #60
+.EQU $MAX_FRAMES                    #120
 
 ;; Segments
 .EQU $PROGRAM_SEGMENT               #0x0040
@@ -21,27 +21,53 @@
 .EQU $PPU_BG1_TILEMAP_ADDR         #0x0002
 .EQU $PPU_BG2_TILEMAP_ADDR         #0x0003
 .EQU $PPU_BG3_TILEMAP_ADDR         #0x0004
+.EQU $PPU_BG4_TILEMAP_ADDR         #0x0005
 .EQU $PPU_BG1_TILE_ADDR            #0x0006
 .EQU $PPU_BG2_TILE_ADDR            #0x0007
 .EQU $PPU_BG3_TILE_ADDR            #0x0008
+.EQU $PPU_BG4_TILE_ADDR            #0x0009
+.EQU $PPU_BG1_SCROLL_X            #0x000A
+.EQU $PPU_BG2_SCROLL_X            #0x000B
+.EQU $PPU_BG3_SCROLL_X            #0x000C
+.EQU $PPU_BG4_SCROLL_X            #0x000D
 .EQU $PPU_INTERRUPT_CONTROL        #0x0016
+.EQU $PPU_SPRITE_TILE_ADDR         #0x0018
 .EQU $PPU_BG1_PALETTE_CONFIG       #0x0012
 .EQU $PPU_BG2_PALETTE_CONFIG       #0x0013
 .EQU $PPU_BG3_PALETTE_CONFIG       #0x0014
+.EQU $PPU_BG4_PALETTE_CONFIG       #0x0015
 
 ; VRAM Layout
 .EQU $CGRAM_PALETTE_BASE           #0x6000
 ; 128 entries of two words each. Undefined at power on
 .EQU $SPRITE_TABLE_BASE            #0x7000
-; Start tileset at the bottom of the VRAM to allow room to grow
+; The sprite palettes are the upper half of the palette, 16 entries each
+.EQU $CGRAM_SPRITE_PALETTE_BASE    #0x6080
+; Start tileset at the bottom of the VRAM to allow room to grow. Tile numbers are 10 bits, so it
+; cannot reach 0xC000
 .EQU $VRAM_TILESET_BASE            #0x8000
-; Tilemaps can live in 0xF000-0xFFFF to give the tilesets some breathing room
-.EQU $VRAM_BG1_TILEMAP_BASE        #0xF000
-.EQU $VRAM_BG2_TILEMAP_BASE        #0xF400
-.EQU $VRAM_BG3_TILEMAP_BASE        #0xF800
+; The number of words in the tileset in background-data.sasm (the comment above it says)
+.EQU $TILESET_WORDS                #7968
+; Tile data for the sprites
+.EQU $VRAM_SPRITE_TILES_BASE       #0xC000
+; Each background has a tilemap of 64 by 32 entries (2048 words): see the scrolling notes below
+.EQU $VRAM_BG1_TILEMAP_BASE        #0xE000
+.EQU $VRAM_BG2_TILEMAP_BASE        #0xE800
+.EQU $VRAM_BG3_TILEMAP_BASE        #0xF000
+.EQU $VRAM_BG4_TILEMAP_BASE        #0xF800
 
 ;; Scratch Variables
 .EQU $FRAME_COUNTER                 #0x0002
+; Frames since the picture was turned on: what the scroll and the ships move with
+.EQU $ANIM_FRAME                    #0x0003
+; Set to 1 when setup is done. Until then the frame handler only counts
+.EQU $READY                         #0x0004
+; Four backgrounds of eight words (see stream_column), BG1 first
+.EQU $LAYER_TABLE                   #0x0180
+.EQU $INITIAL_COLUMNS               #35
+; Six ships of eight words (see sprites.sasm). The stack works down from the end of the segment
+.EQU $SHIP_TABLE                    #0x0100
+.EQU $SHIPS                         #6
 
 ;; Exception Vectors
 ; First vector is the reset vector
@@ -67,6 +93,17 @@ ORRI sr, #0b0001_1110_0000_0000
 ; Setup stack frame - stack works backwards from end of segment
 MOVI sh, $SCRATCH_SEGMENT
 MOVI sl, #0xFFFF
+
+; Scratch memory survives a reset, so clear what the frame handler counts with before it can run: the
+; animation must start from zero when setup is done, and must not move anything until then.
+MOVI ah, $SCRATCH_SEGMENT
+MOVI r1, #0
+MOVI al, $FRAME_COUNTER
+STOR (a), r1
+MOVI al, $ANIM_FRAME
+STOR (a), r1
+MOVI al, $READY
+STOR (a), r1
 
 ; Turn the vertical sync interrupt on first. Setup waits for the serial port with WAIT, and a frame
 ; interrupt every 16 ms is what wakes it if the port's own interrupt came just before the WAIT.
@@ -126,17 +163,144 @@ STOR -(s), ll
 STOR -(s), ah
 STOR -(s), al
 STOR -(s), r1
-
-; TODO: Make sure exception handlers don't stomp all over the registers
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
+STOR -(s), r5
+STOR -(s), r6
 
 ; Increment frame count
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $FRAME_COUNTER
+LOAD    r5, (a)
+ADDI    r5, #1
+STOR    (a), r5
+
+; Nothing is on the screen until setup is done
+MOVI    al, $READY
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @frame_handler_done
+
+MOVI    al, $ANIM_FRAME
 LOAD    r1, (a)
 ADDI    r1, #1
 STOR    (a), r1
 
+; The vertical blanking interval has just begun, so the registers, the tilemaps and the sprite table
+; are the CPU's. Scroll the layers at different rates: the nearer a layer, the faster.
+; update_layer takes the scroll in r1, its register in r4 and the layer's table entry in r6.
+; BG1, the trees: two pixels a frame
+SHFT[N] r1, LSL #1
+MOVI    r4, $PPU_BG1_SCROLL_X
+MOVI    r6, #0x0180
+BRSR    @update_layer
+
+; BG2, the mountains: one and a half pixels a frame
+MOVI    ah, $SCRATCH_SEGMENT
+MOVI    al, $ANIM_FRAME
+LOAD    r1, (a)
+MOVR    r2, r1
+SHFT[N] r2, LSL #1
+ADDR    r1, r2
+SHFT[N] r1, LSR #1
+MOVI    r4, $PPU_BG2_SCROLL_X
+MOVI    r6, #0x0188
+BRSR    @update_layer
+
+; BG3, the far mountains: one pixel a frame
+MOVI    ah, $SCRATCH_SEGMENT
+MOVI    al, $ANIM_FRAME
+LOAD    r1, (a)
+MOVI    r4, $PPU_BG3_SCROLL_X
+MOVI    r6, #0x0190
+BRSR    @update_layer
+
+; BG4, the sky: one pixel every two frames
+MOVI    ah, $SCRATCH_SEGMENT
+MOVI    al, $ANIM_FRAME
+LOAD    r1, (a)
+SHFT[N] r1, LSR #1
+MOVI    r4, $PPU_BG4_SCROLL_X
+MOVI    r6, #0x0198
+BRSR    @update_layer
+
+; Move the ships and write them to the start of the sprite table (a pair of words each).
+; r5 is half the frame count, which drives the up and down wobble.
+MOVI    ah, $SCRATCH_SEGMENT
+MOVI    al, $ANIM_FRAME
+LOAD    r5, (a)
+SHFT[N] r5, LSR #1
+MOVI    lh, $VIDEO_DEVICE_SEGMENT
+MOVI    ll, $SPRITE_TABLE_BASE
+MOVI    al, $SHIP_TABLE
+MOVI    r6, $SHIPS
+
+:ship_loop
+
+; Move along, wrapping when it is 16 pixels past the edge
+LOAD    r1, (a)
+LOAD    r2, (#1, a)
+ADDR    r1, r2
+CMPI    r1, #272
+SUBI|>= r1, #272
+STOR    (a), r1
+
+; X: a ship flying right starts 16 pixels off the left edge, one flying left starts at the right edge
+LOAD    r2, (#6, a)
+CMPI    r2, #0
+BRAN|!= @ship_flies_left
+MOVR    r3, r1
+SUBI    r3, #16
+BRAN    @ship_x_done
+
+:ship_flies_left
+
+MOVI    r3, #255
+SUBR    r3, r1
+
+:ship_x_done
+
+ANDI    r3, #0x01FF
+LOAD    r4, (#4, a)
+ORRR    r4, r3
+STOR    (l), r4
+
+; Y: the base line plus a triangle wave from 0 to 7, with the ship's own phase. The wave repeats every
+; 32 frames and the ships move a whole number of pixels a frame, so after 544 frames, the least time in
+; which every layer has also scrolled round a whole number of times, everything is back where it began
+; and the show loops.
+LOAD    r2, (#3, a)
+ADDR    r2, r5
+ANDI    r2, #15
+CMPI    r2, #8
+BRAN|<< @ship_wobble_done
+MOVI    r3, #15
+SUBR    r3, r2
+MOVR    r2, r3
+
+:ship_wobble_done
+
+LOAD    r3, (#2, a)
+ADDR    r3, r2
+SHFT[N] r3, LSL #8
+LOAD    r4, (#5, a)
+ORRR    r4, r3
+STOR    (#1, l), r4
+ADDI    ll, #2
+
+ADDI    al, #8
+SUBI    r6, #1
+BRAN|>> @ship_loop
+
+:frame_handler_done
+
 ; Restore the used registers
+LOAD r6, (s)+
+LOAD r5, (s)+
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
 LOAD r1, (s)+
 LOAD al, (s)+
 LOAD ah, (s)+
@@ -147,54 +311,218 @@ RETE
 
 ;;;;;;; Subroutines
 
+; Scrolling a picture that is wider than the tilemap
+;
+; A background wraps round after its tilemap, which is 64 entries (512 pixels) wide here, but its picture is
+; 272 or 544 pixels wide and so does not fit. Instead the tilemap is kept as a ring: the picture is stored
+; a column of 32 entries at a time, and each time a layer has scrolled on by eight pixels, the column that
+; is about to come into view (34 columns ahead of the left edge) is copied over one that has gone past.
+; A layer's table entry says where it is: eight words.
+;   0  scroll / 8 when the last column was written
+;   1  where the next column is in the cartridge (a word address, with the packing allowed for)
+;   2  the tilemap column it goes in, 0 to 63
+;   3  the picture column it is, 0 to the width of the picture
+;   4  the width of the picture in columns
+;   5  where the picture starts in the cartridge
+;   6  where the tilemap is in video memory
+
+; Writes the layer in r6 (the address of its table entry) its next column, and moves it on.
+; Uses r1 to r5 and a.
+:stream_column
+MOVI ah, $SCRATCH_SEGMENT
+MOVR al, r6
+LOAD r1, (#1, a)
+LOAD r3, (#2, a)
+LOAD r2, (#6, a)
+
+; The tilemap is two screens of 32 columns, 1024 words each: the word is
+; base + 1024 * (column / 32) + column % 32, and each row down is 32 words on
+MOVR r4, r3
+SHFT[N] r4, LSR #5
+SHFT[N] r4, LSL #10
+ADDR r2, r4
+ANDI r3, #31
+ADDR r3, r2
+
+MOVI al, #0
+MOVI r5, #32
+
+:stream_column_loop
+MOVI ah, $PROGRAM_SEGMENT
+LOAD r4, (r1, a)
+MOVI ah, $VIDEO_DEVICE_SEGMENT
+STOR (r3, a), r4
+ADDI r1, #2
+ADDI r3, #32
+SUBI r5, #1
+BRAN|>> @stream_column_loop
+
+; On to the next column, back to the start of the picture after the last
+MOVI ah, $SCRATCH_SEGMENT
+MOVR al, r6
+LOAD r3, (#2, a)
+ADDI r3, #1
+ANDI r3, #63
+STOR (#2, a), r3
+LOAD r3, (#3, a)
+ADDI r3, #1
+LOAD r4, (#4, a)
+CMPR r3, r4
+BRAN|<< @stream_column_keep
+MOVI r3, #0
+LOAD r1, (#5, a)
+
+:stream_column_keep
+STOR (#3, a), r3
+STOR (#1, a), r1
+RETS
+
+; Sets the scroll of one layer and, if it has moved on a column, writes the next. In: r1 = scroll,
+; r4 = the scroll register, r6 = the layer's table entry.
+:update_layer
+STOR -(s), lh
+STOR -(s), ll
+MOVI ah, $VIDEO_DEVICE_SEGMENT
+MOVR al, r4
+STOR (a), r1
+MOVR r2, r1
+SHFT[N] r2, LSR #3
+MOVI ah, $SCRATCH_SEGMENT
+MOVR al, r6
+LOAD r3, (a)
+CMPR r2, r3
+BRAN|== @update_layer_done
+STOR (a), r2
+BRSR @stream_column
+
+:update_layer_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
 :setup_video
 ; Save the link on the RAM stack; s must stay in SCRATCH for interrupts.
 STOR -(s), lh
 STOR -(s), ll
 
-; 1. Copy Tileset (10224 words)
-MOVI r1, @tileset_0.l
-MOVI r2, @tileset_0.u
+; 1. Copy Tileset
+MOVI r1, @background_tiles.l
+MOVI r2, @background_tiles.u
 MOVI r3, $VRAM_TILESET_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
-; TODO: Embed the number of words in the generated data so we don't need to hardcode this
-MOVI r5, #6176
+MOVI r5, $TILESET_WORDS
 BRSR @memcpy
 
 BRSR @print_delimiter
 
-; 2. Copy Tilemaps (1024 words each)
-; BG1
-MOVI r1, @tilemap__0_2.l
-MOVI r2, @tilemap__0_2.u
-MOVI r3, $VRAM_BG1_TILEMAP_BASE
+; 2. Copy Palette (80 words: the backdrop, and 16 entries for each background)
+MOVI r1, @background_palette.l
+MOVI r2, @background_palette.u
+MOVI r3, $CGRAM_PALETTE_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
-MOVI r5, #1024
+MOVI r5, #80
 BRSR @memcpy
 
 BRSR @print_delimiter
+
+; 3. Set up the layers and write the first 35 columns of each: what is on the screen, and a column to
+; spare for the fine scroll and one for the renderer to read ahead
+
+; BG1
+MOVI ah, $SCRATCH_SEGMENT
+MOVI al, #0x0180
+MOVI r1, #0
+STOR (a), r1
+STOR (#2, a), r1
+STOR (#3, a), r1
+MOVI r1, @columns_b1_trees.l
+ADDI r1, #1
+STOR (#1, a), r1
+STOR (#5, a), r1
+MOVI r1, #68
+STOR (#4, a), r1
+MOVI r1, $VRAM_BG1_TILEMAP_BASE
+STOR (#6, a), r1
+MOVI r6, #0x0180
+MOVI r7, $INITIAL_COLUMNS
+
+:fill_bg1
+BRSR @stream_column
+SUBI r7, #1
+BRAN|>> @fill_bg1
 
 ; BG2
-MOVI r1, @tilemap__0_0.l
-MOVI r2, @tilemap__0_0.u
-MOVI r3, $VRAM_BG2_TILEMAP_BASE
-MOVI r4, $VIDEO_DEVICE_SEGMENT
-MOVI r5, #1024
-BRSR @memcpy
+MOVI ah, $SCRATCH_SEGMENT
+MOVI al, #0x0188
+MOVI r1, #0
+STOR (a), r1
+STOR (#2, a), r1
+STOR (#3, a), r1
+MOVI r1, @columns_b2_mountains.l
+ADDI r1, #1
+STOR (#1, a), r1
+STOR (#5, a), r1
+MOVI r1, #34
+STOR (#4, a), r1
+MOVI r1, $VRAM_BG2_TILEMAP_BASE
+STOR (#6, a), r1
+MOVI r6, #0x0188
+MOVI r7, $INITIAL_COLUMNS
 
-BRSR @print_delimiter
+:fill_bg2
+BRSR @stream_column
+SUBI r7, #1
+BRAN|>> @fill_bg2
 
 ; BG3
-MOVI r1, @tilemap__0_1.l
-MOVI r2, @tilemap__0_1.u
-MOVI r3, $VRAM_BG3_TILEMAP_BASE
-MOVI r4, $VIDEO_DEVICE_SEGMENT
-MOVI r5, #1024
-BRSR @memcpy
+MOVI ah, $SCRATCH_SEGMENT
+MOVI al, #0x0190
+MOVI r1, #0
+STOR (a), r1
+STOR (#2, a), r1
+STOR (#3, a), r1
+MOVI r1, @columns_b3_far_mountains.l
+ADDI r1, #1
+STOR (#1, a), r1
+STOR (#5, a), r1
+MOVI r1, #34
+STOR (#4, a), r1
+MOVI r1, $VRAM_BG3_TILEMAP_BASE
+STOR (#6, a), r1
+MOVI r6, #0x0190
+MOVI r7, $INITIAL_COLUMNS
+
+:fill_bg3
+BRSR @stream_column
+SUBI r7, #1
+BRAN|>> @fill_bg3
+
+; BG4
+MOVI ah, $SCRATCH_SEGMENT
+MOVI al, #0x0198
+MOVI r1, #0
+STOR (a), r1
+STOR (#2, a), r1
+STOR (#3, a), r1
+MOVI r1, @columns_b4_sky.l
+ADDI r1, #1
+STOR (#1, a), r1
+STOR (#5, a), r1
+MOVI r1, #34
+STOR (#4, a), r1
+MOVI r1, $VRAM_BG4_TILEMAP_BASE
+STOR (#6, a), r1
+MOVI r6, #0x0198
+MOVI r7, $INITIAL_COLUMNS
+
+:fill_bg4
+BRSR @stream_column
+SUBI r7, #1
+BRAN|>> @fill_bg4
 
 BRSR @print_delimiter
 
-; 3. Hide every sprite. The table is undefined at power on, and an entry of zeros is a visible sprite.
+; 4. Hide every sprite. The table is undefined at power on, and an entry of zeros is a visible sprite.
 ; Layer 3 (bits 10-9 of the first word) hides one; the second word does not matter.
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 MOVI al, #0
@@ -210,12 +538,26 @@ BRAN|>> @hide_sprites_loop
 
 BRSR @print_delimiter
 
-; 4. Copy Palette (9 words)
-MOVI r1, @palette__0_0.l
-MOVI r2, @palette__0_0.u
-MOVI r3, $CGRAM_PALETTE_BASE
+; Ships: their tile data (3 tiles of 64 words), their palettes (4 of 16) and where they start
+MOVI r1, @sprite_tiles.l
+MOVI r2, @sprite_tiles.u
+MOVI r3, $VRAM_SPRITE_TILES_BASE
 MOVI r4, $VIDEO_DEVICE_SEGMENT
-MOVI r5, #9
+MOVI r5, #192
+BRSR @memcpy
+
+MOVI r1, @sprite_palettes.l
+MOVI r2, @sprite_palettes.u
+MOVI r3, $CGRAM_SPRITE_PALETTE_BASE
+MOVI r4, $VIDEO_DEVICE_SEGMENT
+MOVI r5, #64
+BRSR @memcpy
+
+MOVI r1, @ship_table.l
+MOVI r2, @ship_table.u
+MOVI r3, $SHIP_TABLE
+MOVI r4, $SCRATCH_SEGMENT
+MOVI r5, #48
 BRSR @memcpy
 
 BRSR @print_delimiter
@@ -223,9 +565,15 @@ BRSR @print_delimiter
 ; 5. Setup PPU Registers
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 
-; Tile Size (all 8x8, all Single tilemap size)
+; Tile Size: all four backgrounds have double width tilemaps (64 by 32 entries) of 8x8 tiles, and the
+; sprites on layer S1 are 16x16
 MOVI al, $PPU_TILE_SIZE
-MOVI r1, #0
+MOVI r1, #0x08F0
+STOR (a), r1
+
+; Sprite tile data
+MOVI al, $PPU_SPRITE_TILE_ADDR
+MOVI r1, $VRAM_SPRITE_TILES_BASE
 STOR (a), r1
 
 ; BG Tilemap Addresses
@@ -241,17 +589,22 @@ MOVI al, $PPU_BG3_TILEMAP_ADDR
 MOVI r1, $VRAM_BG3_TILEMAP_BASE
 STOR (a), r1
 
-; BG Tile Data Addresses
+MOVI al, $PPU_BG4_TILEMAP_ADDR
+MOVI r1, $VRAM_BG4_TILEMAP_BASE
+STOR (a), r1
+
+; BG Tile Data Addresses: one tileset for all of them
 MOVI al, $PPU_BG1_TILE_ADDR
 MOVI r1, $VRAM_TILESET_BASE
 STOR (a), r1
 
 MOVI al, $PPU_BG2_TILE_ADDR
-MOVI r1, $VRAM_TILESET_BASE
 STOR (a), r1
 
 MOVI al, $PPU_BG3_TILE_ADDR
-MOVI r1, $VRAM_TILESET_BASE
+STOR (a), r1
+
+MOVI al, $PPU_BG4_TILE_ADDR
 STOR (a), r1
 
 ; pub struct PaletteRegister {
@@ -259,16 +612,21 @@ STOR (a), r1
 ;    pub reserved: B6,              // Bits 2-7
 ;    pub palette_offset: u8,        // Bits 8-15
 ; }
-; Size 16 is 2. (0 << 8) | 2 = 0x0002
-MOVI r1, #0x0002
-
+; Size 16 is 2. Each background has its own 16 entries: offset 0x10 for BG1, 0x20 for BG2 and so on
+MOVI r1, #0x1002
 MOVI al, $PPU_BG1_PALETTE_CONFIG
 STOR (a), r1
 
+MOVI r1, #0x2002
 MOVI al, $PPU_BG2_PALETTE_CONFIG
 STOR (a), r1
 
+MOVI r1, #0x3002
 MOVI al, $PPU_BG3_PALETTE_CONFIG
+STOR (a), r1
+
+MOVI r1, #0x4002
+MOVI al, $PPU_BG4_PALETTE_CONFIG
 STOR (a), r1
 
 ; Base Config (Enable all BG and Sprites, Brightness 15)
@@ -276,6 +634,12 @@ STOR (a), r1
 ; All disable bits = 0
 MOVI al, $PPU_BASE_CONFIG
 MOVI r1, #0x0078
+STOR (a), r1
+
+; The frame handler can move things now
+MOVI ah, $SCRATCH_SEGMENT
+MOVI al, $READY
+MOVI r1, $TRUE
 STOR (a), r1
 
 ; Restore the link without changing the RAM stack segment.
