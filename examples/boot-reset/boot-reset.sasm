@@ -1,0 +1,71 @@
+;; Checks the shared boot code (common/boot.sasm) after a software reset, which keeps some registers.
+;;
+;; The program runs twice. The first time it corrupts a word of the vector table in working memory,
+;; sets address registers to stale values, and executes RSET. The boot code must then not trust the
+;; registers it finds, so the second run must see the table restored, and every register that the
+;; boot code promises to clear (and SR) clear at the entry to `main`.
+;;
+;; r6 = 0x600D if every check passed, 0xBAD0 if not. r5 = the entry SR, r4 = the OR of the registers
+;; that must be clear, r2 = the word that was read back from the vector table.
+
+.EQU $RAM_HIGH              #0x0000
+.EQU $RUN_MARKER            #0x1000     ; Working memory survives the reset, so it records the first run
+.EQU $RUN_MARKER_VALUE      #0xB007
+.EQU $TABLE_WORD            #0x0010     ; A word of the vector table that the example defines
+.EQU $TABLE_WORD_HIGH       #0x1234
+.EQU $PASSED                #0x600D
+.EQU $FAILED                #0xBAD0
+
+.ORG 0x0000
+.DQ @boot
+
+.ORG 0x0010
+.DQ #0x12341234
+
+.ORG 0x0200
+:main
+; The state at the entry to main, read before anything changes it.
+MOVR    r5, sr
+MOVR    r4, lh
+ORRR    r4, ll
+ORRR    r4, r1
+ORRR    r4, r2
+ORRR    r4, r3
+
+MOVI    ah, $RAM_HIGH
+MOVI    al, $RUN_MARKER
+LOAD    r1, (a)
+CMPI    r1, $RUN_MARKER_VALUE
+BRAN|== @second_run
+
+; First run: mark it, corrupt a table word in RAM, leave stale values in the address registers, reset.
+MOVI    r1, $RUN_MARKER_VALUE
+STOR    (a), r1
+MOVI    al, $TABLE_WORD
+MOVI    r2, #0xDEAD
+STOR    (a), r2
+MOVI    lh, #0x0040
+MOVI    ll, #0x0004
+RSET
+
+:second_run
+MOVI    al, $TABLE_WORD
+LOAD    r2, (a)
+MOVI    r6, $PASSED
+CMPI    r2, $TABLE_WORD_HIGH
+BRAN|== @check_entry_state
+MOVI    r6, $FAILED
+:check_entry_state
+CMPI    r5, #0
+BRAN|== @check_registers
+MOVI    r6, $FAILED
+:check_registers
+CMPI    r4, #0
+BRAN|== @finish
+MOVI    r6, $FAILED
+
+:finish
+MOVI    ah, #0x00E1
+MOVI    al, #7
+MOVI    r7, #1
+STOR    (a), r7

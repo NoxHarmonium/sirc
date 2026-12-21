@@ -25,3 +25,4 @@ $(NAME).o: $(NAME).sasm
 
 $(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $(NAME).bin $(NAME).o $(EXTRA_OBJECTS) boot.o
+

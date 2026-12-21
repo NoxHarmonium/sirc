@@ -12,7 +12,7 @@ moved:
 `sircle.mk` has the rules; an example's Makefile sets `NAME` (and `EXTRA_OBJECTS` for more source files) and includes it.
 
 `boot.sasm` is the part of the system ROM's start-up routine the examples need. It clears the boot overlay, copies the
-512-word vector table from the cartridge to working memory, and leaves the registers clear. `rom.sasm` is a minimal system
+512-word vector table from the cartridge to working memory, and clears the registers it used and SR, and jumps to `main` (leaving `a` = main's address). `rom.sasm` is a minimal system
 ROM: the real one is not written yet.
 
 Things to remember when moving an example:
