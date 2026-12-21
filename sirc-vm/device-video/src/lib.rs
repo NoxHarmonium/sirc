@@ -87,10 +87,10 @@ fn ppu_colour_to_rgb(ppu_colour: PpuPixel) -> u32 {
 enum RenderStateMachine {
     FrontPorch, // TODO: Load sprite data in front porch
     // We have a budget of 4 x 4 = 16 master cycles = 8 ppu cycles to load a group of four pixels
-    FetchTilemapEntry(Backgrounds), // 3 ppu cycles (first cycle muxes all the data loaded from last render cycle)
-    FetchTile(Backgrounds),         // 3 ppu cycles
-    FetchSpriteTilemapEntry,        // 1 ppu cycle
-    FetchSpriteTile,                // 1 ppu cycle
+    // Mode 1 uses all eight slots of a group: four tilemap entries then four words of tile data. Sprites
+    // are fetched in the blanking intervals (SIRCADA manual, Mode 1: Fetch Schedule).
+    FetchTilemapEntry(Backgrounds), // 4 ppu cycles (first cycle muxes all the data loaded from last render cycle)
+    FetchTile(Backgrounds),         // 4 ppu cycles
     BackPorch,
 }
 
@@ -106,9 +106,17 @@ struct BackgroundWindow {
 
 #[derive(Debug, Default)]
 struct FetchRegisters {
-    backgrounds: [BackgroundWindow; 3],
+    backgrounds: [BackgroundWindow; 4],
     /// Each background's scroll, sampled once at the start of the line, as (x, y).
-    scroll: [(u16, u16); 3],
+    scroll: [(u16, u16); 4],
+    /// Each background's disable bit, sampled with the scroll (114 cycles into the line).
+    disabled: [bool; 4],
+    /// `MODE`, sampled at the first cycle of the line.
+    mode: u8,
+    /// The word of 2-bit tile data last read for each background, with the plane position it covers
+    /// (eight pixels) and the tilemap entry it was read for: the second group of four pixels in a word
+    /// reuses it instead of reading it again (SIRCADA manual, Mode 1: Fetch Schedule).
+    two_bit_words: [Option<(u32, u16, u16)>; 4],
 }
 
 /// An access to video memory in progress (SIRCADA manual, Memory Map, Access Rules). Whether it takes
@@ -162,8 +170,8 @@ pub struct VideoDevice {
     state: RenderStateMachine,
 }
 
-fn resolve_first_visible_pixel(pixel_values: [u8; 3], palette_offsets: [u8; 3]) -> u8 {
-    for i in 0..=2 {
+fn resolve_first_visible_pixel(pixel_values: [u8; 4], palette_offsets: [u8; 4]) -> u8 {
+    for i in 0..=3 {
         if pixel_values[i] > 0 {
             // The sum wraps to the start of the palette (SIRCADA manual, Palette Select)
             return palette_offsets[i].wrapping_add(pixel_values[i]);
@@ -200,28 +208,46 @@ fn pixel_of(word: TileLine, index: u32) -> u8 {
     }
 }
 
-/// Combines the three backgrounds into four finished pixels for the group of four screen pixels that
-/// the fetched data covers. Each background shows pixels `fine` to `fine + 3` of its two-group window,
+/// Combines the backgrounds into four finished pixels for the group of four screen pixels that the
+/// fetched data covers. Each background shows pixels `fine` to `fine + 3` of its two-group window,
 /// `fine` being its scroll modulo four.
+///
+/// The layers are taken front to back as background 1 to 4, except that a pixel of a tile with its
+/// priority bit set is in front of all those that have not (SIRCADA manual, Mode 1: Priority and
+/// Compositing). A pixel of value 0 is transparent, and a disabled background is all transparent.
+/// Background 4 is drawn in Mode 1 only.
 fn mux_group(fetch_registers: &FetchRegisters, ppu_registers: &PpuRegisters) -> [u8; 4] {
+    // Background 4 is drawn in Mode 1 only
+    let drawn = [
+        !fetch_registers.disabled[0],
+        !fetch_registers.disabled[1],
+        !fetch_registers.disabled[2],
+        !fetch_registers.disabled[3] && fetch_registers.mode == 0,
+    ];
     let mut pixels = [0; 4];
     for (i, pixel) in (0u32..).zip(pixels.iter_mut()) {
-        let position = |background: usize| {
+        let mut values = [[0; 4]; 2];
+        let mut offsets = [[0; 4]; 2];
+        for (background, drawn) in drawn.iter().enumerate() {
             let window = &fetch_registers.backgrounds[background];
             let fine = u32::from(fetch_registers.scroll[background].0 % 4) + i;
             let half = (fine / 4) as usize;
-            let value = pixel_of(window.words[half], fine % 4);
-            let offset = resolve_palette_addr(
-                window.entries[half].palette_select(),
+            let entry = window.entries[half];
+            // Row 0 holds the pixels of tiles with priority, row 1 the others
+            let row = usize::from(entry.priority() == 0);
+            if *drawn {
+                values[row][background] = pixel_of(window.words[half], fine % 4);
+            }
+            offsets[row][background] = resolve_palette_addr(
+                entry.palette_select(),
                 ppu_registers.palette_config[background],
             );
-            (value, offset)
+        }
+        *pixel = if values[0].iter().any(|value| *value > 0) {
+            resolve_first_visible_pixel(values[0], offsets[0])
+        } else {
+            resolve_first_visible_pixel(values[1], offsets[1])
         };
-        // Background 3 is first in line, as before the layer order is brought up to the manual
-        let (v3, o3) = position(2);
-        let (v2, o2) = position(1);
-        let (v1, o1) = position(0);
-        *pixel = resolve_first_visible_pixel([v3, v2, v1], [o3, o2, o1]);
     }
     pixels
 }
@@ -304,7 +330,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
 }
 
 impl VideoDevice {
-    /// The shape of background `index` (0 to 2) from the Tile Size register.
+    /// The shape of background `index` (0 to 3) from the Tile Size register.
     fn geometry(&self, index: usize) -> Geometry {
         let size = &self.ppu_registers.tile_size;
         let (tiles, wide, high) = match index {
@@ -318,10 +344,15 @@ impl VideoDevice {
                 size.b2_tilemap_size_x(),
                 size.b2_tilemap_size_y(),
             ),
-            _ => (
+            2 => (
                 size.b3_size(),
                 size.b3_tilemap_size_x(),
                 size.b3_tilemap_size_y(),
+            ),
+            _ => (
+                size.b4_size(),
+                size.b4_tilemap_size_x(),
+                size.b4_tilemap_size_y(),
             ),
         };
         Geometry::new(
@@ -347,20 +378,48 @@ impl VideoDevice {
     }
 
     /// The four pixels of tile data for `entry`, in the order they are drawn: a horizontally flipped
-    /// tile's word is read mirrored and its pixels reversed.
-    fn fetch_word(&self, index: usize, entry: TilemapEntry, group: u32) -> TileLine {
+    /// tile's word is read mirrored and its pixels reversed. A background with 2-bit tiles reads a word
+    /// of eight pixels and gives the four of the half that `group` is in, each with its value 0 to 3.
+    fn fetch_word(&mut self, index: usize, entry: TilemapEntry, group: u32) -> TileLine {
         let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
         let flip_horizontal = entry.flip_horizontal() == 1;
-        let address = fetch::tile_word_address(
-            self.ppu_registers.tile_addr[index],
-            self.geometry(index),
-            entry.tile_index(),
-            fetch::plane_x(scroll_x, group),
-            u32::from(self.line) + u32::from(scroll_y),
-            flip_horizontal,
-            entry.flip_vertical() == 1,
-        );
-        let word = self.fetch_vram(address);
+        let flip_vertical = entry.flip_vertical() == 1;
+        let tiles = self.ppu_registers.tile_addr[index];
+        let x = fetch::plane_x(scroll_x, group);
+        let y = u32::from(self.line) + u32::from(scroll_y);
+        let word = if self.ppu_registers.palette_config[index].two_bit_tiles() == 1 {
+            let (address, half) = fetch::two_bit_word_address(
+                tiles,
+                self.geometry(index),
+                entry.tile_index(),
+                x,
+                y,
+                flip_horizontal,
+                flip_vertical,
+            );
+            // One word covers eight pixels: the second group of four in it uses the word already read
+            let key = (x / 8, u16::from(entry));
+            let word = match self.vram_fetch_register.two_bit_words[index] {
+                Some((column, tilemap_entry, word)) if (column, tilemap_entry) == key => word,
+                _ => {
+                    let word = self.fetch_vram(address);
+                    self.vram_fetch_register.two_bit_words[index] = Some((key.0, key.1, word));
+                    word
+                }
+            };
+            fetch::expand_two_bit_half(word, half)
+        } else {
+            let address = fetch::tile_word_address(
+                tiles,
+                self.geometry(index),
+                entry.tile_index(),
+                x,
+                y,
+                flip_horizontal,
+                flip_vertical,
+            );
+            self.fetch_vram(address)
+        };
         TileLine::from(if flip_horizontal {
             fetch::mirror_word(word)
         } else {
@@ -371,18 +430,26 @@ impl VideoDevice {
     /// The registers are sampled 228 master clocks (114 cycles) after the start of a line, so a
     /// scroll written after that takes effect on the next line (SIRCADA manual, Timing).
     fn sample_scroll(&mut self) {
-        for index in 0..3 {
+        for index in 0..4 {
             self.vram_fetch_register.scroll[index] = (
                 self.ppu_registers.scroll_x[index].scroll_amount(),
                 self.ppu_registers.scroll_y[index].scroll_amount(),
             );
         }
+        let config = &self.ppu_registers.base_config;
+        self.vram_fetch_register.disabled = [
+            config.b1_disable() == 1,
+            config.b2_disable() == 1,
+            config.b3_disable() == 1,
+            config.b4_disable() == 1,
+        ];
     }
 
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
     /// the line, so that the first group can be drawn at once.
     fn start_line_fetch(&mut self) {
-        for index in 0..3 {
+        self.vram_fetch_register.two_bit_words = [None; 4];
+        for index in 0..4 {
             let entries = [self.fetch_entry(index, 0), self.fetch_entry(index, 1)];
             let words = [
                 self.fetch_word(index, entries[0], 0),
@@ -477,6 +544,7 @@ impl VideoDevice {
         let registers = &mut self.ppu_registers;
         if self.line_clock == 0 {
             self.graphics_disable_at_line_start = registers.base_config.graphics_disable();
+            self.vram_fetch_register.mode = registers.base_config.mode();
             registers.vertical_line = self.line;
             let blanking = self.line >= HEIGHT_PIXELS;
             registers.status.set_vertical_blanking(u8::from(blanking));
@@ -587,7 +655,8 @@ impl Device for VideoDevice {
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2),
                     Backgrounds::Bg2 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg3),
-                    Backgrounds::Bg3 => RenderStateMachine::FetchTile(Backgrounds::Bg1),
+                    Backgrounds::Bg3 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg4),
+                    Backgrounds::Bg4 => RenderStateMachine::FetchTile(Backgrounds::Bg1),
                 };
             }
             RenderStateMachine::FetchTile(background) => {
@@ -600,22 +669,17 @@ impl Device for VideoDevice {
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
                     Backgrounds::Bg2 => RenderStateMachine::FetchTile(Backgrounds::Bg3),
-                    Backgrounds::Bg3 => RenderStateMachine::FetchSpriteTilemapEntry,
+                    Backgrounds::Bg3 => RenderStateMachine::FetchTile(Backgrounds::Bg4),
+                    Backgrounds::Bg4 => {
+                        if self.line_clock >= self.line_preamble_clocks + self.line_visible_clocks {
+                            // Line is done, finish displaying pixels
+                            RenderStateMachine::BackPorch
+                        } else {
+                            // Output next pixel
+                            RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg1)
+                        }
+                    }
                 };
-            }
-            RenderStateMachine::FetchSpriteTilemapEntry => {
-                // TODO: Sprites
-                self.state = RenderStateMachine::FetchSpriteTile;
-            }
-            RenderStateMachine::FetchSpriteTile => {
-                // TODO: Sprites
-                if self.line_clock >= self.line_preamble_clocks + self.line_visible_clocks {
-                    // Line is done, finish displaying pixels
-                    self.state = RenderStateMachine::BackPorch;
-                } else {
-                    // Output next pixel
-                    self.state = RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg1);
-                }
             }
             RenderStateMachine::BackPorch => {
                 // No pixels rendering, can do some preparation
@@ -756,9 +820,11 @@ mod tile_data;
 mod tests {
     use crate::new_headless_video_device;
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
+    use crate::types::PpuPixel;
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
     use crate::{
-        new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, WIDTH_PIXELS,
+        new_video_device, ppu_colour_to_rgb, unpack_rgb, RenderStateMachine, VideoDevice,
+        HEIGHT_PIXELS, PALETTE_SIZE, WIDTH_PIXELS,
     };
     use frontend::{Frame, Frontend};
     use image::ImageFormat;
@@ -1383,6 +1449,202 @@ mod tests {
         }
     }
 
+    /// Four backgrounds with a solid tile 1 each (and a transparent tile 0), to check the order of the
+    /// layers. Background `b` has its tilemap at `0x8000 + 0x400 * b`, its tile data at `0xA000 + 0x100 * b`
+    /// and 16-colour palettes at offset `16 * b`, so its pixel of value `v` is palette entry `16 * b + v`,
+    /// which shows as `colour(16 * b + v)`. Palette entry 0, the backdrop, is `colour(0)`.
+    struct Layers {
+        device: VideoDevice,
+    }
+
+    impl Layers {
+        const GD_CLEAR: u16 = 0x0078;
+        const B1D: u16 = 0x4000;
+        const B2D: u16 = 0x2000;
+        const B3D: u16 = 0x1000;
+
+        fn map(background: u32) -> u32 {
+            0x8000 + 0x400 * background
+        }
+
+        fn tiles(background: u32) -> u32 {
+            0xA000 + 0x100 * background
+        }
+
+        /// The colour of palette entry `entry` as it is drawn.
+        fn colour(entry: u32) -> u32 {
+            ppu_colour_to_rgb(PpuPixel::from(Self::word(entry)))
+        }
+
+        /// The colour word of palette entry `entry`: each has its own shade of grey.
+        fn word(entry: u32) -> u16 {
+            u16::try_from(0x0421 * (entry % 31 + 1)).unwrap()
+        }
+
+        fn new() -> Self {
+            let mut device = new_headless_video_device(Region::Ntsc);
+            for entry in 0..u32::try_from(PALETTE_SIZE).unwrap() {
+                device.write_address(0x6000 + entry, Self::word(entry));
+            }
+            for background in 0..4 {
+                let address = |base: u32| u16::try_from(base).unwrap();
+                device.write_address(0x0002 + background, address(Self::map(background)));
+                device.write_address(0x0006 + background, address(Self::tiles(background)));
+                // 16 colours, offset 16 * background
+                device.write_address(
+                    0x0012 + background,
+                    u16::try_from((background * 16) << 8).unwrap() | 0x0002,
+                );
+                // Tile 1, 8 by 8, is solid with value 1
+                for word in 0..16 {
+                    device.write_address(Self::tiles(background) + 16 + word, 0x1111);
+                }
+                device.write_address(Self::map(background), 1);
+            }
+            Self { device }
+        }
+
+        /// The colour of the top left pixel of line 4 once the picture is drawn with `config`.
+        fn top_left(&mut self, config: u16) -> u32 {
+            self.device.write_address(0x0000, config);
+            step_n(&mut self.device, Region::Ntsc.cycles_per_frame());
+            self.device.buffer[4 * usize::from(WIDTH_PIXELS)]
+        }
+    }
+
+    #[test]
+    fn the_layers_are_in_front_of_each_other_in_the_order_1_2_3_4_and_the_backdrop_is_behind_all() {
+        let mut layers = Layers::new();
+        let gd = Layers::GD_CLEAR;
+        assert_eq!(layers.top_left(gd), Layers::colour(1));
+        assert_eq!(layers.top_left(gd | Layers::B1D), Layers::colour(17));
+        assert_eq!(
+            layers.top_left(gd | Layers::B1D | Layers::B2D),
+            Layers::colour(33)
+        );
+        assert_eq!(
+            layers.top_left(gd | Layers::B1D | Layers::B2D | Layers::B3D),
+            Layers::colour(49),
+            "background 4 is the last layer"
+        );
+        assert_eq!(
+            layers.top_left(gd | 0x7800),
+            Layers::colour(0),
+            "the backdrop"
+        );
+    }
+
+    #[test]
+    fn background_4_is_drawn_in_mode_1_only() {
+        let mut layers = Layers::new();
+        let behind_three = Layers::GD_CLEAR | Layers::B1D | Layers::B2D | Layers::B3D;
+        assert_eq!(layers.top_left(behind_three), Layers::colour(49));
+        assert_eq!(
+            layers.top_left(behind_three | 2),
+            Layers::colour(0),
+            "Mode 3"
+        );
+    }
+
+    #[test]
+    fn a_tile_with_priority_is_in_front_of_the_layers_that_have_none_and_is_transparent_at_value_0()
+    {
+        let mut layers = Layers::new();
+        let gd = Layers::GD_CLEAR;
+        // Background 4's tile has priority: it comes before background 1
+        layers.device.write_address(Layers::map(3), 0x2001);
+        assert_eq!(layers.top_left(gd), Layers::colour(49));
+        // Backgrounds 3 and 4 both have priority: background 3 is in front of 4
+        layers.device.write_address(Layers::map(2), 0x2001);
+        assert_eq!(layers.top_left(gd), Layers::colour(33));
+        // A priority tile's value 0 shows what is behind it, here tile 0 of background 3 and 4
+        layers.device.write_address(Layers::map(2), 0x2000);
+        layers.device.write_address(Layers::map(3), 0x2000);
+        assert_eq!(layers.top_left(gd), Layers::colour(1));
+    }
+
+    #[test]
+    fn a_two_bit_tile_is_eight_pixels_in_a_word_with_values_0_to_3() {
+        let mut layers = Layers::new();
+        // Background 1: 2-bit tiles, 16 colours; tile 1 is 8 words at 8 * 1, a row of 1 2 3 0 1 2 3 0
+        layers.device.write_address(0x0012, 0x0006);
+        for row in 0..8 {
+            layers
+                .device
+                .write_address(Layers::tiles(0) + 8 + row, 0b01_10_11_00_01_10_11_00);
+        }
+        layers
+            .device
+            .write_address(0x0000, Layers::GD_CLEAR | 0x3000 | 0x0800);
+        step_n(&mut layers.device, Region::Ntsc.cycles_per_frame());
+        let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][..8];
+        let expected = [1, 2, 3, 0, 1, 2, 3, 0].map(Layers::colour);
+        assert_eq!(row, expected);
+
+        // Flipped across, the row is read from the other end
+        layers.device.write_address(Layers::map(0), 0x4001);
+        step_n(&mut layers.device, Region::Ntsc.cycles_per_frame());
+        let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][..8];
+        let expected = [0, 3, 2, 1, 0, 3, 2, 1].map(Layers::colour);
+        assert_eq!(row, expected);
+    }
+
+    #[test]
+    fn a_background_disable_is_sampled_114_cycles_into_the_line() {
+        // (cycles into line 4 at which B1D is written, colour of line 4, colour of line 5)
+        for (written_at, line_4, line_5) in [(113, 17, 17), (120, 1, 17), (300, 1, 17)] {
+            let mut layers = Layers::new();
+            layers.device.write_address(0x0000, Layers::GD_CLEAR);
+            step_n(&mut layers.device, 4 * CYCLES_PER_LINE + written_at);
+            layers
+                .device
+                .write_address(0x0000, Layers::GD_CLEAR | Layers::B1D);
+            step_n(
+                &mut layers.device,
+                Region::Ntsc.cycles_per_frame() - 4 * CYCLES_PER_LINE - written_at,
+            );
+            let width = usize::from(WIDTH_PIXELS);
+            let pixel = |line: usize| layers.device.buffer[line * width];
+            assert_eq!(
+                pixel(4),
+                Layers::colour(line_4),
+                "line 4, written at {written_at}"
+            );
+            assert_eq!(
+                pixel(5),
+                Layers::colour(line_5),
+                "line 5, written at {written_at}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_second_group_of_a_two_bit_word_uses_the_word_read_for_the_first() {
+        let mut layers = Layers::new();
+        // Background 1, 2-bit tiles: tile 1 at the second column of the map is eight pixels of value 1
+        layers.device.write_address(0x0012, 0x0006);
+        for row in 0..8 {
+            layers
+                .device
+                .write_address(Layers::tiles(0) + 8 + row, 0b01_01_01_01_01_01_01_01);
+        }
+        layers.device.write_address(Layers::map(0) + 1, 1);
+        layers
+            .device
+            .write_address(0x0000, Layers::GD_CLEAR | 0x3000 | 0x0800);
+        // Its word is read at the end of group 0 and again, if it were, at the end of group 1: change it
+        // between, 140 cycles into line 4
+        let word = Layers::tiles(0) + 8 + 4;
+        step_n(&mut layers.device, 4 * CYCLES_PER_LINE + 140);
+        layers.device.write_address(word, 0b10_10_10_10_10_10_10_10);
+        step_n(
+            &mut layers.device,
+            Region::Ntsc.cycles_per_frame() - 4 * CYCLES_PER_LINE - 140,
+        );
+        let row = &layers.device.buffer[4 * usize::from(WIDTH_PIXELS)..][8..16];
+        assert_eq!(row, [Layers::colour(1); 8], "one word, one colour");
+    }
+
     /// The columns of `row` that are lit, as a list of runs (first, last).
     fn runs(row: &[bool]) -> Vec<(usize, usize)> {
         let mut runs: Vec<(usize, usize)> = vec![];
@@ -1719,9 +1981,9 @@ mod tests {
     #[test]
     fn a_palette_offset_and_a_texel_that_pass_255_wrap_to_the_start_of_the_palette() {
         use crate::resolve_first_visible_pixel;
-        assert_eq!(resolve_first_visible_pixel([1, 0, 0], [255, 0, 0]), 0);
-        assert_eq!(resolve_first_visible_pixel([0, 2, 0], [0, 254, 0]), 0);
-        assert_eq!(resolve_first_visible_pixel([3, 0, 0], [10, 0, 0]), 13);
+        assert_eq!(resolve_first_visible_pixel([1, 0, 0, 0], [255, 0, 0, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([0, 2, 0, 0], [0, 254, 0, 0]), 0);
+        assert_eq!(resolve_first_visible_pixel([3, 0, 0, 0], [10, 0, 0, 0]), 13);
     }
 
     #[test]
@@ -1800,11 +2062,11 @@ mod tests {
                     0 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg1), // Tilemap x incremented every 32 ppu/frame clocks
                     1 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2),
                     2 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg3),
-                    3 => RenderStateMachine::FetchTile(Backgrounds::Bg1),
-                    4 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
-                    5 => RenderStateMachine::FetchTile(Backgrounds::Bg3),
-                    6 => RenderStateMachine::FetchSpriteTilemapEntry,
-                    7 => RenderStateMachine::FetchSpriteTile,
+                    3 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg4),
+                    4 => RenderStateMachine::FetchTile(Backgrounds::Bg1),
+                    5 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
+                    6 => RenderStateMachine::FetchTile(Backgrounds::Bg3),
+                    7 => RenderStateMachine::FetchTile(Backgrounds::Bg4),
                     _ => panic!("seq out of range"),
                 };
                 assert_eq!(expected_state, video_device.state);
