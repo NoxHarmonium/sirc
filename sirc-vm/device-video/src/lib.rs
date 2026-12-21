@@ -37,8 +37,14 @@ use types::{Backgrounds, PixelBuffer, TileLine, TilemapEntry};
 // Half a segment = 64kw = 128kb = which is twice the SNES so plenty
 const VRAM_SIZE: usize = 0x8000;
 const VRAM_OFFSET: u32 = 0x8000;
-// 256 RGB words - fast access
+// 256 RGB words - fast access, at 0x6000..=0x60FF. The rest up to 0x6FFF is open bus.
 const PALETTE_SIZE: usize = 256;
+const PALETTE_OFFSET: u32 = 0x6000;
+const PALETTE_END: u32 = 0x60FF;
+// 128 sprites of two words, at 0x7000..=0x70FF. The rest up to 0x7FFF is open bus.
+const SPRITE_TABLE_SIZE: usize = 256;
+const SPRITE_TABLE_OFFSET: u32 = 0x7000;
+const SPRITE_TABLE_END: u32 = 0x70FF;
 // PAL can have a higher resolution, but to keep things simple,
 // the renderer size can be static and PAL can have black bars
 pub const WIDTH_PIXELS: u16 = 256;
@@ -94,6 +100,8 @@ struct FetchRegisters {
 #[derive(Debug)]
 
 pub struct VideoDevice {
+    /// Fixed when the device is made: it sets the timing and the output mode in `STATUS`.
+    region: Region,
     // Video stuff
     buffer: Vec<u32>,
 
@@ -104,6 +112,8 @@ pub struct VideoDevice {
     // Native
     vram: Vec<u16>,
     palette: [PpuPixel; PALETTE_SIZE],
+    /// Stored only: sprites are not drawn yet (E4.9).
+    sprite_table: [u16; SPRITE_TABLE_SIZE],
     ppu_registers: PpuRegisters,
     vram_fetch_register: FetchRegisters,
     pixel_mux_buffer_register: PixelBuffer,
@@ -163,15 +173,15 @@ fn resolve_tile_line(
     let palette_offsets = [
         resolve_palette_addr(
             fetch_registers.bg3_tilemap.palette_select(),
-            ppu_registers.b3_palette_config,
+            ppu_registers.palette_config[2],
         ),
         resolve_palette_addr(
             fetch_registers.bg2_tilemap.palette_select(),
-            ppu_registers.b2_palette_config,
+            ppu_registers.palette_config[1],
         ),
         resolve_palette_addr(
             fetch_registers.bg1_tilemap.palette_select(),
-            ppu_registers.b1_palette_config,
+            ppu_registers.palette_config[0],
         ),
     ];
     let p1 = resolve_first_visible_pixel(
@@ -260,14 +270,16 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
     frontend.set_frame_rate(vsync_frequency);
 
     VideoDevice {
+        region,
         quit_requested: false,
         buffer: vec![0; total_pixels as usize],
         frontend,
         vram: vec![0; VRAM_SIZE],
         palette: [PpuPixel::new(); PALETTE_SIZE],
+        sprite_table: [0; SPRITE_TABLE_SIZE],
         vram_fetch_register: FetchRegisters::default(),
         pixel_mux_buffer_register: PixelBuffer::default(),
-        ppu_registers: PpuRegisters::default(),
+        ppu_registers: PpuRegisters::new(region),
         frame_count: 0,
         line_clock: 0,
         line: 0,
@@ -282,8 +294,25 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
     }
 }
 
+impl VideoDevice {
+    /// A read made by the renderer. Its address arithmetic wraps at 16 bits, and an address below the
+    /// start of video memory gives zero: the renderer does not read the registers, the palette or the
+    /// sprite table, and does not alias into video memory (SIRCADA manual, Memory Map).
+    fn fetch_vram(&self, address: u16) -> u16 {
+        u32::from(address)
+            .checked_sub(VRAM_OFFSET)
+            .map_or(0, |offset| self.vram[offset as usize])
+    }
+}
+
 impl Device for VideoDevice {
     fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        // RSTO resets the chips on the bus. It reaches a mapped device through this flag, not through
+        // `Device::reset`, which the bus does not call. A reset device does nothing else this cycle.
+        if bus_assertions.reset_devices_on_bus {
+            self.reset();
+            return BusAssertions::default();
+        }
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -349,13 +378,13 @@ impl Device for VideoDevice {
                 let tilemap_x = pixel_clock / clocks_per_tile; // 32 ppu cycles per tile
                 let tilemap_y = (self.line / tile_size) * tilemap_size; // 32 x 32 tile map
                 let base_address = match background {
-                    Backgrounds::Bg1 => self.ppu_registers.b1_tilemap_addr,
-                    Backgrounds::Bg2 => self.ppu_registers.b2_tilemap_addr,
-                    Backgrounds::Bg3 => self.ppu_registers.b3_tilemap_addr,
+                    Backgrounds::Bg1 => self.ppu_registers.tilemap_addr[0],
+                    Backgrounds::Bg2 => self.ppu_registers.tilemap_addr[1],
+                    Backgrounds::Bg3 => self.ppu_registers.tilemap_addr[2],
                 };
-                let tilemap_entry_address: u16 = base_address + tilemap_x + tilemap_y;
-                let tilemap_data: TilemapEntry =
-                    self.read_address(u32::from(tilemap_entry_address)).into();
+                let tilemap_entry_address: u16 =
+                    base_address.wrapping_add(tilemap_x).wrapping_add(tilemap_y);
+                let tilemap_data: TilemapEntry = self.fetch_vram(tilemap_entry_address).into();
                 match background {
                     Backgrounds::Bg1 => {
                         if tilemap_x > 0 {
@@ -392,24 +421,30 @@ impl Device for VideoDevice {
                     // Yes the tilemaps are fetched twice redundantly and we should probably
                     // just fetch it once and do two tile fetches for the full 8 pixels but
                     // I'd have to increase the pixel buffers, so for now I'll leave this redundant fetch
-                    Backgrounds::Bg1 => {
-                        self.ppu_registers.b1_tile_addr
-                            + self.vram_fetch_register.bg1_tilemap.tile_index() * tile_size_words
-                    }
-                    Backgrounds::Bg2 => {
-                        self.ppu_registers.b2_tile_addr
-                            + self.vram_fetch_register.bg2_tilemap.tile_index() * tile_size_words
-                    }
-                    Backgrounds::Bg3 => {
-                        self.ppu_registers.b3_tile_addr
-                            + self.vram_fetch_register.bg3_tilemap.tile_index() * tile_size_words
-                    }
+                    Backgrounds::Bg1 => self.ppu_registers.tile_addr[0].wrapping_add(
+                        self.vram_fetch_register
+                            .bg1_tilemap
+                            .tile_index()
+                            .wrapping_mul(tile_size_words),
+                    ),
+                    Backgrounds::Bg2 => self.ppu_registers.tile_addr[1].wrapping_add(
+                        self.vram_fetch_register
+                            .bg2_tilemap
+                            .tile_index()
+                            .wrapping_mul(tile_size_words),
+                    ),
+                    Backgrounds::Bg3 => self.ppu_registers.tile_addr[2].wrapping_add(
+                        self.vram_fetch_register
+                            .bg3_tilemap
+                            .tile_index()
+                            .wrapping_mul(tile_size_words),
+                    ),
                 };
 
                 let tile_x = ((pixel_clock - 8) / (tile_size * 2)) % 2; // minus 8 for the cycles to load the tile maps
                 let tile_y = (self.line % tile_size) * read_cycles_per_tile_line;
                 let tile_data: TileLine = self
-                    .read_address(u32::from(tile_address + tile_x + tile_y))
+                    .fetch_vram(tile_address.wrapping_add(tile_x).wrapping_add(tile_y))
                     .into();
                 match background {
                     Backgrounds::Bg1 => {
@@ -502,6 +537,15 @@ impl Device for VideoDevice {
 
         assertions
     }
+    // A reset puts the registers back as they are at power on: blank, with every writable register
+    // zero except CONFIG. The palette, video memory and sprite table are not touched, as the manual
+    // leaves their contents undefined at reset. The beam starts again at the top of a frame.
+    fn reset(&mut self) {
+        self.ppu_registers = PpuRegisters::new(self.region);
+        self.line_clock = 0;
+        self.line = 0;
+        self.state = RenderStateMachine::FrontPorch;
+    }
     // The window must be looked after while the simulation is held at a breakpoint, or it cannot be
     // moved or closed.
     fn service_host(&mut self) -> bool {
@@ -521,7 +565,13 @@ impl MemoryMapped for VideoDevice {
             // First FF addresses are control registers
             0x0000..=0x00FF => self.ppu_registers.read_address(address),
             // 256 palette entries (CGRAM, fast access)
-            0x6000..=0x6100 => self.palette[(address - 0x6000) as usize].into(),
+            PALETTE_OFFSET..=PALETTE_END => {
+                self.palette[(address - PALETTE_OFFSET) as usize].into()
+            }
+            // 128 sprites of two words
+            SPRITE_TABLE_OFFSET..=SPRITE_TABLE_END => {
+                self.sprite_table[(address - SPRITE_TABLE_OFFSET) as usize]
+            }
             // After that range
             VRAM_OFFSET..=0xFFFF => self.vram[(address - VRAM_OFFSET) as usize],
             // Else - open bus
@@ -536,8 +586,11 @@ impl MemoryMapped for VideoDevice {
             0x0000..=0x00FF => {
                 self.ppu_registers.write_address(address, value);
             }
-            0x6000..=0x6100 => {
-                self.palette[(address - 0x6000) as usize] = PpuPixel::from(value);
+            PALETTE_OFFSET..=PALETTE_END => {
+                self.palette[(address - PALETTE_OFFSET) as usize] = PpuPixel::from(value);
+            }
+            SPRITE_TABLE_OFFSET..=SPRITE_TABLE_END => {
+                self.sprite_table[(address - SPRITE_TABLE_OFFSET) as usize] = value;
             }
             // After that range
             VRAM_OFFSET..=0xFFFF => self.vram[(address - VRAM_OFFSET) as usize] = value,
@@ -565,6 +618,7 @@ mod tests {
     use oxipng::{optimize_from_memory, Options, StripChunks};
     use peripheral_bus::clock::{Region, CYCLES_PER_LINE};
     use peripheral_bus::device::{BusAssertions, Device};
+    use peripheral_bus::memory_mapped_device::MemoryMapped;
     use std::io::Cursor;
 
     // Assume orig_digit_tiles: [[u16; 64]; 10] where each u16 is a palette index (0..15)
@@ -814,6 +868,146 @@ mod tests {
         assert_eq!(first_exit_clock(false, 3), None);
     }
 
+    /// A word of the segment as the CPU would see it, with no wait states: a read and then a write.
+    fn read(device: &VideoDevice, address: u32) -> u16 {
+        device.read_address(address)
+    }
+
+    #[test]
+    fn the_palette_is_256_words_and_what_follows_it_is_open_bus() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x6000, 0x1234);
+        device.write_address(0x60FF, 0x4321);
+        assert_eq!(read(&device, 0x6000), 0x1234);
+        assert_eq!(read(&device, 0x60FF), 0x4321);
+        // One past the end, and the rest of the range up to the sprite table
+        for address in [0x6100, 0x6101, 0x6FFF] {
+            device.write_address(address, 0xFFFF);
+            assert_eq!(read(&device, address), 0, "{address:#06X}");
+        }
+        // The write past the end did not land on the last entry or the first
+        assert_eq!(read(&device, 0x60FF), 0x4321);
+        assert_eq!(read(&device, 0x6000), 0x1234);
+    }
+
+    #[test]
+    fn the_sprite_table_is_256_words_and_what_follows_it_is_open_bus() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(0x7000, 0x1111);
+        device.write_address(0x70FF, 0x2222);
+        assert_eq!(read(&device, 0x7000), 0x1111);
+        assert_eq!(read(&device, 0x70FF), 0x2222);
+        for address in [0x7100, 0x7FFF] {
+            device.write_address(address, 0xFFFF);
+            assert_eq!(read(&device, address), 0, "{address:#06X}");
+        }
+        assert_eq!(read(&device, 0x70FF), 0x2222);
+    }
+
+    #[test]
+    fn the_gaps_between_the_regions_are_open_bus_and_video_memory_fills_the_top_half() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        // Between the registers and the palette: writes are ignored, reads are zero
+        for address in [0x0100, 0x0101, 0x5FFF] {
+            device.write_address(address, 0xFFFF);
+            assert_eq!(read(&device, address), 0, "{address:#06X}");
+        }
+        device.write_address(0x8000, 0xAAAA);
+        device.write_address(0xFFFF, 0x5555);
+        assert_eq!(read(&device, 0x8000), 0xAAAA);
+        assert_eq!(read(&device, 0xFFFF), 0x5555);
+    }
+
+    #[test]
+    fn a_device_made_for_a_region_says_so_in_status() {
+        assert_eq!(
+            read(&new_headless_video_device(Region::Ntsc), 0x0019),
+            0x0001
+        );
+        assert_eq!(
+            read(&new_headless_video_device(Region::Pal), 0x0019),
+            0x0011
+        );
+        assert_eq!(
+            read(&new_headless_video_device(Region::Ntsc), 0x0000),
+            0x8078
+        );
+    }
+
+    /// What the bus does to every device when the machine is reset (RSTO).
+    fn reset_signal() -> BusAssertions {
+        BusAssertions {
+            reset_devices_on_bus: true,
+            ..BusAssertions::default()
+        }
+    }
+
+    #[test]
+    fn a_reset_on_the_bus_puts_the_registers_back_and_leaves_the_memories_alone() {
+        let mut device = new_headless_video_device(Region::Pal);
+        for address in 0..=0x18 {
+            device.write_address(address, 0xFFFF);
+        }
+        device.write_address(0x6000, 0x1234);
+        device.write_address(0x7000, 0x5678);
+        device.write_address(0x8000, 0x9ABC);
+        for _ in 0..1000 {
+            let _ = device.poll(BusAssertions::default(), false);
+        }
+        assert_ne!(
+            device.line_clock, 0,
+            "the beam should be part way along a line"
+        );
+
+        // The bus reaches the device through poll. The device answers nothing that cycle.
+        let answer = device.poll(reset_signal(), false);
+        assert_eq!(
+            format!("{answer:?}"),
+            format!("{:?}", BusAssertions::default())
+        );
+
+        assert_eq!(read(&device, 0x0000), 0x8078, "blank again");
+        assert_eq!(read(&device, 0x0019), 0x0011, "still a PAL device");
+        for address in 0x0001..=0x0018 {
+            assert_eq!(read(&device, address), 0, "{address:#06X}");
+        }
+        assert_eq!((device.line, device.line_clock), (0, 0));
+        // The memories are undefined at reset, so a reset has no reason to clear them
+        assert_eq!(read(&device, 0x6000), 0x1234);
+        assert_eq!(read(&device, 0x7000), 0x5678);
+        assert_eq!(read(&device, 0x8000), 0x9ABC);
+    }
+
+    #[test]
+    fn a_device_held_in_reset_does_not_advance_its_beam() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for _ in 0..50 {
+            let _ = device.poll(reset_signal(), false);
+        }
+        assert_eq!((device.line, device.line_clock), (0, 0));
+    }
+
+    #[test]
+    fn the_renderer_reads_nothing_below_video_memory_and_wraps_at_sixteen_bits() {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        // A word at the bottom of the palette and in the registers that is not zero
+        device.write_address(0x6000, 0xFFFF);
+        device.write_address(0x0000, 0xFFFF);
+        device.write_address(0x8000, 0x1234);
+        assert_eq!(device.fetch_vram(0x0000), 0, "registers");
+        assert_eq!(device.fetch_vram(0x6000), 0, "palette");
+        assert_eq!(device.fetch_vram(0x7FFF), 0, "just below video memory");
+        assert_eq!(device.fetch_vram(0x8000), 0x1234);
+        // Base registers at the top of the address range wrap, instead of stopping a debug build,
+        // and the picture is still drawn
+        for address in [0x0002, 0x0003, 0x0004, 0x0006, 0x0007, 0x0008] {
+            device.write_address(address, 0xFFFF);
+        }
+        for _ in 0..Region::Ntsc.cycles_per_frame() * 2 {
+            let _ = device.poll(BusAssertions::default(), false);
+        }
+    }
+
     #[test]
     fn a_frontend_that_has_closed_is_shown_nothing() {
         assert_eq!(polls_with_a_frontend(false, 2).frames, vec![]);
@@ -827,19 +1021,19 @@ mod tests {
         copy_tiles_to_vram(&mut video_device);
         copy_tilemaps_to_vram(&mut video_device);
 
-        video_device.ppu_registers.b1_tilemap_addr = 0x8100;
-        video_device.ppu_registers.b2_tilemap_addr = 0x8500;
-        video_device.ppu_registers.b3_tilemap_addr = 0x8900;
-        video_device.ppu_registers.b1_tile_addr = 0x9000;
-        video_device.ppu_registers.b2_tile_addr = 0xA000;
-        video_device.ppu_registers.b3_tile_addr = 0xB000;
-        video_device.ppu_registers.b1_palette_config = PaletteRegister::new()
+        video_device.ppu_registers.tilemap_addr[0] = 0x8100;
+        video_device.ppu_registers.tilemap_addr[1] = 0x8500;
+        video_device.ppu_registers.tilemap_addr[2] = 0x8900;
+        video_device.ppu_registers.tile_addr[0] = 0x9000;
+        video_device.ppu_registers.tile_addr[1] = 0xA000;
+        video_device.ppu_registers.tile_addr[2] = 0xB000;
+        video_device.ppu_registers.palette_config[0] = PaletteRegister::new()
             .with_palette_size(PaletteSize::Sixteen)
             .with_palette_offset(0);
-        video_device.ppu_registers.b2_palette_config = PaletteRegister::new()
+        video_device.ppu_registers.palette_config[1] = PaletteRegister::new()
             .with_palette_size(PaletteSize::Sixteen)
             .with_palette_offset(0);
-        video_device.ppu_registers.b3_palette_config = PaletteRegister::new()
+        video_device.ppu_registers.palette_config[2] = PaletteRegister::new()
             .with_palette_size(PaletteSize::Sixteen)
             .with_palette_offset(0);
 
