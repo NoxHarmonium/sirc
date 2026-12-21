@@ -25,5 +25,6 @@ Examples that need more than one writable segment (a scratch area, a test runner
 `--segment label:address:size` in region 7, after the terminal (`0xE0_0000`) and the debug device (`0xE1_0000`): `0xE2_0000`
 upward. Working memory is only one segment, so these cannot be separate segments of it.
 
-`faults` is the exception: it has no ROM or boot code and runs from the boot overlay, because its test needs the program to
-end at the end of a segment (see its Makefile).
+The program counter does not carry from one segment into the next, so a file that ends near the end of a 64K-word segment
+(`faults` puts a trampoline at `0xFFF0`) is padded to the end of the segment, and the boot code the linker appends starts
+a segment of its own. Otherwise the boot code's instructions run on into the start of the program's segment.
