@@ -152,6 +152,13 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
                 prog.push(isa::stop());
             }
             NoteCell::On(n) => {
+                // A note with no instrument named plays instrument 0, which has to be there.
+                if usize::from(want_inst) >= song.instruments.len() {
+                    return Err(format!(
+                        "row {r}, channel {}: instrument {want_inst:02X} does not exist",
+                        c + 1
+                    ));
+                }
                 if n > MAX_NOTE {
                     return Err(format!("row {r}, channel {}: note {n} too high", c + 1));
                 }
@@ -368,7 +375,8 @@ pub struct Rendered {
     pub frames: Vec<(i16, i16)>,
     pub overrun: bool,
     /// For a looping song, the frame range `[start, end)` that repeats, if `loop_forever` was
-    /// set: play the frames, then jump from `end` back to `start`.
+    /// set: play the frames, then jump from `end` back to `start`. `end` is the length of
+    /// `frames`.
     pub wrap: Option<(usize, usize)>,
 }
 
@@ -381,9 +389,13 @@ pub fn loop_pass_frames(song: &Song) -> Option<u64> {
 
 /// Render a song through the reference model.
 ///
+/// The sequencer's first tick is one tick after the start, so the audio begins with that much
+/// silence, and the rows end that much later.
+///
 /// A looping song plays its first pass, then `opts.loops - 1` more passes of the looped part.
 /// With `loop_forever` the tail is dropped and the result carries the range to repeat; the
-/// repeated range is the last pass, so the model is in its steady state at its start.
+/// repeated range is the last pass, so the model is in its steady state at its start. Without
+/// it, the sequencers are stopped after the last pass, so the tail starts no new notes.
 ///
 /// # Errors
 /// Returns the compile error if the song cannot be compiled.
@@ -394,8 +406,9 @@ pub fn render(song: &Song, opts: &RenderOpts, loop_forever: bool) -> Result<Rend
         ..Policy::default()
     });
     image.load_into(&mut s);
-    let first = song.pass_frames();
-    let (mut total, mut wrap) = (first, None);
+    let lead = u64::from(song.tick);
+    let mut total = lead + song.pass_frames();
+    let mut wrap = None;
     if let Some(lp) = loop_pass_frames(song) {
         let passes = u64::from(if loop_forever {
             opts.loops.max(3)
@@ -407,18 +420,36 @@ pub fn render(song: &Song, opts: &RenderOpts, loop_forever: bool) -> Result<Rend
             wrap = Some(((total - lp) as usize, total as usize));
         }
     }
+    if song.loop_row.is_some() && !loop_forever {
+        // Before the tick that would jump back to the loop row.
+        clock_until(&mut s, total - 1);
+        for (c, pc) in image.seq_pc.iter().enumerate() {
+            if pc.is_some() {
+                let control = reg::ch(c, reg::CH_CONTROL);
+                let value = s.reg_read(control) & !reg::CONTROL_SEQ_EN;
+                s.reg_write(control, value);
+            }
+        }
+    }
     if wrap.is_none() {
         total += (opts.tail_seconds * OUTPUT_RATE_HZ) as u64;
     }
-    for _ in 0..total * u64::from(CLKI_PER_FRAME) {
-        s.clock();
-    }
+    clock_until(&mut s, total);
     let overrun = s.reg_read(reg::STATUS) & reg::STATUS_MEM_OVERRUN != 0;
     Ok(Rendered {
         frames: std::mem::take(&mut s.captured),
         overrun,
         wrap,
     })
+}
+
+/// Clock the model until it has put out this many frames.
+fn clock_until(s: &mut Sircas, frames: u64) {
+    while (s.captured.len() as u64) < frames {
+        for _ in 0..CLKI_PER_FRAME {
+            s.clock();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -599,6 +630,19 @@ mod tests {
     }
 
     #[test]
+    fn a_note_needs_an_instrument_even_when_it_names_none() {
+        let mut s = small_song();
+        s.instruments.clear();
+        s.rows[0][0] = Cell {
+            note: NoteCell::On(10),
+            inst: None,
+            fine: None,
+        };
+        let error = compile(&s, [false; CHANNELS]).unwrap_err();
+        assert!(error.contains("instrument 00"), "{error}");
+    }
+
+    #[test]
     fn identical_pitch_tables_are_shared() {
         let mut s = small_song();
         s.instruments.push(Instrument::wave("Saw", WaveKind::Saw));
@@ -640,6 +684,69 @@ mod tests {
         let crossings = left.windows(2).filter(|w| w[0] <= 0 && w[1] > 0).count();
         let hz = crossings as f64 / 0.4;
         assert!((hz - 523.25).abs() < 8.0, "pitch {hz}");
+    }
+
+    /// One row of one tick, with a note on it.
+    fn one_row_song() -> Song {
+        let mut s = small_song();
+        s.master_vol = 255;
+        s.channels[0].volume = 255;
+        s.rows.truncate(1);
+        s.rows[0][0] = note(39);
+        s.speed = 1;
+        s
+    }
+
+    fn no_tail() -> RenderOpts {
+        RenderOpts {
+            tail_seconds: 0.0,
+            ..RenderOpts::default()
+        }
+    }
+
+    #[test]
+    fn the_last_row_is_heard_with_no_tail() {
+        let mut s = one_row_song();
+        s.loop_row = None;
+        let r = render(&s, &no_tail(), false).unwrap();
+        assert_eq!(r.frames.len(), 2 * usize::from(s.tick));
+        assert!(r.frames.iter().any(|f| f.0 != 0), "silent");
+    }
+
+    #[test]
+    fn the_wrap_range_is_the_end_of_the_frames() {
+        let mut s = one_row_song();
+        s.loop_row = Some(0);
+        let r = render(&s, &RenderOpts::default(), true).unwrap();
+        let (start, end) = r.wrap.unwrap();
+        assert_eq!(end, r.frames.len());
+        assert_eq!(end - start, usize::from(s.tick));
+    }
+
+    #[test]
+    fn the_tail_of_a_loop_starts_no_new_notes() {
+        let mut s = small_song();
+        s.master_vol = 255;
+        s.channels[0].volume = 255;
+        s.speed = 4;
+        s.rows.truncate(2);
+        s.rows[0][0] = note(39);
+        s.rows[1][0] = Cell {
+            note: NoteCell::Off,
+            ..Cell::default()
+        };
+        s.loop_row = Some(0);
+        let opts = RenderOpts {
+            loops: 1,
+            tail_seconds: 2.0,
+            ..RenderOpts::default()
+        };
+        let r = render(&s, &opts, false).unwrap();
+        let rows_end = usize::from(s.tick) * (1 + 2 * 4);
+        assert!(r.frames[..rows_end].iter().any(|f| f.0 != 0), "silent");
+        // Long after the release has finished.
+        let late = rows_end + (OUTPUT_RATE_HZ * 1.5) as usize;
+        assert!(r.frames[late..].iter().all(|f| *f == (0, 0)));
     }
 
     #[test]

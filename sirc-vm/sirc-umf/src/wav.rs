@@ -46,7 +46,12 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Wav, String> {
                 };
                 fmt = Some((tag, channels, rate, bits));
             }
-            b"data" => data = Some(&bytes[body..end]),
+            b"data" => {
+                if body + len > bytes.len() {
+                    return Err("truncated data chunk".into());
+                }
+                data = Some(&bytes[body..end]);
+            }
             _ => {}
         }
         pos = body + len + (len & 1);
@@ -193,6 +198,13 @@ mod tests {
         let (d, rate) = to_pcm8(&w, 2);
         assert_eq!(rate, 4000.0);
         assert_eq!(d, vec![64, -127]);
+    }
+
+    #[test]
+    fn rejects_a_data_chunk_that_is_cut_short() {
+        let mut file = wav16(8000, 1, &[0, 16384]);
+        file.truncate(file.len() - 2);
+        assert!(parse_wav(&file).unwrap_err().contains("truncated"));
     }
 
     #[test]
