@@ -120,3 +120,35 @@ pub fn building_art(x: i32, y: i32) -> u8 {
     }
     prism_art(x, y, (60.0, 150.0), (16.0, 8.0), 14.0)
 }
+
+/// The colours of the status bar (background 1 of the Mode 3 scene), palette entries 0x20 to 0x22.
+pub const BAR_PALETTE: [(u8, u8, u8); 3] = [(0, 0, 0), (4, 6, 14), (20, 24, 31)];
+
+/// The colours of the dialog (background 2 of the Mode 3 scene), palette entries 0x30 to 0x33.
+pub const DIALOG_PALETTE: [(u8, u8, u8); 4] = [(0, 0, 0), (6, 8, 16), (0, 0, 0), (31, 31, 28)];
+
+/// The status bar across the top of the Mode 3 scene, in screen space: two rows of 8 by 8 tiles, dark
+/// with a light line under it. Value 0 (transparent) elsewhere.
+pub fn bar_art(_x: i32, y: i32) -> u8 {
+    match y {
+        0..=13 => 1,
+        14..=15 => 2,
+        _ => 0,
+    }
+}
+
+/// The corners of the dialog of the Mode 3 scene, in tiles: columns 8 to 23, rows 14 to 21.
+pub const DIALOG: (i32, i32, i32, i32) = (64, 112, 128, 64);
+
+/// The dialog of the Mode 3 scene, in screen space: a panel with a light border two pixels wide.
+pub fn dialog_art(x: i32, y: i32) -> u8 {
+    let (left, top, width, height) = DIALOG;
+    let (px, py) = (x - left, y - top);
+    if !(0..width).contains(&px) || !(0..height).contains(&py) {
+        0
+    } else if px < 2 || px >= width - 2 || py < 2 || py >= height - 2 {
+        3
+    } else {
+        1
+    }
+}
