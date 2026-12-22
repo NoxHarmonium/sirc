@@ -77,7 +77,7 @@ impl Device for AudioDevice {
             if offset < RAM_WINDOW {
                 // A register, or a reserved offset: answered at once, without waiting for the memory.
                 match bus.op {
-                    BusOperation::Read => out.data = self.core.reg_read(offset),
+                    BusOperation::Read => out.data = self.core.reg_read_now(offset),
                     BusOperation::Write => self.core.reg_write(offset, bus.data),
                 }
                 register_answered = true;

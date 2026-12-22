@@ -141,3 +141,9 @@ pub fn run_to(s: &mut Sircas, target: u64) {
         s.clock();
     }
 }
+
+/// Run for `clocks` more clocks.
+pub fn run_for(s: &mut Sircas, clocks: u64) {
+    let target = s.clk() + clocks;
+    run_to(s, target);
+}
