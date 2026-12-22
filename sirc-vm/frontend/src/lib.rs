@@ -4,15 +4,18 @@
 //! `Frontend`, the audio chip hands it samples, and the simulator asks it for input. A window, a
 //! browser canvas and a test that only wants to look at the frames are all frontends.
 //!
-//! This crate has no dependencies, so the chips and the tests can use it without pulling a window
+//! This crate has no dependencies (the WAV writer is a few lines), so the chips and the tests can use it without pulling a window
 //! toolkit in. `HeadlessFrontend` is the one that draws nowhere. `pacing` is the clock a frontend uses
 //! to show frames at the console's rate.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::Rc;
 
 pub mod pacing;
+pub mod wav;
 
 /// A finished picture: `width * height` pixels, a row after the row above it, each `0x00RRGGBB`.
 ///
@@ -62,6 +65,41 @@ impl<'a> Frame<'a> {
 pub struct StereoSample {
     pub left: i16,
     pub right: i16,
+}
+
+/// Somewhere to send the console's audio, one sample for each sample period (the sample rate is
+/// the console's clock divided by the period of 336 cycles: about 32 kHz).
+///
+/// `Frontend::push_audio` is the same thing for a host that also shows pictures. A chip that only
+/// makes sound is given one of these, so that a WAV file (`wav::WavWriter`) works as well as a
+/// speaker.
+pub trait AudioSink {
+    /// Takes samples, in order.
+    fn push_audio(&mut self, samples: &[StereoSample]);
+
+    /// Called when the program is about to end, for a sink that has something to finish (a file's
+    /// header). The default does nothing.
+    fn finish(&mut self) {}
+}
+
+/// A sink the caller keeps a handle to, so that it can call `finish` on it after handing it on.
+#[derive(Debug)]
+pub struct SharedSink<S>(pub Rc<RefCell<S>>);
+
+impl<S> Clone for SharedSink<S> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<S: AudioSink> AudioSink for SharedSink<S> {
+    fn push_audio(&mut self, samples: &[StereoSample]) {
+        self.0.borrow_mut().push_audio(samples);
+    }
+
+    fn finish(&mut self) {
+        self.0.borrow_mut().finish();
+    }
 }
 
 /// What the host's controls say right now.

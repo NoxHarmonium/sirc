@@ -408,6 +408,10 @@ pub struct Sircas {
     latch_master: i64,
     pub last_out: (i16, i16),
     pub captured: Vec<(i16, i16)>,
+    /// Output frames not yet taken by `drain_output`. Only kept while `streaming` is on, so a chip
+    /// that nobody is listening to does not collect them without end.
+    pending_out: Vec<(i16, i16)>,
+    streaming: bool,
     pub stats: Stats,
 }
 
@@ -456,9 +460,13 @@ impl Sircas {
         let policy = self.policy;
         let ram = std::mem::take(&mut self.ram);
         let captured = std::mem::take(&mut self.captured);
+        let pending_out = std::mem::take(&mut self.pending_out);
+        let streaming = self.streaming;
         *self = Self {
             ram,
             captured,
+            pending_out,
+            streaming,
             ..Self::blank(policy)
         };
     }
@@ -500,8 +508,24 @@ impl Sircas {
             latch_master: 255,
             last_out: (0, 0),
             captured: Vec::new(),
+            pending_out: Vec::new(),
+            streaming: false,
             stats: Stats::default(),
         }
+    }
+
+    /// Starts or stops keeping the output frames for `drain_output`. Turning it off drops any not
+    /// yet taken.
+    pub fn set_streaming(&mut self, on: bool) {
+        self.streaming = on;
+        if !on {
+            self.pending_out.clear();
+        }
+    }
+
+    /// Takes the output frames made since the last call, in order, one for each sample period.
+    pub fn drain_output(&mut self) -> std::vec::Drain<'_, (i16, i16)> {
+        self.pending_out.drain(..)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1509,6 +1533,9 @@ impl Sircas {
         self.last_out = emitted;
         if self.policy.capture {
             self.captured.push(emitted);
+        }
+        if self.streaming {
+            self.pending_out.push(emitted);
         }
         self.out_latch = (out_l, out_r);
         self.latch_raw = raw;
