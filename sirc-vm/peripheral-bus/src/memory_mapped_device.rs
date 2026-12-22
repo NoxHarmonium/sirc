@@ -22,6 +22,12 @@ pub trait MemoryMappedDevice: MemoryMapped + Device {
     fn address_mask(&self) -> u32 {
         ADDRESS_MASK
     }
+    /// How many words `write_raw_bytes` can take, if that is fewer than the words the device
+    /// answers to: a chip whose memory is only part of its segment. The bus refuses a bigger load
+    /// instead of letting the device cut it short.
+    fn raw_capacity_words(&self) -> Option<u32> {
+        None
+    }
     /// Shortcut to get data out of the device fast for testing/debugging
     /// Does not represent anything in hardware
     fn read_raw_bytes(&self, limit: u32) -> Vec<u8> {

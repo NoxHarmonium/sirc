@@ -19,6 +19,9 @@ pub const SYSTEM_ROM_REGION: u32 = 1;
 pub const CARTRIDGE_REGION: u32 = 2;
 /// Where SIRCADA will be. Until it exists, the old video device is mapped at the start of it.
 pub const VIDEO_REGION: u32 = 3;
+/// SIRCAS, the sound chip: one 64K-word segment at the start of its region (SIRCAS manual, Memory
+/// Map and Bus Access).
+pub const AUDIO_REGION: u32 = 4;
 /// Region 7 is a bus error on a real console. The simulator puts its own devices there.
 pub const SIMULATOR_REGION: u32 = 7;
 
@@ -26,6 +29,7 @@ pub const WORKING_MEMORY: &str = "WORKING_MEMORY";
 pub const SYSTEM_ROM: &str = "SYSTEM_ROM";
 pub const CARTRIDGE: &str = "CARTRIDGE";
 pub const VIDEO: &str = "VIDEO";
+pub const AUDIO: &str = "AUDIO";
 pub const TERMINAL: &str = "TERMINAL";
 pub const DEBUG: &str = "DEBUG";
 
@@ -46,6 +50,10 @@ const ADDRESS_SPACE_END: u32 = 0x0100_0000;
 pub const VIDEO_ADDRESS: u32 = VIDEO_REGION << 21;
 /// The video device's segment is all 64K words of its offset, the last word of video memory included.
 pub const VIDEO_WORDS: u32 = 0x1_0000;
+/// Where SIRCAS is, at segment `0x0080`.
+pub const AUDIO_ADDRESS: u32 = AUDIO_REGION << 21;
+/// SIRCAS answers to all 16 bits of the offset: its registers, then the window to its memory.
+pub const AUDIO_WORDS: u32 = 0x1_0000;
 
 /// Extra plain RAM for programs that need more than the 128 KB of working memory, which a real
 /// console does not have. It can only go in region 7.
@@ -64,6 +72,7 @@ pub struct Sircle {
     /// The contents of the cartridge. With none, region 2 is not mapped (no cartridge is present).
     pub cartridge: Option<Vec<u8>>,
     pub video: Option<Box<dyn MemoryMappedDevice>>,
+    pub audio: Option<Box<dyn MemoryMappedDevice>>,
     pub terminal: Option<Box<dyn MemoryMappedDevice>>,
     pub debug: Option<Box<dyn MemoryMappedDevice>>,
     pub extra_ram: Vec<ExtraRam>,
@@ -114,6 +123,9 @@ impl Sircle {
         if self.video.is_some() {
             ranges.push((VIDEO, VIDEO_ADDRESS, VIDEO_WORDS));
         }
+        if self.audio.is_some() {
+            ranges.push((AUDIO, AUDIO_ADDRESS, AUDIO_WORDS));
+        }
         if self.terminal.is_some() {
             ranges.push((TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS));
         }
@@ -125,6 +137,7 @@ impl Sircle {
             SYSTEM_ROM,
             CARTRIDGE,
             VIDEO,
+            AUDIO,
             TERMINAL,
             DEBUG,
         ];
@@ -227,6 +240,9 @@ impl Sircle {
 
         if let Some(video) = self.video {
             bus.map_segment(VIDEO, VIDEO_ADDRESS, VIDEO_WORDS, true, video);
+        }
+        if let Some(audio) = self.audio {
+            bus.map_segment(AUDIO, AUDIO_ADDRESS, AUDIO_WORDS, true, audio);
         }
         if let Some(terminal) = self.terminal {
             bus.map_segment(TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS, true, terminal);

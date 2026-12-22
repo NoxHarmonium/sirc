@@ -11,7 +11,9 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
 };
-use sirc_vm::machine::{ExtraRam, Sircle, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, VIDEO_ADDRESS};
+use sirc_vm::machine::{
+    ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, VIDEO_ADDRESS,
+};
 
 const CARTRIDGE_BASE: u32 = 2 << 21;
 const ROM_BASE: u32 = 1 << 21;
@@ -513,5 +515,56 @@ fn the_video_segment_answers_every_word_of_its_offset_and_nothing_beyond() {
         });
         let response = bus.poll_all(BusAssertions::default());
         assert_eq!(response.bus_error, !answers, "offset {offset:#x}");
+    }
+}
+
+#[test]
+fn the_audio_segment_is_at_0x0080_0000_and_answers_every_word_of_its_offset_and_nothing_beyond() {
+    use device_audio::{new_audio_device, Policy};
+    use peripheral_bus::device::{BusOperation, Device};
+    use std::{any::Any, cell::Cell, rc::Rc};
+
+    struct Pins(Rc<Cell<BusAssertions>>);
+    impl Device for Pins {
+        fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
+            self.0.get()
+        }
+        fn as_any(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+    assert_eq!(AUDIO_ADDRESS, 0x0080_0000);
+
+    let pins = Rc::new(Cell::new(BusAssertions::default()));
+    let mut bus = new_bus_peripheral(Box::new(Pins(pins.clone())));
+    Sircle {
+        rom: Some(vec![0; 2]),
+        audio: Some(Box::new(new_audio_device(Policy::default()))),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    // A register, the last reserved offset, the start and the end of the window, and the first
+    // offset past the segment
+    for (offset, answers) in [
+        (0, true),
+        (0x7FFF, true),
+        (0x8000, true),
+        (0xFFFF, true),
+        (0x1_0000, false),
+    ] {
+        pins.set(BusAssertions {
+            address: AUDIO_ADDRESS + offset,
+            op: BusOperation::Read,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        });
+        let response = bus.poll_all(BusAssertions::default());
+        assert_eq!(response.bus_error, !answers, "offset {offset:#x}");
+        // Let a window access finish before the next one
+        pins.set(BusAssertions::default());
+        for _ in 0..8 {
+            let _ = bus.poll_all(BusAssertions::default());
+        }
     }
 }

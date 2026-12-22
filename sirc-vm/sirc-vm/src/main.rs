@@ -22,6 +22,7 @@ use sirc_vm::debug_adapter::debug_map::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
 use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
+use device_audio::new_audio_device;
 use device_debug::new_debug_device;
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use peripheral_bus::clock::Region;
@@ -146,6 +147,10 @@ pub struct Args {
     #[clap(short, long)]
     enable_video: bool,
 
+    /// Map SIRCAS, the sound chip, in region 4
+    #[clap(long)]
+    enable_audio: bool,
+
     #[clap(short, long)]
     debug: bool,
 
@@ -217,6 +222,7 @@ fn main() {
     stderrlog::new()
         .module(module_path!())
         .modules(vec![
+            "device_audio",
             "device_debug",
             "device_ram",
             "device_terminal",
@@ -353,6 +359,9 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) {
             Box::new(new_terminal_device(region.clki_hz()))
         });
         machine.debug = Some(Box::new(new_debug_device()));
+    }
+    if args.enable_audio {
+        machine.audio = Some(Box::new(new_audio_device(device_audio::Policy::default())));
     }
     for segment in &args.segment {
         machine.extra_ram.push(ExtraRam {

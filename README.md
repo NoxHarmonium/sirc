@@ -125,6 +125,7 @@ Options:
   -v, --verbose...                 Increase logging verbosity
   -q, --quiet...                   Decrease logging verbosity
   -e, --enable-video
+      --enable-audio               Map SIRCAS, the sound chip, in region 4
   -d, --debug
   -h, --help                       Print help
   -V, --version                    Print version
