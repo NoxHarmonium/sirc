@@ -168,6 +168,9 @@ enum LoadKind {
 #[derive(Clone, Copy, Debug)]
 struct Load {
     kind: LoadKind,
+    /// `INSTR_BASE` when the load began: a write to it is taken the next time a voice loads an
+    /// instrument, not part way through one.
+    base: u16,
     note: u8,
     instr: u8,
     idx: u8,
@@ -363,6 +366,10 @@ pub struct Sircas {
     audio_en: bool,
     seq_period: u16,
     seq_counter: u32,
+    /// `SEQ_PERIOD` has been written since the last sample boundary. That boundary ends the sample
+    /// period the write was made in, a partial one, so it does not count towards the first tick,
+    /// which is a full period after the write.
+    seq_restarted: bool,
     seq_done: u8,
     seq_int_en: u8,
     instr_base: u16,
@@ -383,6 +390,12 @@ pub struct Sircas {
     // Output.
     audio_slots_this_frame: u32,
     out_latch: (i16, i16),
+    /// What `out_latch` was made from, so that a `STOP` can take an effect out of the sample that was
+    /// mixed before it: the sum before it saturates, what each effect added to it, and the master
+    /// volume.
+    latch_raw: (i64, i64),
+    latch_fx: [(i64, i64); NUM_EFFECTS],
+    latch_master: i64,
     pub last_out: (i16, i16),
     pub captured: Vec<(i16, i16)>,
     pub stats: Stats,
@@ -453,6 +466,7 @@ impl Sircas {
             audio_en: false,
             seq_period: 0,
             seq_counter: 0,
+            seq_restarted: false,
             seq_done: 0,
             seq_int_en: 0,
             instr_base: 0x8000,
@@ -470,6 +484,9 @@ impl Sircas {
             cpu_result: None,
             audio_slots_this_frame: 0,
             out_latch: (0, 0),
+            latch_raw: (0, 0),
+            latch_fx: [(0, 0); NUM_EFFECTS],
+            latch_master: 255,
             last_out: (0, 0),
             captured: Vec::new(),
             stats: Stats::default(),
@@ -496,6 +513,15 @@ impl Sircas {
     #[must_use]
     pub const fn irq3(&self) -> bool {
         (self.seq_done & self.seq_int_en) != 0
+    }
+
+    /// Whether `IRQ3` could be raised before the CPU next writes a register: a sequence is running,
+    /// or the sequencer tick that starts one is on. While this is false the level can only be
+    /// changed by a register access, so a device that is not being accessed need not be clocked to
+    /// get the line right.
+    #[must_use]
+    pub fn may_change_irq3(&self) -> bool {
+        self.seq_period != 0 || self.chans.iter().any(|c| !matches!(c.ctl, Ctl::Idle))
     }
 
     /// Backdoor RAM access by 16-bit word index (no timing).
@@ -628,6 +654,18 @@ impl Sircas {
                     fx.running = false;
                     fx.pcm_job = None;
                     fx.cur_valid = false;
+                    // The sample mixed at the start of the write's period is sent in the next one,
+                    // and the effect is not heard from then. In the cycle that starts a period the
+                    // boundary has not run, so the sample waiting is the write's own period's and
+                    // stays: the next one is mixed without the effect.
+                    if !self.clk.is_multiple_of(u64::from(CLKI_PER_FRAME)) {
+                        let (left, right) = std::mem::take(&mut self.latch_fx[e]);
+                        self.latch_raw.0 -= left;
+                        self.latch_raw.1 -= right;
+                        let remix =
+                            |sum: i64| sat_i((sat_i(sum, 20) * self.latch_master) >> 8, 16) as i16;
+                        self.out_latch = (remix(self.latch_raw.0), remix(self.latch_raw.1));
+                    }
                 } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.step != 0 {
                     fx.pending = true;
                 }
@@ -653,6 +691,7 @@ impl Sircas {
             reg::SEQ_PERIOD => {
                 self.seq_period = value;
                 self.seq_counter = 0;
+                self.seq_restarted = true;
             }
             reg::SEQ_DONE => self.seq_done &= !(value as u8 & 0x3F),
             reg::SEQ_INT_EN => self.seq_int_en = value as u8 & 0x3F,
@@ -854,6 +893,7 @@ impl Sircas {
             return; // invalid note numbers are ignored
         }
         let cache = self.policy.instrument_cache;
+        let base = self.instr_base;
         let ch = &mut self.chans[c];
         let same = ch.loaded_index == Some(ch.instr);
         let (kind, idx) = if same && cache {
@@ -863,6 +903,7 @@ impl Sircas {
         };
         ch.ctl = Ctl::Load(Load {
             kind,
+            base,
             note,
             instr: ch.instr,
             idx,
@@ -885,8 +926,8 @@ impl Sircas {
             }
             Ctl::Load(mut l) => {
                 if l.idx < 7 {
-                    let addr = self
-                        .instr_base
+                    let addr = l
+                        .base
                         .wrapping_add(u16::from(l.instr) * 8 + u16::from(l.idx));
                     l.words[l.idx as usize] = self.ram[Self::cpu_word_to_ram(addr)];
                     l.idx += 1;
@@ -1083,13 +1124,18 @@ impl Sircas {
 
         // Global sequencer tick.
         if self.seq_period != 0 {
-            self.seq_counter += 1;
+            if self.seq_restarted {
+                self.seq_restarted = false;
+            } else {
+                self.seq_counter += 1;
+            }
             if self.seq_counter >= u32::from(self.seq_period) {
                 self.seq_counter = 0;
                 self.fire_tick();
             }
         } else {
             self.seq_counter = 0;
+            self.seq_restarted = false;
         }
 
         self.advance_playback();
@@ -1299,12 +1345,14 @@ impl Sircas {
         cost += gain_recomputes * mul(8);
 
         // Effect channels: raw sample times volume, panned, added to the dry mix.
-        for fx in &self.fx {
+        let mut fx_added = [(0, 0); NUM_EFFECTS];
+        for (e, fx) in self.fx.iter().enumerate() {
             if fx.cur_valid {
                 let scaled = i64::from(fx.cur_byte) * i64::from(fx.volume);
                 let r = (scaled * i64::from(fx.pan)) >> 8;
                 acc_r += r;
                 acc_l += scaled - r;
+                fx_added[e] = (scaled - r, r);
                 cost += mul(8) + mul(8);
             }
         }
@@ -1323,6 +1371,7 @@ impl Sircas {
         acc_l += fvol - fr;
         cost += 3 * mul(8) + mul(8) + mul(8);
 
+        let raw = (acc_l, acc_r);
         acc_l = sat_i(acc_l, 20);
         acc_r = sat_i(acc_r, 20);
 
@@ -1348,6 +1397,9 @@ impl Sircas {
             self.captured.push(emitted);
         }
         self.out_latch = (out_l, out_r);
+        self.latch_raw = raw;
+        self.latch_fx = fx_added;
+        self.latch_master = i64::from(master);
 
         self.compute_modulation(&mod_values);
     }

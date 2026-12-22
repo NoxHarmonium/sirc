@@ -416,7 +416,12 @@ impl BusPeripheral {
                 // The load can change what the device does next, behind its cached schedule.
                 segment.catch_up(now);
                 segment.wake_at(now);
-                (segment.load_capacity_words(), &mut segment.device)
+                let words = segment.load_capacity_words();
+                let words = segment
+                    .device
+                    .raw_capacity_words()
+                    .map_or(words, |raw| raw.min(words));
+                (words, &mut segment.device)
             },
         );
 

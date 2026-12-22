@@ -9,6 +9,7 @@ members = [
     "peripheral-bus",
     "peripheral-cpu",
     "device-debug",
+    "device-audio",
     "device-ram",
     "sirc-umf",
     "device-terminal",
