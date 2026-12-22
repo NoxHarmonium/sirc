@@ -4,7 +4,6 @@
 use modular_bitfield::prelude::*;
 use peripheral_bus::clock::Region;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
-use std::ops::{Index, IndexMut};
 
 /// Register offsets in the device segment (SIRCADA manual, Register Map).
 pub mod register {
@@ -56,48 +55,13 @@ pub struct TilemapEntry {
 #[repr(u16)]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TileLine {
-    // TODO: Rename these to pixel because p could mean palette or pixel
-    pub p4: B4,
-    pub p3: B4,
-    pub p2: B4,
-    pub p1: B4,
+    pub pixel_4: B4,
+    pub pixel_3: B4,
+    pub pixel_2: B4,
+    pub pixel_1: B4,
 }
 
 pub const PIXEL_BUFFER_SIZE: u16 = 4;
-#[derive(Debug, Default)]
-pub struct PixelBuffer {
-    pub p1: PpuPixel,
-    pub p2: PpuPixel,
-    pub p3: PpuPixel,
-    pub p4: PpuPixel,
-}
-
-impl Index<u8> for PixelBuffer {
-    type Output = PpuPixel;
-
-    fn index(&self, index: u8) -> &Self::Output {
-        match index {
-            0 => &self.p1,
-            1 => &self.p2,
-            2 => &self.p3,
-            3 => &self.p4,
-            _ => panic!("Fatal: No register mapping for index [{index}]"),
-        }
-    }
-}
-
-impl IndexMut<u8> for PixelBuffer {
-    fn index_mut(&mut self, index: u8) -> &mut Self::Output {
-        match index {
-            0 => &mut self.p1,
-            1 => &mut self.p2,
-            2 => &mut self.p3,
-            3 => &mut self.p4,
-            _ => panic!("Fatal: No pixel buffer mapping for index [{index}]"),
-        }
-    }
-}
-
 // 0
 // 1
 // 2

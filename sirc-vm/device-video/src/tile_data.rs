@@ -59,9 +59,37 @@ pub const MAGENTA: u8 = 8;
 pub const ORANGE_: u8 = 9;
 pub const PURPLE_: u8 = 10;
 
-/// 8x8 tiles for digits 0-9 (64 pixels each in big-endian 15-bit RGB)
-/// TODO: This is wrong! Each pixel is actually 4 bits so it should be a 8x8 array of u4 _OR_
-/// a 2x2 array of u16 with 4 pixels packed into each value? Anyway, fix this!
+/// Packs a tile written one pixel to a byte, so that its picture can be read in the source, into the 16
+/// words of 4-bit pixels (four to a word, the leftmost in the top nibble) that video memory holds.
+pub const fn pack_tile(tile: &[u8; 64]) -> [u16; 16] {
+    let mut words = [0u16; 16];
+    let mut word = 0;
+    while word < 16 {
+        let mut value = 0u16;
+        let mut pixel = 0;
+        while pixel < 4 {
+            value = value << 4 | (tile[word * 4 + pixel] & 0xF) as u16;
+            pixel += 1;
+        }
+        words[word] = value;
+        word += 1;
+    }
+    words
+}
+
+/// Packs ten tiles (see [`pack_tile`]).
+pub const fn pack_tiles(tiles: &[[u8; 64]; 10]) -> [[u16; 16]; 10] {
+    let mut packed = [[0u16; 16]; 10];
+    let mut tile = 0;
+    while tile < 10 {
+        packed[tile] = pack_tile(&tiles[tile]);
+        tile += 1;
+    }
+    packed
+}
+
+/// 8x8 tiles for digits 0-9, one pixel to a byte (a palette index, 0-15): see [`pack_tiles`] for the
+/// words video memory holds
 pub const DIGIT_TILES: [[u8; 64]; 10] = [
     // Digit 0 (WHITE__ on BLUE___)
     [
