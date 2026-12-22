@@ -107,9 +107,35 @@ struct BackgroundWindow {
     words: [TileLine; 2],
 }
 
+/// One pixel of an isometric background: its value (0 is transparent), the palette offset it was fetched
+/// with (the palette selection of its cell's tilemap entry and the palette configuration at the time of
+/// the fetch) and how it is shaded.
+#[derive(Debug, Default, Clone, Copy)]
+struct IsoPixel {
+    value: u8,
+    palette_offset: u8,
+    /// How the tile is shaded, from the flip bits of its tilemap entry (see [`entry_shade`]).
+    shade: i8,
+}
+
+/// What the renderer holds for one isometric background (SIRCADA manual, Mode 2: Fetch Schedule): the
+/// four pixels of two groups in a row, as for the orthogonal ones, and the fetches of the group being
+/// read, which are four reads in four slots.
+#[derive(Debug, Default, Clone, Copy)]
+struct IsoLayer {
+    /// Index 0 is the earlier group.
+    groups: [[IsoPixel; 4]; 2],
+    /// The cells and tile word of the group being fetched, and what has been read for it so far.
+    plan: iso::Group,
+    entries: [u16; 2],
+    words: [u16; 2],
+}
+
 #[derive(Debug, Default)]
 struct FetchRegisters {
     backgrounds: [BackgroundWindow; 4],
+    /// Mode 2's backgrounds 1 and 2.
+    iso: [IsoLayer; 2],
     /// Each background's scroll, sampled once at the start of the line, as (x, y).
     scroll: [(u16, u16); 4],
     /// Each background's disable bit, sampled with the scroll (114 cycles into the line).
@@ -177,7 +203,7 @@ pub struct VideoDevice {
     vram_fetch_register: FetchRegisters,
     /// The four pixels being drawn, as a palette entry and whether a shadow darkens it. The colour is
     /// looked up as each pixel is output, so a palette write is seen by the next pixel drawn.
-    pixel_mux_buffer_register: [(u8, bool); PIXEL_BUFFER_SIZE as usize],
+    pixel_mux_buffer_register: [Shaded; PIXEL_BUFFER_SIZE as usize],
 
     // Other
     pub frame_count: usize,
@@ -232,7 +258,7 @@ fn pixel_of(word: TileLine, index: u32) -> u8 {
 }
 
 /// Combines the layers into four finished pixels for the group of four screen pixels that start at
-/// column `x`, as a palette entry and whether it is darkened by a shadow. Each background shows pixels
+/// column `x`, as a palette entry and how it is shaded. Each background shows pixels
 /// `fine` to `fine + 3` of its two-group window, `fine` being its scroll modulo four.
 ///
 /// The layers are taken front to back as S1, B1, S2, B2, S3, B3, B4, except that a pixel of a tile with
@@ -245,30 +271,38 @@ fn mux_group(
     ppu_registers: &PpuRegisters,
     sprites: &LineBuffer,
     x: u32,
-) -> [(u8, bool); 4] {
-    // Background 4 is drawn in Mode 1 only
+) -> [Shaded; 4] {
+    // Background 4 is drawn in Mode 1 only. Mode 2 draws the two isometric backgrounds; its status
+    // layer (background 3) is not drawn yet.
+    let isometric = fetch_registers.mode == 1;
     let drawn = [
         !fetch_registers.disabled[0],
         !fetch_registers.disabled[1],
-        !fetch_registers.disabled[2],
+        !fetch_registers.disabled[2] && !isometric,
         !fetch_registers.disabled[3] && fetch_registers.mode == 0,
     ];
-    let mut pixels = [(0, false); 4];
+    let mut pixels = [(0, 0); 4];
     for (i, pixel) in (0u32..).zip(pixels.iter_mut()) {
         // Row 0 holds the pixels of tiles with priority, row 1 the others
-        let mut entries: [[Option<u8>; 4]; 2] = [[None; 4]; 2];
+        let mut entries: [[Option<Shaded>; 4]; 2] = [[None; 4]; 2];
         for (background, drawn) in drawn.iter().enumerate() {
             let window = &fetch_registers.backgrounds[background];
             let fine = u32::from(fetch_registers.scroll[background].0 % 4) + i;
             let half = (fine / 4) as usize;
             let entry = window.entries[half];
-            if *drawn {
+            if *drawn && isometric {
+                // The priority bit is ignored in Mode 2: every pixel is in row 1
+                let pixel = fetch_registers.iso[background].groups[half][(fine % 4) as usize];
+                entries[1][background] = palette_entry(pixel.palette_offset, pixel.value)
+                    .map(|entry| (entry, pixel.shade));
+            } else if *drawn {
                 let offset = resolve_palette_addr(
                     entry.palette_select(),
                     ppu_registers.palette_config[background],
                 );
                 entries[usize::from(entry.priority() == 0)][background] =
-                    palette_entry(offset, pixel_of(window.words[half], fine % 4));
+                    palette_entry(offset, pixel_of(window.words[half], fine % 4))
+                        .map(|entry| (entry, 0));
             }
         }
         *pixel = composite(&entries, sprites.get((x + i) as usize));
@@ -276,25 +310,58 @@ fn mux_group(
     pixels
 }
 
-/// The first opaque layer at one pixel, front to back (see [`mux_group`]).
-fn composite(entries: &[[Option<u8>; 4]; 2], sprite: Option<SpritePixel>) -> (u8, bool) {
-    if let Some(entry) = entries[0].iter().flatten().next() {
-        return (*entry, false);
+/// The first opaque layer at one pixel, front to back (see [`mux_group`]). A shadow in a sprite layer
+/// darkens what is behind that layer: a tile that is darkened already is not darkened further, and a
+/// lightened one is made normal.
+fn composite(entries: &[[Option<Shaded>; 4]; 2], sprite: Option<SpritePixel>) -> Shaded {
+    if let Some(shaded) = entries[0].iter().flatten().next() {
+        return *shaded;
     }
-    let mut darkened = false;
+    let mut shadow = 0;
     for (layer, background) in entries[1].iter().take(3).enumerate() {
         if let Some(sprite) = sprite.filter(|sprite| usize::from(sprite.layer) == layer) {
             if sprite.shadow {
-                darkened = true;
+                shadow = -1;
             } else {
-                return (sprite.entry, false);
+                return (sprite.entry, 0);
             }
         }
-        if let Some(entry) = background {
-            return (*entry, darkened);
+        if let Some((entry, shade)) = background {
+            return (*entry, (shade + shadow).clamp(-1, 1));
         }
     }
-    (entries[1][3].unwrap_or(0), darkened)
+    let (entry, shade) = entries[1][3].unwrap_or((0, 0));
+    (entry, (shade + shadow).clamp(-1, 1))
+}
+
+/// A palette entry and how it is shaded: -1 darkened, 0 as it is, 1 lightened.
+type Shaded = (u8, i8);
+
+/// What the flip bits of a tilemap entry mean to an isometric background, which cannot flip tiles: V
+/// darkens the tile and H lightens it, and both together are normal (SIRCADA manual, Mode 2: Shading).
+fn entry_shade(entry: TilemapEntry) -> i8 {
+    match (entry.flip_vertical(), entry.flip_horizontal()) {
+        (1, 0) => -1,
+        (0, 1) => 1,
+        _ => 0,
+    }
+}
+
+/// A colour as shaded: darkening halves each channel, and lightening moves each halfway to 31 (the
+/// distance is halved, rounding down).
+fn shade_colour(colour: PpuPixel, shade: i8) -> PpuPixel {
+    let lighten = |channel: u8| channel + ((31 - channel) >> 1);
+    match shade {
+        -1 => colour
+            .with_r(colour.r() >> 1)
+            .with_g(colour.g() >> 1)
+            .with_b(colour.b() >> 1),
+        1 => colour
+            .with_r(lighten(colour.r()))
+            .with_g(lighten(colour.g()))
+            .with_b(lighten(colour.b())),
+        _ => colour,
+    }
 }
 
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
@@ -359,7 +426,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         sprite_table: [0; SPRITE_TABLE_SIZE],
         sprites: SpriteUnit::default(),
         vram_fetch_register: FetchRegisters::default(),
-        pixel_mux_buffer_register: [(0, false); PIXEL_BUFFER_SIZE as usize],
+        pixel_mux_buffer_register: [(0, 0); PIXEL_BUFFER_SIZE as usize],
         ppu_registers: PpuRegisters::new(region),
         frame_count: 0,
         line_clock: 0,
@@ -473,6 +540,88 @@ impl VideoDevice {
         })
     }
 
+    /// The shape of isometric background `index` (0 or 1): 16 by 16 tiles, and the map size of the Tile
+    /// Size register (SIRCADA manual, Mode 2: Restrictions).
+    fn iso_geometry(&self, index: usize) -> Geometry {
+        let map = self.geometry(index);
+        iso::map_geometry(map.columns == 64, map.rows == 64)
+    }
+
+    /// One slot of Mode 2's fetch schedule, for plane group `group` of the line (counted from the first
+    /// group drawn). Slots 0 to 3 are background 1 and 4 to 7 background 2, each reading the tilemap
+    /// entry of cell A, the tile data word of tile A, and the same two for cell B if the group has one.
+    /// The group is complete after the last of the four.
+    fn iso_slot(&mut self, slot: usize, group: u32) {
+        let index = slot / 4;
+        let geometry = self.iso_geometry(index);
+        let (scroll_x, scroll_y) = self.vram_fetch_register.scroll[index];
+        if slot.is_multiple_of(4) {
+            let x = i32::try_from(fetch::plane_x(scroll_x, group)).unwrap_or(0);
+            let y = i32::from(self.line) + i32::from(scroll_y);
+            self.vram_fetch_register.iso[index].plan = iso::group_at(geometry, x, y);
+        }
+        let plan = self.vram_fetch_register.iso[index].plan;
+        let cell = usize::from(slot % 4 >= 2);
+        if cell >= usize::from(plan.cell_count) {
+            // A group with one cell leaves the slots of cell B idle
+            return;
+        }
+        if slot.is_multiple_of(2) {
+            let address = iso::entry_address(
+                self.ppu_registers.tilemap_addr[index],
+                geometry,
+                plan.cells[cell],
+            );
+            self.vram_fetch_register.iso[index].entries[cell] = self.fetch_vram(address);
+        } else {
+            let entry = self.vram_fetch_register.iso[index].entries[cell];
+            let address = iso::tile_address(
+                self.ppu_registers.tile_addr[index],
+                TilemapEntry::from(entry).tile_index(),
+            )
+            .wrapping_add(plan.word);
+            self.vram_fetch_register.iso[index].words[cell] = self.fetch_vram(address);
+        }
+        if slot % 4 == 3 || (slot % 4 == 1 && plan.cell_count == 1) {
+            self.finish_iso_group(index);
+        }
+    }
+
+    /// The back porch of a Mode 2 line (SIRCADA manual, Mode 2: Per-Line Sequence): from the cycle the
+    /// scroll is sampled, 16 cycles before the first visible pixel, each background reads its first group
+    /// and then its second, four slots each, so background 1 takes the first eight and background 2 the
+    /// next eight.
+    fn iso_back_porch_slot(&mut self) {
+        let start = self.line_preamble_clocks - SCROLL_SAMPLE_CLOCK_BEFORE_PICTURE;
+        if self.vram_fetch_register.mode != 1
+            || self.line_clock < start
+            || self.line_clock >= self.line_preamble_clocks
+        {
+            return;
+        }
+        let cycle = usize::from((self.line_clock - start) / 2);
+        self.iso_slot(cycle / 8 * 4 + cycle % 4, u32::from(cycle % 8 >= 4));
+    }
+
+    /// Puts the group just read into the layer's window: pixel `k` is nibble `k` of its cell's word.
+    fn finish_iso_group(&mut self, index: usize) {
+        let palette_config = self.ppu_registers.palette_config[index];
+        let layer = &mut self.vram_fetch_register.iso[index];
+        let mut pixels = [IsoPixel::default(); 4];
+        for (k, pixel) in (0u32..).zip(pixels.iter_mut()) {
+            let cell = usize::from(layer.plan.pixel_cell[k as usize]);
+            *pixel = IsoPixel {
+                value: ((layer.words[cell] >> (12 - 4 * k)) & 0xF) as u8,
+                palette_offset: resolve_palette_addr(
+                    TilemapEntry::from(layer.entries[cell]).palette_select(),
+                    palette_config,
+                ),
+                shade: entry_shade(TilemapEntry::from(layer.entries[cell])),
+            };
+        }
+        layer.groups = [layer.groups[1], pixels];
+    }
+
     /// The registers are sampled 228 master clocks (114 cycles) after the start of a line, so a
     /// scroll written after that takes effect on the next line (SIRCADA manual, Timing).
     fn sample_scroll(&mut self) {
@@ -500,6 +649,10 @@ impl VideoDevice {
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
     /// the line, so that the first group can be drawn at once.
     fn start_line_fetch(&mut self) {
+        if self.vram_fetch_register.mode == 1 {
+            // Mode 2 reads these in the back porch slots, one each cycle (see `iso_back_porch_slot`)
+            return;
+        }
         self.vram_fetch_register.two_bit_words = [None; 4];
         for index in 0..4 {
             let entries = [self.fetch_entry(index, 0), self.fetch_entry(index, 1)];
@@ -646,6 +799,9 @@ impl VideoDevice {
     }
 }
 
+/// Master clocks from the sampling of the scroll to the first visible pixel.
+const SCROLL_SAMPLE_CLOCK_BEFORE_PICTURE: u16 = 32;
+
 /// The master clock of a line at which the registers that shape the line's picture are sampled.
 const SCROLL_SAMPLE_CLOCK: u16 = 228;
 
@@ -758,6 +914,7 @@ impl Device for VideoDevice {
         if self.line_clock == SCROLL_SAMPLE_CLOCK {
             self.sample_scroll();
         }
+        self.iso_back_porch_slot();
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -833,9 +990,13 @@ impl Device for VideoDevice {
                     self.pixel_mux_buffer_register = pixels;
                 }
                 // Two groups ahead of the one being drawn: the window keeps this and the group before
-                let entry = self.fetch_entry(index, group + 2);
-                let window = &mut self.vram_fetch_register.backgrounds[index];
-                window.entries = [window.entries[1], entry];
+                if self.vram_fetch_register.mode == 1 {
+                    self.iso_slot(index, group + 2);
+                } else {
+                    let entry = self.fetch_entry(index, group + 2);
+                    let window = &mut self.vram_fetch_register.backgrounds[index];
+                    window.entries = [window.entries[1], entry];
+                }
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg2),
                     Backgrounds::Bg2 => RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg3),
@@ -845,10 +1006,14 @@ impl Device for VideoDevice {
             }
             RenderStateMachine::FetchTile(background) => {
                 let index = background.index();
-                let entry = self.vram_fetch_register.backgrounds[index].entries[1];
-                let word = self.fetch_word(index, entry, group + 2);
-                let window = &mut self.vram_fetch_register.backgrounds[index];
-                window.words = [window.words[1], word];
+                if self.vram_fetch_register.mode == 1 {
+                    self.iso_slot(4 + index, group + 2);
+                } else {
+                    let entry = self.vram_fetch_register.backgrounds[index].entries[1];
+                    let word = self.fetch_word(index, entry, group + 2);
+                    let window = &mut self.vram_fetch_register.backgrounds[index];
+                    window.words = [window.words[1], word];
+                }
                 self.state = match background {
                     Backgrounds::Bg1 => RenderStateMachine::FetchTile(Backgrounds::Bg2),
                     Backgrounds::Bg2 => RenderStateMachine::FetchTile(Backgrounds::Bg3),
@@ -887,18 +1052,9 @@ impl Device for VideoDevice {
             self.buffer[(x + y) as usize] = if self.line == 0 {
                 BLACK
             } else {
-                let (entry, darkened) =
+                let (entry, shade) =
                     self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as usize];
-                let colour = self.palette[usize::from(entry)];
-                ppu_colour_to_rgb(if darkened {
-                    // A shadow halves each colour channel
-                    colour
-                        .with_r(colour.r() >> 1)
-                        .with_g(colour.g() >> 1)
-                        .with_b(colour.b() >> 1)
-                } else {
-                    colour
-                })
+                ppu_colour_to_rgb(shade_colour(self.palette[usize::from(entry)], shade))
             };
         }
 
@@ -1014,6 +1170,7 @@ mod tile_data;
 #[cfg(test)]
 mod tests {
     use crate::new_headless_video_device;
+    use crate::shade_colour;
     use crate::sprite::{SpriteFirstWord, SpriteSecondWord};
     use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
     use crate::types::PpuPixel;
@@ -1728,6 +1885,312 @@ mod tests {
             Layers::colour(0),
             "the backdrop"
         );
+    }
+
+    /// Mode 2, with every sprite layer and the layers Mode 2 does not draw switched off.
+    const MODE_2: u16 = 0x1F79;
+
+    /// Slices `art` for background `background` (0 or 1) at `scroll` and puts it in video memory with
+    /// its tilemap at `map_base` and its tiles at `tile_base`, and sets the background's registers.
+    #[allow(clippy::too_many_arguments)]
+    fn load_iso_layer(
+        device: &mut VideoDevice,
+        background: u32,
+        geometry: crate::fetch::Geometry,
+        scroll: (u16, u16),
+        palette_offset: u16,
+        map_base: u16,
+        tile_base: u16,
+        art: &dyn Fn(i32, i32) -> u8,
+    ) {
+        let sliced = crate::iso::slicer::slice_layer(
+            geometry,
+            i32::from(WIDTH_PIXELS),
+            i32::from(HEIGHT_PIXELS),
+            (i32::from(scroll.0), i32::from(scroll.1)),
+            art,
+        )
+        .unwrap();
+        for (at, entry) in (0..).zip(&sliced.tilemap) {
+            device.write_address(u32::from(map_base) + at, *entry);
+        }
+        for (number, tile) in (0..).zip(&sliced.tiles) {
+            for (word, data) in (0..).zip(tile) {
+                device.write_address(u32::from(tile_base) + 64 * number + word, *data);
+            }
+        }
+        device.write_address(0x0002 + background, map_base);
+        device.write_address(0x0006 + background, tile_base);
+        device.write_address(0x000A + background, scroll.0);
+        device.write_address(0x000E + background, scroll.1);
+        device.write_address(0x0012 + background, palette_offset << 8 | 0x0002);
+    }
+
+    fn iso_device(double_width: bool, double_height: bool) -> VideoDevice {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for entry in 0..u32::try_from(PALETTE_SIZE).unwrap() {
+            device.write_address(0x6000 + entry, Layers::word(entry));
+        }
+        // Both isometric backgrounds have the map size asked for (the doubling bits of B1 and B2)
+        let size = if double_width { 0x00C0 } else { 0 } | if double_height { 0x000C } else { 0 };
+        device.write_address(0x0001, size);
+        device
+    }
+
+    fn drawn_pixel(device: &VideoDevice, x: i32, y: i32) -> u32 {
+        device.buffer
+            [usize::try_from(y).unwrap() * usize::from(WIDTH_PIXELS) + usize::try_from(x).unwrap()]
+    }
+
+    #[test]
+    fn mode_2_draws_a_picture_sliced_for_it_exactly_at_every_scroll() {
+        let art = |x: i32, y: i32| u8::try_from((x * 3 + y * 5 + (x ^ y)) & 0xF).unwrap();
+        for (wide, high, scroll) in [
+            (false, false, (0, 0)),
+            (false, false, (3, 7)),
+            (false, false, (130, 9)),
+            (true, true, (1023, 511)),
+            (true, true, (777, 300)),
+        ] {
+            let mut device = iso_device(wide, high);
+            load_iso_layer(
+                &mut device,
+                0,
+                crate::iso::map_geometry(wide, high),
+                scroll,
+                0,
+                0x8000,
+                0x9000,
+                &art,
+            );
+            // Line 0 is always black
+            device.write_address(0x0000, MODE_2 | 0x2000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            for y in 1..i32::from(HEIGHT_PIXELS) {
+                for x in 0..i32::from(WIDTH_PIXELS) {
+                    assert_eq!(
+                        drawn_pixel(&device, x, y),
+                        Layers::colour(u32::from(art(x, y))),
+                        "scroll {scroll:?}, pixel ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_2_background_1_is_in_front_of_background_2_and_its_value_0_is_transparent() {
+        let front = |x: i32, y: i32| if (x / 8 + y / 8) % 2 == 0 { 0 } else { 3 };
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(&mut device, 0, geometry, (0, 0), 0, 0x8000, 0x9000, &front);
+        // Background 2 is flat value 5 in palette entries 16 and up, scrolled differently
+        load_iso_layer(
+            &mut device,
+            1,
+            geometry,
+            (9, 2),
+            16,
+            0xF000,
+            0xF400,
+            &|_, _| 5,
+        );
+        device.write_address(0x0000, MODE_2);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        for y in 1..i32::from(HEIGHT_PIXELS) {
+            for x in 0..i32::from(WIDTH_PIXELS) {
+                let expected = match front(x, y) {
+                    0 => Layers::colour(21),
+                    value => Layers::colour(u32::from(value)),
+                };
+                assert_eq!(drawn_pixel(&device, x, y), expected, "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn mode_2_reads_the_first_two_groups_in_their_back_porch_slots() {
+        let flat = |value: u8| move |_: i32, _: i32| value;
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        // The same map, with tiles of value 9 at 0xA000 and, loaded last, of value 7 at 0x9000
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0xA000,
+            &flat(9),
+        );
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0x9000,
+            &flat(7),
+        );
+        device.write_address(0x0000, MODE_2 | 0x2000);
+        // Line 1 up to the cycle after the eight slots of the two groups of background 1, which are the
+        // cycles from the sampling of the scroll at clock 228 to clock 242
+        step_n(&mut device, 682 + 123);
+        device.write_address(0x0006, 0xA000);
+        // The rest of line 1
+        step_n(&mut device, 600);
+        // The first eight pixels of line 1 are the two groups already read; the rest read the new base
+        let row: Vec<u32> = (0..12).map(|x| drawn_pixel(&device, x, 1)).collect();
+        let expected: Vec<u32> = (0..12)
+            .map(|x| Layers::colour(if x < 8 { 7 } else { 9 }))
+            .collect();
+        assert_eq!(row, expected);
+    }
+
+    /// A device in Mode 2 with background 1 flat in value 5, every cell of it shaded as `flags` say
+    /// (the V and H bits of the tilemap entry, as 0x8000 and 0x4000).
+    fn shaded_ground(flags: u16) -> VideoDevice {
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0x9000,
+            &|_, _| 5,
+        );
+        for at in 0..1024 {
+            let entry = device.read_address(0x8000 + at);
+            if entry != 0 {
+                device.write_address(0x8000 + at, entry | flags);
+            }
+        }
+        device
+    }
+
+    fn shaded(shade: i8) -> u32 {
+        ppu_colour_to_rgb(shade_colour(PpuPixel::from(Layers::word(5)), shade))
+    }
+
+    #[test]
+    fn the_flip_bits_of_an_isometric_tile_darken_and_lighten_it() {
+        // Palette entry 5 is r = g = b = 6: halved is 3, and halfway to 31 is 6 + 12 = 18
+        let channels = |shade| {
+            let colour = shade_colour(PpuPixel::from(Layers::word(5)), shade);
+            (colour.r(), colour.g(), colour.b())
+        };
+        assert_eq!(channels(0), (6, 6, 6));
+        assert_eq!(channels(-1), (3, 3, 3));
+        assert_eq!(channels(1), (18, 18, 18));
+        for (flags, shade) in [(0, 0), (0x8000, -1), (0x4000, 1), (0xC000, 0)] {
+            let mut device = shaded_ground(flags);
+            device.write_address(0x0000, MODE_2 | 0x2000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            assert_eq!(
+                drawn_pixel(&device, 100, 100),
+                shaded(shade),
+                "flags {flags:#x}"
+            );
+            assert_eq!(
+                drawn_pixel(&device, 255, 223),
+                shaded(shade),
+                "flags {flags:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shadow_sprite_darkens_an_isometric_tile_but_not_twice_and_a_lightened_one_becomes_normal()
+    {
+        // A shadow (palette 7, value 15) on layer S1 at (0, 2), with SHD set
+        for (flags, shade) in [(0, -1), (0x8000, -1), (0x4000, 0), (0xC000, -1)] {
+            let mut device = shaded_ground(flags);
+            device.write_address(0x0018, 0xE000);
+            for word in 0..16 {
+                device.write_address(0xE000 + 16 + word, 0xFFFF);
+            }
+            for index in 0..128 {
+                device.write_address(0x7000 + 2 * index, 0x0600);
+            }
+            device.write_address(0x7000, 7 << 11);
+            device.write_address(0x7001, 2 << 8 | 1);
+            device.write_address(0x0000, (MODE_2 & !0x0400 | 0x0080) | 0x2000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            assert_eq!(
+                drawn_pixel(&device, 0, 4),
+                shaded(shade),
+                "flags {flags:#x}"
+            );
+            // Away from the shadow the tile is as its own bits say
+            let own = match flags {
+                0x8000 => -1,
+                0x4000 => 1,
+                _ => 0,
+            };
+            assert_eq!(
+                drawn_pixel(&device, 100, 100),
+                shaded(own),
+                "flags {flags:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn mode_2_uses_the_palette_configuration_of_the_time_of_the_fetch() {
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0x9000,
+            &|_, _| 5,
+        );
+        device.write_address(0x0000, MODE_2 | 0x2000);
+        // Line 1 up to the cycle after the eight slots of background 1's first two groups, then a new
+        // offset (16): the two groups were fetched with offset 0, the ones after with 16
+        step_n(&mut device, 682 + 123);
+        device.write_address(0x0012, 16 << 8 | 0x0002);
+        step_n(&mut device, 600);
+        let row: Vec<u32> = (0..12).map(|x| drawn_pixel(&device, x, 1)).collect();
+        let expected: Vec<u32> = (0..12)
+            .map(|x| Layers::colour(if x < 8 { 5 } else { 21 }))
+            .collect();
+        assert_eq!(row, expected);
+    }
+
+    #[test]
+    fn mode_2_ignores_the_priority_bit_and_the_tile_size_bits() {
+        let mut device = iso_device(false, false);
+        let geometry = crate::iso::map_geometry(false, false);
+        load_iso_layer(
+            &mut device,
+            0,
+            geometry,
+            (0, 0),
+            0,
+            0x8000,
+            0x9000,
+            &|_, _| 7,
+        );
+        // Every tilemap entry gets the priority bit, and the tile size is 8 by 8 for every background
+        for at in 0..1024 {
+            let entry = device.read_address(0x8000 + at);
+            device.write_address(0x8000 + at, entry | 0x2000);
+        }
+        device.write_address(0x0001, 0);
+        device.write_address(0x0000, MODE_2);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        assert_eq!(drawn_pixel(&device, 100, 100), Layers::colour(7));
+        assert_eq!(drawn_pixel(&device, 255, 223), Layers::colour(7));
     }
 
     #[test]

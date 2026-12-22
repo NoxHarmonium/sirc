@@ -171,7 +171,7 @@ pub fn sample(
 /// Cutting a picture into assets, which the tests use to put a known picture in video memory. The tool
 /// that prepares tiles for a program is sirc-tiledit; this is the manual's algorithm (Authoring Tiles).
 #[cfg(test)]
-mod slicer {
+pub(crate) mod slicer {
     use super::*;
     use std::collections::HashMap;
 
