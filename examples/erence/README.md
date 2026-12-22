@@ -19,7 +19,9 @@ How it fits together:
    linked with `demo.o` and the shared start-up code.
 
 To use a song in your own program, export it, link the `.o` and call a loader like `erence_load` in `play.sasm`. The
-song must not loop if you wait for it to end; a looping song exports a done mask of 0 and plays forever.
+song must not loop if you wait for it to end; a looping song exports a done mask of 0, and `play.sasm` leaves it
+playing forever (stop `make run` with Ctrl-C; `make check` refuses it). A note that is held is still sounding when the
+program exits, so end your song with note-offs.
 
 `make check` compares the run's WAV with the hash kept in `erence.wav.sha256-expected` and with ERENCE's own render of
 the song (the same music, to within the phase of the sequencer tick: the CPU starts the chip at some clock).

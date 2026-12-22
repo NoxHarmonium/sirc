@@ -34,12 +34,14 @@ MOVI sl, #0xFFFF
 BRSR @erence_load
 
 ; The chip is playing. Wait until every channel that has a sequence has reached its END. The mask
-; is zero for a song that loops: this program is for a song that ends.
+; is zero for a song that loops, which has no end to wait for, so the program leaves it playing.
 MOVI r2, @erence_done_mask.l
 MOVI r3, @erence_done_mask.u
 MOVR ah, r3
 MOVI al, #0
 LOAD r2, (r2, a)
+CMPI r2, #0
+BRAN|== @play_forever
 :wait_for_end
 MOVI ah, $AUDIO_SEGMENT
 MOVI al, $SEQ_DONE
@@ -63,6 +65,9 @@ MOVI ah, $DEBUG_SEGMENT
 MOVI al, $DEBUG_EXIT
 MOVI r7, #1
 STOR (a), r7
+
+:play_forever
+BRAN @play_forever
 
 ;; erence_load: copy the audio memory image into the chip's window, then make the register writes
 ;; in order. Uses r1-r6, a and l. Returns with RETS.
