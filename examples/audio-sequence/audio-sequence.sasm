@@ -1,0 +1,178 @@
+; SIRCAS (the sound chip) driven by the CPU: the DMA unit fills the chip's memory through its
+; window, a sequence is started, and the chip's completion interrupt (IRQ3) ends the wait.
+;
+; The cartridge holds a 40-word image: a four-word sequence, one instrument record, a pitch table
+; and an eight-byte sample. DMAT copies it into the start of the window (SIRCAS manual, Memory
+; Map and Bus Access) and the program reads it back and compares every word. The sequence plays
+; one note, waits two ticks and ends on its third pass, which sets the chip's SEQ_DONE flag and
+; asserts IRQ3. The handler reads STATUS, clears the flag by writing a 1 to it, and returns.
+;
+;   r1 = 1       the handler ran once (a handler that did not clear the flag would run again)
+;   r2 = 0x0011  STATUS in the handler: version 1 and SEQ_IRQ, bit 4
+;   r3 = 0       SEQ_DONE after the handler: the flag is clear and IRQ3 released
+;   r4 = 0x4D32  what is left of the wait limit when the handler ran (238 passes round the loop)
+;   r5 = 1       the handler's scratch (the 1 it wrote to SEQ_DONE)
+;   r6 = 0xCAFE  the image in the window equals the image in the cartridge
+;   r7 = 1       the exit request, written last
+;   l = 0x0080_8028  the destination pointer, 40 words on from the start of the window
+
+; The system's segments: the cartridge (region 2) and SIRCAS (region 4).
+.EQU $CARTRIDGE_SEGMENT             #0x0040
+.EQU $AUDIO_SEGMENT                 #0x0080
+.EQU $DEBUG_SEGMENT                 #0x00E1
+.EQU $DEBUG_EXIT                    #0x0007
+
+; Word offsets of the registers and of the window (the memory starts at 0x8000)
+.EQU $CONFIG                        #0x0000
+.EQU $STATUS                        #0x0001
+.EQU $SEQ_PERIOD                    #0x0003
+.EQU $SEQ_DONE                      #0x0004
+.EQU $SEQ_INT_EN                    #0x0005
+.EQU $INSTR_BASE                    #0x0006
+.EQU $MASTER_VOL                    #0x0007
+.EQU $VOICE_0_CONTROL               #0x0010
+.EQU $VOICE_0_VOLUME_PAN            #0x0011
+.EQU $VOICE_0_SEQ_PC                #0x0017
+.EQU $WINDOW                        #0x8000
+; Where the pieces of the image are, in the window
+.EQU $SEQUENCE                      #0x8000
+.EQU $INSTRUMENT_TABLE              #0x8004
+
+.EQU $IMAGE_OFFSET                  #0x0800
+.EQU $IMAGE_WORDS                   #40
+
+; Enable IRQ1 to IRQ4 (bits 9 to 12 of SR)
+.EQU $ENABLE_MASKABLE               #0b0001_1110_0000_0000
+
+.EQU $WAIT_LIMIT                    #20000
+.EQU $CHECK_PASSED                  #0xCAFE
+.EQU $CHECK_FAILED                  #0xDEAD
+
+; First vector is the reset vector, then the hardware levels (NMI at 0x20, then IRQ4, IRQ3 ...)
+.ORG 0x0000
+.DQ @boot
+.ORG 0x0060
+.DQ @irq3_handler
+
+.ORG 0x0200
+:main
+; Fill the window from the cartridge. a is the source, l the destination.
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVI    al, $IMAGE_OFFSET
+MOVI    lh, $AUDIO_SEGMENT
+MOVI    ll, $WINDOW
+DMAT    a, l, $IMAGE_WORDS
+
+; Read the window back against the cartridge
+MOVI    al, $IMAGE_OFFSET
+MOVI    ll, $WINDOW
+MOVI    r4, $IMAGE_WORDS
+:verify
+LOAD    r6, (#0, a)+
+LOAD    r7, (#0, l)+
+CMPR    r6, r7
+BRAN|!= @failed
+SUBI    r4, #1
+BRAN|!= @verify
+MOVI    r6, $CHECK_PASSED
+BRAN    @start
+:failed
+MOVI    r6, $CHECK_FAILED
+
+; Set the chip up and start voice 0's sequence: a tick every four samples, the completion
+; interrupt on for voice 0
+:start
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $CONFIG
+MOVI    r7, #0x8000
+STOR    (a), r7
+MOVI    al, $MASTER_VOL
+MOVI    r7, #255
+STOR    (a), r7
+MOVI    al, $INSTR_BASE
+MOVI    r7, $INSTRUMENT_TABLE
+STOR    (a), r7
+MOVI    al, $VOICE_0_VOLUME_PAN
+MOVI    r7, #0xFF00
+STOR    (a), r7
+MOVI    al, $VOICE_0_CONTROL
+MOVI    r7, #0x8000
+STOR    (a), r7
+MOVI    al, $VOICE_0_SEQ_PC
+MOVI    r7, $SEQUENCE
+STOR    (a), r7
+MOVI    al, $SEQ_INT_EN
+MOVI    r7, #1
+STOR    (a), r7
+MOVI    al, $SEQ_PERIOD
+MOVI    r7, #4
+STOR    (a), r7
+MOVI    r7, #0
+
+; Take interrupts and wait for the handler, for a bounded time so that a chip that never
+; interrupts fails the example and does not hang it
+MOVI    r4, $WAIT_LIMIT
+ORRI    sr, $ENABLE_MASKABLE
+:wait_for_the_sequence
+CMPI    r1, #1
+BRAN|== @sequence_ended
+SUBI    r4, #1
+BRAN|!= @wait_for_the_sequence
+; Never interrupted: fail, and leave the checks to the register dump
+MOVI    r6, $CHECK_FAILED
+:sequence_ended
+
+; The flag is clear and the line released
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SEQ_DONE
+LOAD    r3, (a)
+
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_EXIT
+MOVI    r7, #1
+STOR    (a), r7
+
+.ORG 0x0300
+:irq3_handler
+ADDI    r1, #1
+; A second entry means the flag did not release the line: report it and stop, so the register
+; dump says so (the main loop would never get to look)
+CMPI    r1, #1
+BRAN|== @first_entry
+MOVI    r6, $CHECK_FAILED
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_EXIT
+MOVI    r7, #1
+STOR    (a), r7
+:first_entry
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $STATUS
+LOAD    r2, (a)
+MOVI    al, $SEQ_DONE
+MOVI    r5, #1
+STOR    (a), r5
+RETE
+
+; The image: the sequence (NOTE 0, WAIT 2, END 3, GOTO -4), the instrument record, twelve pitch
+; table entries of 1.0 and eight bytes of sample
+.ORG 0x0800
+.DQ #0x00004002
+.DQ #0xC003BFFC
+.DQ #0x00480008
+.DQ #0x00000018
+.DQ #0x0001FF01
+.DQ #0x80000000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x00010000
+.DQ #0x28282828
+.DQ #0x28282828
