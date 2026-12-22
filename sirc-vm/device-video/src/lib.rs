@@ -56,8 +56,8 @@ const PALETTE_END: u32 = 0x60FF;
 const SPRITE_TABLE_SIZE: usize = 256;
 const SPRITE_TABLE_OFFSET: u32 = 0x7000;
 const SPRITE_TABLE_END: u32 = 0x70FF;
-// PAL can have a higher resolution, but to keep things simple,
-// the renderer size can be static and PAL can have black bars
+// The picture is the same size on NTSC and PAL (SIRCADA manual, Timing): PAL has more lines in vertical
+// blanking, not more in the picture. How the picture is stretched on a display is for the frontend.
 pub const WIDTH_PIXELS: u16 = 256;
 pub const HEIGHT_PIXELS: u16 = 224;
 
@@ -1852,20 +1852,36 @@ mod tests {
     }
 
     fn polls_with_a_frontend(open: bool, frames: u32) -> Seen {
+        polls_with_a_frontend_for(Region::Ntsc, open, frames)
+    }
+
+    fn polls_with_a_frontend_for(region: Region, open: bool, frames: u32) -> Seen {
         let seen = std::rc::Rc::new(std::cell::RefCell::new(Seen::default()));
         let mut video_device = new_video_device(
-            Region::Ntsc,
+            region,
             Box::new(Recorder {
                 seen: seen.clone(),
                 open,
                 quit: false,
             }),
         );
-        for _ in 0..Region::Ntsc.cycles_per_frame() * frames + 10 {
+        for _ in 0..region.cycles_per_frame() * frames + 10 {
             video_device.poll(BusAssertions::default(), false);
         }
         drop(video_device);
         std::rc::Rc::try_unwrap(seen).unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_pal_device_hands_the_frontend_the_same_size_of_picture_at_its_own_rate() {
+        let seen = polls_with_a_frontend_for(Region::Pal, true, 2);
+        let size = usize::from(WIDTH_PIXELS) * usize::from(HEIGHT_PIXELS);
+        assert_eq!(
+            seen.frames,
+            vec![(usize::from(WIDTH_PIXELS), usize::from(HEIGHT_PIXELS), size); 2]
+        );
+        assert_eq!(seen.frame_rate_hz, Some(Region::Pal.frame_rate_hz()));
+        assert_ne!(Region::Pal.frame_rate_hz(), Region::Ntsc.frame_rate_hz());
     }
 
     #[test]
@@ -2284,7 +2300,11 @@ mod tests {
     }
 
     fn iso_device(double_width: bool, double_height: bool) -> VideoDevice {
-        let mut device = new_headless_video_device(Region::Ntsc);
+        iso_device_for(Region::Ntsc, double_width, double_height)
+    }
+
+    fn iso_device_for(region: Region, double_width: bool, double_height: bool) -> VideoDevice {
+        let mut device = new_headless_video_device(region);
         for entry in 0..u32::try_from(PALETTE_SIZE).unwrap() {
             device.write_address(0x6000 + entry, Layers::word(entry));
         }
@@ -2333,6 +2353,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_picture_is_the_same_on_ntsc_and_pal() {
+        let art = |x: i32, y: i32| u8::try_from((x * 3 + y * 5 + (x ^ y)) & 0xF).unwrap();
+        let mut frames = Vec::new();
+        for region in [Region::Ntsc, Region::Pal] {
+            let mut device = iso_device_for(region, false, false);
+            load_iso_layer(
+                &mut device,
+                0,
+                crate::iso::map_geometry(false, false),
+                (9, 4),
+                0,
+                0x8000,
+                0x9000,
+                &art,
+            );
+            device.write_address(0x0000, MODE_2 | 0x2000);
+            // Two frames, so that the second is not the first after a reset
+            step_n(&mut device, region.cycles_per_frame() * 2);
+            assert_eq!(
+                device.buffer.len(),
+                usize::from(WIDTH_PIXELS) * usize::from(HEIGHT_PIXELS)
+            );
+            frames.push(device.buffer.clone());
+        }
+        assert_eq!(frames[0], frames[1]);
+        // Line 0 is black, and the rest shows the picture
+        assert!(frames[1][..usize::from(WIDTH_PIXELS)]
+            .iter()
+            .all(|p| *p == 0));
+        assert!(frames[1][usize::from(WIDTH_PIXELS)..]
+            .iter()
+            .any(|p| *p != 0));
     }
 
     #[test]
