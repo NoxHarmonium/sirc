@@ -478,7 +478,7 @@ impl Sircas {
             filter_cutoff: 0,
             filter_res: 0,
             filter_vol: 0,
-            filter_pan: 128,
+            filter_pan: 0,
             mem_overrun: false,
             svf: SvfFixed::new(policy.filter),
             mod_apply: ModApply::default(),
