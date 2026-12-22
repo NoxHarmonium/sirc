@@ -16,6 +16,7 @@ members = [
     "device-video",
     "frontend",
     "frontend-window",
+    "erence",
 ]
 
 [profile.release]
