@@ -27,6 +27,10 @@ jobs:
         with:
           workspaces: sirc-vm
 
+      # Live sound uses cpal, which talks to ALSA on Linux and needs its headers to build.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       # Clippy compiles every target, so this also checks that they all build. It uses the dev profile:
       # the release profile has LTO, which made this the slowest job and checked nothing more.
       - name: Clippy
@@ -50,6 +54,10 @@ jobs:
           workspaces: sirc-vm
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: taiki-e/install-action@nextest
+
+      # Live sound uses cpal, which talks to ALSA on Linux and needs its headers to build.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
 
       # TODO: Include doc tests in coverage once it is stabilised
       # https://github.com/taiki-e/cargo-llvm-cov/issues/2
@@ -82,6 +90,10 @@ jobs:
         with:
           workspaces: sirc-vm
       - uses: taiki-e/install-action@cargo-llvm-cov
+
+      # Live sound uses cpal, which talks to ALSA on Linux and needs its headers to build.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
 
       # The window draws with wgpu, which needs a graphics adapter. A runner has none, so use the
       # software Vulkan driver (lavapipe). winit loads libxkbcommon-x11 when it starts.

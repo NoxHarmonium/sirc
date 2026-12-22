@@ -59,3 +59,18 @@ fn a_command_line_that_is_refused_does_not_leave_an_empty_wav_behind() {
         "the file was made before the options were checked"
     );
 }
+
+#[test]
+fn a_refused_setup_leaves_an_existing_recording_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("keep.wav");
+    std::fs::write(&wav, b"an earlier recording").unwrap();
+    // No ROM and no cartridge: the machine cannot be set up.
+    let output = sirc_vm()
+        .args(["--enable-audio", "--audio-wav"])
+        .arg(&wav)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(&wav).unwrap(), b"an earlier recording");
+}

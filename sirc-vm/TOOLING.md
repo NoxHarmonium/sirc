@@ -45,6 +45,8 @@ sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS
 | `-r`, `--register-dump-file FILE` | Writes the final registers when the simulation ends. This is how the examples check their results. |
 | `-e`, `--enable-video` | Maps the video device in region 3 (needs the `video` feature). |
 | `--enable-audio` | Maps SIRCAS, the sound chip, in region 4 at `0x0080_0000`: registers at offsets `0x0000` to `0x7FFF`, a window onto its memory at `0x8000` to `0xFFFF`. |
+| `--audio-wav FILE` | Writes what SIRCAS plays to a WAV file: 16-bit stereo at the chip's sample rate (31,960 Hz for NTSC). Needs `--enable-audio`. An existing file is left alone until the first sample is written, and the file cannot be one the VM reads (`--rom`, `--cartridge`, `--preload-segment`). |
+| `--play-audio` | Plays what SIRCAS makes on the default sound output, through `cpal` (needs the `video` feature). Needs `--enable-audio` and `--enable-video`: the window holds the simulation to the console's speed. On Linux, building it needs the ALSA headers (`libasound2-dev`). |
 | `-d`, `--debug` | Starts the debug adapter. |
 | `--region ntsc\|pal` | The television standard: oscillator and lines in a frame. Default `ntsc`. |
 | `--optional-coprocessors LIST` | `dma`, `math`, `dma,math` or `none` (see [README.md](README.md)). |
