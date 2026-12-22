@@ -157,7 +157,7 @@ fn the_register_keeps_the_programmed_value_and_clearing_mod_mode_or_dest_returns
     // The source is a sounding voice once it is not a source, so it is turned down
     s.reg_write(reg::ch(SOURCE, reg::CH_VOLUME_PAN), 0);
     s.reg_write(reg::ch(SOURCE, reg::CH_CONTROL), 0);
-    frames(&mut s, 6);
+    frames(&mut s, 8);
     assert_eq!(steady(&s), steady(&twin(50, 0, 255)), "MOD_MODE cleared");
 
     let mut s = rig(100, route, 50, 0, 255);
@@ -165,7 +165,7 @@ fn the_register_keeps_the_programmed_value_and_clearing_mod_mode_or_dest_returns
         reg::ch(SOURCE, reg::CH_MOD_ROUTE),
         mod_route(0, DEST as u16, 0, false),
     );
-    frames(&mut s, 6);
+    frames(&mut s, 8);
     assert_eq!(steady(&s), steady(&twin(50, 0, 255)), "DEST set to 0");
 }
 
@@ -193,7 +193,7 @@ fn the_lowest_numbered_source_wins_a_destination_and_other_destinations_do_not_c
     // Voice 0 with no destination does not take part, so voice 2 wins
     let mut s = two_sources();
     s.reg_write(reg::ch(0, reg::CH_MOD_ROUTE), 0);
-    frames(&mut s, 6);
+    frames(&mut s, 8);
     assert_eq!(
         steady(&s),
         steady(&twin(50 + delta(90, 1, true, 0), 0, 255)),
@@ -206,7 +206,7 @@ fn the_lowest_numbered_source_wins_a_destination_and_other_destinations_do_not_c
         reg::ch(2, reg::CH_MOD_ROUTE),
         mod_route(3, DEST as u16, 0, false),
     );
-    frames(&mut s, 6);
+    frames(&mut s, 8);
     assert_eq!(
         steady(&s),
         steady(&twin(
@@ -307,7 +307,7 @@ fn a_pitch_that_modulation_would_take_below_0_is_limited_to_0_and_the_position_h
     let mut s = rig(-128, mod_route(1, DEST as u16, 0, false), 255, 0, 255);
     put_pitch_table(&mut s, SPIT, 0x100);
     s.reg_write(reg::ch(DEST, reg::CH_COMMAND), 0x8000);
-    frames(&mut s, 6);
+    frames(&mut s, 8);
     let held = steps(&mut s, 8);
     assert!(held.iter().all(|d| *d == 0), "{held:?}");
 }
