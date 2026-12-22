@@ -130,3 +130,24 @@ fn catching_the_chip_up_hands_over_the_samples_made_on_the_way() {
     // The boundaries at cycles 336 to 1680: one sample each, and none for the first period.
     assert_eq!(recorder.samples.borrow().len(), 5);
 }
+
+#[test]
+fn a_bus_that_stops_on_a_sample_boundary_has_that_sample_either_way() {
+    // The sample is made when cycle `n * PERIOD` runs, so a run of that many cycles and one more
+    // differ by one sample, and a lazy bus must agree with an eager one at every stop.
+    for periods in [1_u32, 2, 7, 30] {
+        for extra in [0_u32, 1, 2, 5] {
+            let cycles = PERIOD * periods + extra;
+            let (eager_sink, lazy_sink) = (Recorder::default(), Recorder::default());
+            let mut eager = bus_with(playing(Some(&eager_sink)), true);
+            let mut lazy = bus_with(playing(Some(&lazy_sink)), false);
+            run(&mut eager, cycles);
+            run(&mut lazy, cycles);
+            assert_eq!(
+                *eager_sink.samples.borrow(),
+                *lazy_sink.samples.borrow(),
+                "stopped {extra} cycles after the boundary of period {periods}"
+            );
+        }
+    }
+}

@@ -77,13 +77,14 @@ impl AudioDevice {
         }
     }
 
-    /// The first bus cycle after the one on which the model next makes a sample, which it does
-    /// when it runs the clock at the start of a sample period.
-    fn cycle_after_next_sample(&self, now: Cycle) -> Cycle {
+    /// The bus cycle on which the model next makes a sample, which it does when it runs the clock
+    /// at the start of a sample period. Polling the chip on that cycle runs it, so a bus that
+    /// stops on the boundary has the sample as an eagerly polled one does.
+    fn cycle_of_next_sample(&self, now: Cycle) -> Cycle {
         let period = u64::from(CLKI_PER_FRAME);
         let until_boundary = (period - self.core.clk() % period) % period;
         let boundary = self.synced_to + until_boundary;
-        Cycle(boundary.max(now.0) + 1)
+        Cycle(boundary.max(now.0 + 1))
     }
 
     /// Runs the model up to the start of cycle `now`.
@@ -174,7 +175,7 @@ impl Device for AudioDevice {
         if self.window_busy || self.core.may_change_irq3() {
             Some(now + 1)
         } else if self.sink.is_some() {
-            Some(self.cycle_after_next_sample(now))
+            Some(self.cycle_of_next_sample(now))
         } else {
             None
         }

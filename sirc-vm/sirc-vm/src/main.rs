@@ -247,11 +247,7 @@ fn main() {
         .unwrap();
 
     let dump_file = args.register_dump_file.clone();
-    let wav = open_audio_wav(&args);
-    let vm = setup_vm(
-        &args,
-        wav.clone().map(|wav| Box::new(wav) as Box<dyn AudioSink>),
-    );
+    let (vm, wav) = setup_vm(&args);
 
     let mut debugger_join_handle = None;
     if args.debug {
@@ -287,6 +283,16 @@ fn main() {
         run_vm(&vm, dump_file);
     }
 
+    // The process ends without running destructors, so the file's header is filled in here, before
+    // anything that can end the run early (a segment dump that fails) leaves it empty.
+    if let Some(mut wav) = wav {
+        wav.finish();
+        if wav.0.borrow().failed() {
+            error!("Could not write all of the audio to the WAV file");
+            exit(1);
+        }
+    }
+
     for file in &args.dump_segment {
         let contents = vm.bus_peripheral.borrow_mut().dump_segment(&file.label);
         if let Err(error) = std::fs::write(&file.file, contents) {
@@ -308,27 +314,17 @@ fn main() {
         }
     }
 
-    // The process ends without running destructors, so the file's header is filled in here.
-    if let Some(mut wav) = wav {
-        wav.finish();
-        if wav.0.borrow().failed() {
-            error!("Could not write all of the audio to the WAV file");
-            exit(1);
-        }
-    }
-
     info!("Simulation termination requested. Exiting with code zero; example checks determine success from their output.");
     exit(0);
 }
 
-// TODO: Consider making a generic VM setup function that isn't coupled to command line args
-// category=Refactoring
-// Maybe make a public version of this that isn't coupled to command line argument parsing
-#[must_use]
+type WavCapture = SharedSink<WavWriter<BufWriter<File>>>;
+
 /// The WAV file `--audio-wav` asks for, at the rate the chip makes samples (its clock divided by the
 /// 336 cycles of a sample period, rounded to a whole number of Hz).
-fn open_audio_wav(args: &Args) -> Option<SharedSink<WavWriter<BufWriter<File>>>> {
+fn open_audio_wav(args: &Args) -> Option<WavCapture> {
     let path = args.audio_wav.as_ref()?;
+    refuse_to_overwrite_an_input(args, path);
     let rate = (args.region.clki_hz() + CLKI_PER_FRAME / 2) / CLKI_PER_FRAME;
     let writer = WavWriter::create(path, rate).unwrap_or_else(|error| {
         Args::command()
@@ -341,7 +337,37 @@ fn open_audio_wav(args: &Args) -> Option<SharedSink<WavWriter<BufWriter<File>>>>
     Some(SharedSink(Rc::new(RefCell::new(writer))))
 }
 
-fn setup_vm(args: &Args, audio: Option<Box<dyn AudioSink>>) -> Vm {
+/// Stops `--audio-wav` from naming a file the VM reads (the ROM, the cartridge or a preloaded
+/// segment): opening it for writing would empty it before it was read.
+fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
+    let Ok(output) = std::fs::canonicalize(output) else {
+        return; // It does not exist yet, so it is not one of the inputs.
+    };
+    let inputs = args
+        .rom
+        .iter()
+        .chain(args.cartridge.iter())
+        .chain(args.preload_segment.iter().map(|segment| &segment.file));
+    for input in inputs {
+        if std::fs::canonicalize(input).is_ok_and(|input| input == output) {
+            Args::command()
+                .error(
+                    clap::error::ErrorKind::ValueValidation,
+                    format!(
+                        "--audio-wav {} is also an input file, which it would empty",
+                        output.display()
+                    ),
+                )
+                .exit();
+        }
+    }
+}
+
+// TODO: Consider making a generic VM setup function that isn't coupled to command line args
+// category=Refactoring
+// Maybe make a public version of this that isn't coupled to command line argument parsing
+#[must_use]
+fn setup_vm(args: &Args) -> (Vm, Option<WavCapture>) {
     let mut cpu_peripheral = args
         .cpu_config()
         .and_then(new_cpu_peripheral_with_config)
@@ -355,11 +381,14 @@ fn setup_vm(args: &Args, audio: Option<Box<dyn AudioSink>>) -> Vm {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
-    map_sircle(args, audio, &mut bus_peripheral);
+    let wav = map_sircle(args, &mut bus_peripheral);
 
-    Vm {
-        bus_peripheral: RefCell::new(bus_peripheral),
-    }
+    (
+        Vm {
+            bus_peripheral: RefCell::new(bus_peripheral),
+        },
+        wav,
+    )
 }
 
 /// The image whose debug info (`<image>.dbg`) the debugger uses: the cartridge, or the ROM if it
@@ -383,7 +412,7 @@ fn read_image(path: &PathBuf) -> Vec<u8> {
 }
 
 /// SIRCLE's address map (see `sirc_vm::machine`), with what the command line asks for in it.
-fn map_sircle(args: &Args, audio: Option<Box<dyn AudioSink>>, bus_peripheral: &mut BusPeripheral) {
+fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapture> {
     let region = args.region;
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
@@ -397,13 +426,6 @@ fn map_sircle(args: &Args, audio: Option<Box<dyn AudioSink>>, bus_peripheral: &m
             Box::new(new_terminal_device(region.clki_hz()))
         });
         machine.debug = Some(Box::new(new_debug_device()));
-    }
-    if args.enable_audio {
-        let device = new_audio_device(device_audio::Policy::default());
-        machine.audio = Some(Box::new(match audio {
-            Some(sink) => device.with_output(sink),
-            None => device,
-        }));
     }
     for segment in &args.segment {
         machine.extra_ram.push(ExtraRam {
@@ -445,7 +467,20 @@ fn map_sircle(args: &Args, audio: Option<Box<dyn AudioSink>>, bus_peripheral: &m
                 .exit();
         }
     }
+    // The WAV file is made only now that the options have been checked, so that a command line that
+    // is refused does not leave an empty file behind.
+    let wav = open_audio_wav(args);
+    if args.enable_audio {
+        let device = new_audio_device(device_audio::Policy::default());
+        machine.audio = Some(Box::new(match &wav {
+            Some(wav) => device.with_output(Box::new(wav.clone())),
+            None => device,
+        }));
+    }
     if let Err(message) = machine.map_onto(bus_peripheral) {
+        if let Some(path) = args.audio_wav.as_ref().filter(|_| wav.is_some()) {
+            let _ = std::fs::remove_file(path);
+        }
         Args::command()
             .error(clap::error::ErrorKind::InvalidValue, message)
             .exit();
@@ -453,6 +488,7 @@ fn map_sircle(args: &Args, audio: Option<Box<dyn AudioSink>>, bus_peripheral: &m
     for (file, bytes) in &preloads {
         bus_peripheral.load_binary_data_into_segment(&file.label, bytes);
     }
+    wav
 }
 
 #[cfg(test)]

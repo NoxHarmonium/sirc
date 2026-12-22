@@ -1,0 +1,61 @@
+//! `--audio-wav` on the command line.
+
+use std::process::Command;
+
+fn sirc_vm() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_sirc_vm"))
+}
+
+#[test]
+fn the_wav_file_cannot_be_the_rom_or_the_cartridge_or_a_preloaded_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bin");
+    let contents = vec![0xAB_u8; 64];
+    for inputs in [
+        vec!["--rom".to_string()],
+        vec!["--cartridge".to_string()],
+        vec!["--preload-segment".to_string()],
+    ] {
+        std::fs::write(&file, &contents).unwrap();
+        let mut command = sirc_vm();
+        command.arg("--enable-audio");
+        if inputs[0] == "--preload-segment" {
+            command
+                .arg(&inputs[0])
+                .arg(format!("WORKING_MEMORY:{}", file.display()));
+        } else {
+            command.arg(&inputs[0]).arg(&file);
+        }
+        // A second spelling of the same file, so the check is not a string comparison.
+        let same = dir.path().join(".").join("input.bin");
+        let output = command.arg("--audio-wav").arg(&same).output().unwrap();
+        assert!(!output.status.success(), "{inputs:?}: it was accepted");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            contents,
+            "{inputs:?}: the input was emptied"
+        );
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains("also an input file"),
+            "{inputs:?}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_command_line_that_is_refused_does_not_leave_an_empty_wav_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("out.wav");
+    let output = sirc_vm()
+        .args(["--enable-audio", "--audio-wav"])
+        .arg(&wav)
+        .args(["--dump-segment", "NO_SUCH_SEGMENT:out.bin"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        !wav.exists(),
+        "the file was made before the options were checked"
+    );
+}
