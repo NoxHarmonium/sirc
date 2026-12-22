@@ -171,6 +171,9 @@ struct Load {
     /// `INSTR_BASE` when the load began: a write to it is taken the next time a voice loads an
     /// instrument, not part way through one.
     base: u16,
+    /// The note came from a write to `COMMAND`, not from a sequence. Until it is applied it is
+    /// still the voice's waiting command, and a later write replaces it.
+    direct: bool,
     note: u8,
     instr: u8,
     idx: u8,
@@ -740,8 +743,16 @@ impl Sircas {
             }
             reg::CH_PORTA_RATE => ch.porta_rate = value,
             reg::CH_COMMAND => {
-                if !ch.seq_en() {
-                    // Single-entry pending register, last write wins.
+                // A note number above 119 is invalid and the device ignores it: the write does not
+                // replace the command that is waiting, or the note that is being read
+                let invalid = value & 0x8000 != 0 && value & 0x7F > 119;
+                if !ch.seq_en() && !invalid {
+                    // One command is held for each voice: a later write replaces one that has not
+                    // been applied yet, and that includes one whose instrument and pitch are still
+                    // being read, which then never takes effect.
+                    if matches!(ch.ctl, Ctl::Load(load) if load.direct) {
+                        ch.ctl = Ctl::Idle;
+                    }
                     ch.cmd_pending = Some(value);
                 }
             }
@@ -876,7 +887,7 @@ impl Sircas {
             if cmd & 0x8000 == 0 {
                 self.stop_channel(c);
             } else {
-                self.begin_note(c, (cmd & 0x7F) as u8);
+                self.begin_note(c, (cmd & 0x7F) as u8, true);
             }
         }
     }
@@ -888,7 +899,7 @@ impl Sircas {
         }
     }
 
-    fn begin_note(&mut self, c: usize, note: u8) {
+    fn begin_note(&mut self, c: usize, note: u8, direct: bool) {
         if note > 119 {
             return; // invalid note numbers are ignored
         }
@@ -904,6 +915,7 @@ impl Sircas {
         ch.ctl = Ctl::Load(Load {
             kind,
             base,
+            direct,
             note,
             instr: ch.instr,
             idx,
@@ -932,6 +944,9 @@ impl Sircas {
                     l.words[l.idx as usize] = self.ram[Self::cpu_word_to_ram(addr)];
                     l.idx += 1;
                     self.chans[c].ctl = Ctl::Load(l);
+                } else if l.idx == 9 {
+                    // The commit that the last slot of the period had no room for
+                    self.commit_note(c, &l);
                 } else {
                     let spit = match l.kind {
                         LoadKind::Full => l.words[3],
@@ -942,7 +957,19 @@ impl Sircas {
                     let word_index = ((byte >> 1) as usize + which) & 0x7FFF;
                     l.spit[which] = self.ram[word_index];
                     l.idx += 1;
-                    if l.idx == 9 {
+                    // A retrigger reads byte 0 of its sample in an audio slot after it commits. In
+                    // the last slot of a period there is none before the boundary, so the commit
+                    // waits for the first slot of the next period and the byte is not lost. A
+                    // glide reads nothing and commits at once.
+                    let ch = &self.chans[c];
+                    let glides = ch.porta_en()
+                        && ch.loaded_index == Some(l.instr)
+                        && ch.env_phase != EnvPhase::Off
+                        && ch.playing;
+                    let last_slot = !glides
+                        && self.clk % u64::from(CLKI_PER_FRAME)
+                            >= u64::from(CLKI_PER_FRAME - SCHEDULE_CLOCKS);
+                    if l.idx == 9 && !last_slot {
                         self.commit_note(c, &l);
                     } else {
                         self.chans[c].ctl = Ctl::Load(l);
@@ -968,7 +995,7 @@ impl Sircas {
             0 => {
                 // NOTE: continue the instruction stream after the load completes.
                 self.chans[c].ctl = Ctl::Idle;
-                self.begin_note(c, (operand & 0x7F) as u8);
+                self.begin_note(c, (operand & 0x7F) as u8, false);
                 if matches!(self.chans[c].ctl, Ctl::Idle) {
                     self.after_instruction(c);
                 }
@@ -1059,9 +1086,9 @@ impl Sircas {
             ch.env_phase = EnvPhase::Attack;
             ch.gain_dirty = true;
             ch.cache = None;
-            // Flush the fetch pipeline: the byte already fetched for the previous note must not be
-            // played at the new note's gain (it would be a one-frame click).
-            ch.cur_valid = false;
+            // The byte already fetched for the previous note is dropped, and byte 0 of the new
+            // sample is read at once instead of at the next period, so that the output goes from
+            // the old note straight to the new note's first byte with no silent sample between.
             ch.pcm_job = None;
             retriggered = true;
         }
@@ -1070,6 +1097,7 @@ impl Sircas {
             self.stats.note_latency_max_clocks = latency;
         }
         if retriggered {
+            self.advance_voice(c);
             // The first envelope step happens at note-on, so the sample is never played into a
             // silent envelope (otherwise up to 64 frames of attack transient would be lost).
             self.envelope_update(c);
@@ -1260,11 +1288,18 @@ impl Sircas {
 
     fn advance_playback(&mut self) {
         for c in 0..NUM_CHANNELS {
-            let pitch_delta = self.mod_apply.pitch[c];
+            self.advance_voice(c);
+        }
+    }
+
+    /// Queue the read of the voice's byte at its position and add the step to the position.
+    fn advance_voice(&mut self, c: usize) {
+        let pitch_delta = self.mod_apply.pitch[c];
+        {
             let ch = &mut self.chans[c];
             ch.cur_valid = false;
             if !ch.playing {
-                continue;
+                return;
             }
             let ins = ch.loaded;
             let pos = (ch.spa >> 16) as u16;

@@ -453,3 +453,71 @@ fn a_bulk_load_that_is_one_word_too_big_for_the_audio_memory_is_refused_and_one_
         Some(words as u32)
     );
 }
+
+/// One access made as the CPU makes it: the strobe is held until the device acknowledges.
+fn access(device: &mut AudioDevice, offset: u16, write: bool, data: u16) -> u16 {
+    let request = BusAssertions {
+        address: BASE + u32::from(offset),
+        data,
+        op: if write {
+            BusOperation::Write
+        } else {
+            BusOperation::Read
+        },
+        bus_access_strobe: true,
+        ..BusAssertions::default()
+    };
+    for _ in 0..16 {
+        let response = device.poll(request, true);
+        if response.bus_acknowledge {
+            let _ = device.poll(BusAssertions::default(), false);
+            return response.data;
+        }
+    }
+    panic!("no acknowledge for offset {offset:#06x}");
+}
+
+#[test]
+fn a_voice_is_programmed_and_played_with_nothing_but_bus_accesses() {
+    let mut device = new_audio_device(Policy {
+        capture: true,
+        ..Policy::default()
+    });
+    let window = |word: u16| RAM_WINDOW + word;
+    // Instrument 0 at the default INSTR_BASE (0x8000): a looping 4-byte sample at byte 0x0200,
+    // with its pitch table at byte 0x0100
+    for (word, value) in [0x0200, 4, 0, 0x0100, 0x0000, 0xFF01, 0x8000, 0]
+        .into_iter()
+        .enumerate()
+    {
+        access(&mut device, window(word as u16), true, value);
+    }
+    for note in 0..12_u16 {
+        access(&mut device, window(0x80 + note * 2), true, 1); // 1.0 in 16.16, high word first
+        access(&mut device, window(0x81 + note * 2), true, 0);
+    }
+    access(&mut device, window(0x100), true, 0x1020); // the bytes 0x10, 0x20
+    access(&mut device, window(0x101), true, 0x3040);
+
+    access(&mut device, reg::CONFIG, true, 0x8000);
+    access(&mut device, reg::MASTER_VOL, true, 255);
+    access(&mut device, reg::ch(0, reg::CH_VOLUME_PAN), true, 0xFF00);
+    access(&mut device, reg::ch(0, reg::CH_INSTR), true, 0);
+    access(&mut device, reg::ch(0, reg::CH_COMMAND), true, 0x8000);
+    for _ in 0..10 * 336 {
+        let _ = device.poll(BusAssertions::default(), false);
+    }
+
+    let heard: Vec<i16> = device
+        .core
+        .captured
+        .iter()
+        .map(|frame| frame.0)
+        .filter(|l| *l != 0)
+        .take(8)
+        .collect();
+    let level = |byte: i64| (((((byte << 8) * ((4095 * 255) >> 8)) >> 12) * 255) >> 8) as i16;
+    let one_cycle = [0x10, 0x20, 0x30, 0x40].map(level);
+    assert_eq!(heard, [one_cycle, one_cycle].concat(), "the sample loops");
+    assert_eq!(access(&mut device, reg::ch(0, reg::CH_INSTR), false, 0), 0);
+}
