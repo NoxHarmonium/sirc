@@ -4,9 +4,13 @@
 //! The model is clocked at `CLKI` resolution so that memory slot scheduling, deadlines and DSP cycle
 //! budgets can be measured. It is not RTL. See `docs/audio/STATUS.md` in sirc-manuals.
 
+pub mod compile;
 pub mod core;
 pub mod filter;
 pub mod i2s;
+pub mod kit;
+pub mod song;
+pub mod wav;
 
 pub use crate::core::{CpuReq, Policy, Sircas};
 
