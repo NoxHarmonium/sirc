@@ -145,8 +145,9 @@ fn next_sample(st: &mut Shared, step: f64) -> (f32, f32) {
     let out = (mix(a.0, b.0), mix(a.1, b.1));
     st.pos += step;
     if let Some((start, end)) = st.wrap {
-        if st.pos >= end as f64 {
-            st.pos = start as f64 + (st.pos - end as f64);
+        // One step can be longer than a very short range, and cross it more than once.
+        if st.pos >= end as f64 && end > start {
+            st.pos = start as f64 + (st.pos - start as f64) % (end - start) as f64;
         }
     }
     out
@@ -216,6 +217,22 @@ mod tests {
         }
         assert!(st.playing);
         assert!((20.0..100.0).contains(&st.pos), "pos {}", st.pos);
+    }
+
+    #[test]
+    fn a_range_shorter_than_one_step_keeps_playing() {
+        let mut st = Shared {
+            frames: vec![(100, 100); 10],
+            wrap: Some((9, 10)),
+            pos: 0.0,
+            playing: true,
+        };
+        // An 8 kHz card takes four chip frames at a time.
+        for _ in 0..100 {
+            next_sample(&mut st, 3.995);
+        }
+        assert!(st.playing);
+        assert!((9.0..10.0).contains(&st.pos), "pos {}", st.pos);
     }
 
     #[test]

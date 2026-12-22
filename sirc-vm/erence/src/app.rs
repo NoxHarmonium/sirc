@@ -89,7 +89,7 @@ pub struct App {
     pub status: String,
     pub status_err: bool,
     pub quit: bool,
-    /// The key that was refused because of unsaved changes, and goes ahead if pressed again.
+    /// The Ctrl key that is waiting for `y`, because it would discard unsaved changes.
     armed: Option<char>,
     audio: Box<dyn Audio>,
     play: Option<PlayInfo>,
@@ -510,13 +510,25 @@ impl App {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        // Any other key in between takes the confirmation back.
-        let armed = self.armed.take();
+        // The answer is a different key from the question, so a held key cannot give it. Another
+        // Ctrl key takes the question back and does what it always does.
+        if let Some(action) = self.armed.take() {
+            if !ctrl {
+                if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                    self.info("Cancelled");
+                } else if action == 'q' {
+                    self.quit = true;
+                } else {
+                    self.open_prompt(PromptKind::Open, String::new());
+                }
+                return;
+            }
+        }
         match (key.code, ctrl) {
             (KeyCode::Char('q'), true) => {
-                if self.dirty && armed != Some('q') {
+                if self.dirty {
                     self.armed = Some('q');
-                    self.fail("Unsaved changes: press Ctrl-Q again to quit");
+                    self.fail("Unsaved changes: press y to quit without saving");
                 } else {
                     self.quit = true;
                 }
@@ -534,9 +546,9 @@ impl App {
                 return;
             }
             (KeyCode::Char('o'), true) => {
-                if self.dirty && armed != Some('o') {
+                if self.dirty {
                     self.armed = Some('o');
-                    self.fail("Unsaved changes: press Ctrl-O again to open another song");
+                    self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
                     self.open_prompt(PromptKind::Open, String::new());
                 }
@@ -1372,8 +1384,11 @@ mod tests {
         let mut a = app();
         type_keys(&mut a, "z");
         a.handle_key(ctrl('q'));
-        assert!(!a.quit);
+        // A held key repeats the question and never answers it.
         a.handle_key(ctrl('q'));
+        a.handle_key(ctrl('q'));
+        assert!(!a.quit);
+        a.handle_key(key(KeyCode::Char('y')));
         assert!(a.quit);
     }
 
@@ -1482,18 +1497,17 @@ mod tests {
     }
 
     #[test]
-    fn opening_over_unsaved_changes_needs_a_second_press() {
+    fn opening_over_unsaved_changes_needs_a_yes() {
         let mut a = app();
         type_keys(&mut a, "z");
         a.handle_key(ctrl('o'));
-        assert!(a.prompt.is_none());
-        a.handle_key(key(KeyCode::Down));
         a.handle_key(ctrl('o'));
-        assert!(
-            a.prompt.is_none(),
-            "another key takes the confirmation back"
-        );
+        assert!(a.prompt.is_none(), "the same key does not answer");
+        a.handle_key(key(KeyCode::Char('n')));
+        a.handle_key(key(KeyCode::Char('y')));
+        assert!(a.prompt.is_none(), "the question was taken back");
         a.handle_key(ctrl('o'));
+        a.handle_key(key(KeyCode::Char('y')));
         assert!(a.prompt.is_some());
     }
 
