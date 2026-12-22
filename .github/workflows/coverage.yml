@@ -6,8 +6,9 @@ on:
   pull_request:
     branches: ["main"]
     # `edited` is sent when a pull request is retargeted (a stacked pull request whose base was
-    # merged), which is otherwise not an event that starts a run. The job below skips the other
-    # edits (title, description).
+    # merged), which is otherwise not an event that starts a run. It is also sent for a new title or
+    # description, and those build too: telling the two apart left the required check waiting on a
+    # run that had been skipped, which cost more than the builds do.
     types: [opened, synchronize, reopened, edited]
   # Runs the same checks on the merge queue's temporary branch, so a queued PR is tested
   # against the latest main before it merges.
@@ -15,13 +16,8 @@ on:
 
 # A new push to a PR cancels the run it supersedes. Every other run gets its own group, so runs on main
 # and merge queue branches are never cancelled and each keeps its result.
-#
-# An edit to a pull request (its description, say) starts a run whose jobs are all skipped. It has a group
-# of its own so that it cannot cancel a build that a push has just started; otherwise the commit is left
-# with a skipped run and no build. An edit that changes the base branch does build (see the jobs below),
-# so it is in the same group as the pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'edited' && github.event.changes.base == null && 'edited' || 'code' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -30,16 +26,12 @@ env:
 
 jobs:
   sirc-vm:
-    if: github.event.action != 'edited' || github.event.changes.base != null
     uses: ./.github/workflows/sirc-vm.yml
   sirc-tiledit:
-    if: github.event.action != 'edited' || github.event.changes.base != null
     uses: ./.github/workflows/sirc-tiledit.yml
   upload-to-codecov:
-    # The required check. An edit that is not a retarget skips this job, and a skipped job counts as
-    # passing, so on the same commit as a build that is still running it would show a green "Upload
-    # Coverage". Those runs report under another name, so only a real run can satisfy the required check.
-    name: ${{ (github.event.action == 'edited' && github.event.changes.base == null) && 'Upload Coverage (skipped for an edit)' || 'Upload Coverage' }}
+    # The required check.
+    name: Upload Coverage
     runs-on: ubuntu-latest
     needs: [sirc-vm, sirc-tiledit]
     steps:
