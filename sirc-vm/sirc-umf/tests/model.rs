@@ -276,3 +276,72 @@ fn a_stop_in_the_cycle_that_starts_a_period_leaves_that_periods_sample_and_silen
     run_past_boundary(&mut s);
     assert_eq!(s.last_out, (0, 0), "and the one after it is not");
 }
+
+/// A model with an effect playing, so that its output is not all zero.
+fn playing() -> Sircas {
+    let mut s = new();
+    for word in 0..32 {
+        s.set_ram_word(0x200 + word, 0x6464);
+    }
+    s.reg_write(reg::CONFIG, 0x8000);
+    s.reg_write(reg::sfx(0, reg::SFX_SAMPLE_START), 0x0400);
+    s.reg_write(reg::sfx(0, reg::SFX_SAMPLE_LENGTH), 64);
+    s.reg_write(reg::sfx(0, reg::SFX_STEP_HI), 1);
+    s.reg_write(reg::sfx(0, reg::SFX_VOLUME_PAN), 0xFF80);
+    s.reg_write(reg::sfx(0, reg::SFX_COMMAND), reg::SFX_PLAY);
+    s
+}
+
+#[test]
+fn the_output_is_kept_for_draining_only_while_streaming_and_in_order() {
+    let mut idle = playing();
+    run_to(&mut idle, 30 * FRAME);
+    assert_eq!(
+        idle.drain_output().count(),
+        0,
+        "nothing is kept for a chip nobody listens to"
+    );
+
+    let mut s = playing();
+    s.set_streaming(true);
+    run_to(&mut s, 10 * FRAME);
+    let first: Vec<_> = s.drain_output().collect();
+    assert_eq!(first.len(), 9, "one for each boundary after the first");
+    run_to(&mut s, 30 * FRAME);
+    let second: Vec<_> = s.drain_output().collect();
+    assert_eq!(second.len(), 20);
+    assert_eq!(s.drain_output().count(), 0, "taken once");
+    assert!(first.iter().chain(&second).any(|&(left, _)| left != 0));
+    // The same frames the capture keeps, in the same order.
+    let all: Vec<_> = first.into_iter().chain(second).collect();
+    assert_eq!(all, s.captured);
+}
+
+#[test]
+fn a_reset_keeps_streaming_on_and_what_was_not_yet_taken() {
+    let mut s = playing();
+    s.set_streaming(true);
+    run_to(&mut s, 5 * FRAME);
+    s.reset_registers();
+    assert_eq!(
+        s.drain_output().count(),
+        4,
+        "what was made before the reset is still there"
+    );
+    s.reg_write(reg::CONFIG, 0x8000);
+    run_to(&mut s, 3 * FRAME);
+    assert_eq!(
+        s.drain_output().count(),
+        2,
+        "and the chip is still streaming"
+    );
+}
+
+#[test]
+fn turning_streaming_off_drops_what_was_not_taken() {
+    let mut s = playing();
+    s.set_streaming(true);
+    run_to(&mut s, 5 * FRAME);
+    s.set_streaming(false);
+    assert_eq!(s.drain_output().count(), 0);
+}

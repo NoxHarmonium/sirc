@@ -13,9 +13,11 @@
 
 use std::any::Any;
 
+use frontend::{AudioSink, StereoSample};
+
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device, InterruptLine};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
-pub use sirc_umf::{CpuReq, Policy, Sircas, RAM_WINDOW, RAM_WORDS};
+pub use sirc_umf::{CpuReq, Policy, Sircas, CLKI_PER_FRAME, RAM_WINDOW, RAM_WORDS};
 
 /// The words of the segment the device answers to: all of the 16 bits of the offset.
 pub const SEGMENT_WORDS: u32 = 0x1_0000;
@@ -30,6 +32,10 @@ pub struct AudioDevice {
     synced_to: u64,
     /// A window access has been taken and its slot has not come round yet.
     window_busy: bool,
+    /// Where the output goes, if anywhere is listening.
+    sink: Option<Box<dyn AudioSink>>,
+    /// The samples being handed to the sink, kept to save allocating for each frame.
+    batch: Vec<StereoSample>,
 }
 
 #[must_use]
@@ -38,16 +44,56 @@ pub fn new_audio_device(policy: Policy) -> AudioDevice {
         core: Sircas::new(policy),
         synced_to: 0,
         window_busy: false,
+        sink: None,
+        batch: Vec::new(),
     }
 }
 
 impl AudioDevice {
+    /// Sends the chip's output to `sink`, one sample at the end of each sample period.
+    ///
+    /// The device is then woken once a period, even when the program never touches it, so the
+    /// samples are made in time and not in a heap when the chip is next addressed.
+    #[must_use]
+    pub fn with_output(mut self, sink: Box<dyn AudioSink>) -> Self {
+        self.sink = Some(sink);
+        self.core.set_streaming(true);
+        self
+    }
+
+    /// Hands the sink the samples made since the last time.
+    fn flush_output(&mut self) {
+        let Some(sink) = self.sink.as_mut() else {
+            return;
+        };
+        self.batch.clear();
+        self.batch.extend(
+            self.core
+                .drain_output()
+                .map(|(left, right)| StereoSample { left, right }),
+        );
+        if !self.batch.is_empty() {
+            sink.push_audio(&self.batch);
+        }
+    }
+
+    /// The bus cycle on which the model next makes a sample, which it does when it runs the clock
+    /// at the start of a sample period. Polling the chip on that cycle runs it, so a bus that
+    /// stops on the boundary has the sample as an eagerly polled one does.
+    fn cycle_of_next_sample(&self, now: Cycle) -> Cycle {
+        let period = u64::from(CLKI_PER_FRAME);
+        let until_boundary = (period - self.core.clk() % period) % period;
+        let boundary = self.synced_to + until_boundary;
+        Cycle(boundary.max(now.0 + 1))
+    }
+
     /// Runs the model up to the start of cycle `now`.
     fn run_to(&mut self, now: u64) {
         while self.synced_to < now {
             self.core.clock();
             self.synced_to += 1;
         }
+        self.flush_output();
     }
 
     fn assertions_while_holding_irq(&self, mut out: BusAssertions) -> BusAssertions {
@@ -92,6 +138,7 @@ impl Device for AudioDevice {
 
         self.core.clock();
         self.synced_to += 1;
+        self.flush_output();
 
         if register_answered {
             out.bus_acknowledge = true;
@@ -125,7 +172,13 @@ impl Device for AudioDevice {
     /// `IRQ3`, and then every cycle too: when in the cycle a sequence ends depends on the memory
     /// slots, which the model does not predict. An idle chip waits to be addressed.
     fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
-        (self.window_busy || self.core.may_change_irq3()).then(|| now + 1)
+        if self.window_busy || self.core.may_change_irq3() {
+            Some(now + 1)
+        } else if self.sink.is_some() {
+            Some(self.cycle_of_next_sample(now))
+        } else {
+            None
+        }
     }
 
     /// `IRQ3` is open drain and stays asserted until the program clears its cause.
