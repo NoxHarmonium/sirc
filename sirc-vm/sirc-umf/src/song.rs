@@ -711,6 +711,11 @@ impl Song {
             }
             None => return Err("no rows section".into()),
         }
+        if let Some(l) = song.loop_row {
+            if l >= song.rows.len() {
+                return Err(format!("loop row {l} is past the last row"));
+            }
+        }
         for (i, name) in names {
             if let Some(inst) = song.instruments.get_mut(i) {
                 inst.name = name;
@@ -750,6 +755,14 @@ impl<'a> KeyValues<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loop_row_past_the_end_does_not_parse() {
+        let mut s = Song::default();
+        s.loop_row = Some(s.rows.len());
+        let error = Song::from_text(&s.to_text(), None).unwrap_err();
+        assert!(error.contains("loop row"), "{error}");
+    }
 
     #[test]
     fn note_names_round_trip() {

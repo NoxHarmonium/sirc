@@ -8,7 +8,12 @@ use crate::kit::{isa, spit_entries};
 use crate::song::{
     Cell, NoteCell, Song, Source, CHANNELS, FINE_MAX, FINE_MIN, MAX_INSTRUMENTS, MAX_NOTE,
 };
-use crate::{CLKI_PER_FRAME, OUTPUT_RATE_HZ, RAM_WINDOW, RAM_WORDS};
+use crate::{CLKI_PER_FRAME, ENVELOPE_PERIOD, OUTPUT_RATE_HZ, RAM_WINDOW, RAM_WORDS};
+
+/// Frames rendered past the last row, so that a note on it is heard even with no tail. A note
+/// reaches the output two frames after its tick, and one with a slow attack only starts to rise
+/// at its channel's next envelope update.
+const NOTE_LATENCY: u64 = ENVELOPE_PERIOD as u64 + 2;
 
 /// Longest `WAIT` the sequencer takes.
 const MAX_WAIT: u32 = 8191;
@@ -205,6 +210,11 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
     if song.tick == 0 || song.speed == 0 {
         return Err("tick and speed must be at least 1".into());
     }
+    if let Some(l) = song.loop_row {
+        if l >= song.rows.len() {
+            return Err(format!("loop row {l} is past the last row"));
+        }
+    }
     let mut usage = Usage::default();
     let mut mem = Mem {
         words: Vec::new(),
@@ -390,7 +400,8 @@ pub fn loop_pass_frames(song: &Song) -> Option<u64> {
 /// Render a song through the reference model.
 ///
 /// The sequencer's first tick is one tick after the start, so the audio begins with that much
-/// silence, and the rows end that much later.
+/// silence, and the rows end that much later. A few more frames follow them, for the last note to
+/// reach the output.
 ///
 /// A looping song plays its first pass, then `opts.loops - 1` more passes of the looped part.
 /// With `loop_forever` the tail is dropped and the result carries the range to repeat; the
@@ -431,6 +442,12 @@ pub fn render(song: &Song, opts: &RenderOpts, loop_forever: bool) -> Result<Rend
             }
         }
     }
+    // The repeated range moves with the latency: any stretch one loop long repeats as well.
+    if let Some((start, end)) = &mut wrap {
+        *start += NOTE_LATENCY as usize;
+        *end += NOTE_LATENCY as usize;
+    }
+    total += NOTE_LATENCY;
     if wrap.is_none() {
         total += (opts.tail_seconds * OUTPUT_RATE_HZ) as u64;
     }
@@ -709,8 +726,35 @@ mod tests {
         let mut s = one_row_song();
         s.loop_row = None;
         let r = render(&s, &no_tail(), false).unwrap();
-        assert_eq!(r.frames.len(), 2 * usize::from(s.tick));
+        assert_eq!(
+            r.frames.len(),
+            2 * usize::from(s.tick) + NOTE_LATENCY as usize
+        );
         assert!(r.frames.iter().any(|f| f.0 != 0), "silent");
+    }
+
+    #[test]
+    fn a_note_is_heard_at_the_shortest_tick() {
+        for loop_row in [None, Some(0)] {
+            let mut s = one_row_song();
+            s.instruments = vec![Instrument::wave("Sq", WaveKind::Square)];
+            s.tick = 1;
+            s.loop_row = loop_row;
+            let opts = RenderOpts {
+                loops: 1,
+                ..no_tail()
+            };
+            let r = render(&s, &opts, false).unwrap();
+            assert!(r.frames.iter().any(|f| f.0 != 0), "silent, {loop_row:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_row_past_the_end_is_an_error() {
+        let mut s = one_row_song();
+        s.loop_row = Some(1);
+        let error = compile(&s, [false; CHANNELS]).unwrap_err();
+        assert!(error.contains("loop row 1"), "{error}");
     }
 
     #[test]
