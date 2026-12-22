@@ -3251,6 +3251,113 @@ mod tests {
     }
 
     #[test]
+    fn a_mode_3_scene_of_an_isometric_ground_under_a_status_bar_and_a_dialog_is_drawn_exactly() {
+        use crate::iso_demo::{
+            bar_art, dialog_art, ground_art, BAR_PALETTE, DIALOG, DIALOG_PALETTE, GROUND_PALETTE,
+        };
+        let colour = |(r, g, b): (u8, u8, u8)| PpuPixel::new().with_r(r).with_g(g).with_b(b);
+        let mut device = new_headless_video_device(Region::Ntsc);
+        for (base, palette) in [
+            (0u32, &GROUND_PALETTE[..]),
+            (0x20, &BAR_PALETTE[..]),
+            (0x30, &DIALOG_PALETTE[..]),
+        ] {
+            for (entry, rgb) in (0..).zip(palette) {
+                device.write_address(0x6000 + base + entry, colour(*rgb).into());
+            }
+        }
+        // Orthogonal tiles are cut from the art of their place in the scene: `place` is the tile
+        // column and row to take each tile's pixels from
+        let load_tiles = |device: &mut VideoDevice,
+                          art: &dyn Fn(i32, i32) -> u8,
+                          tiles: u32,
+                          places: &[(i32, i32)]| {
+            for (number, (column, row)) in (0..).zip(places) {
+                for line in 0..8 {
+                    for half in 0..2 {
+                        let word = (0..4).fold(0u16, |word, p| {
+                            let x = column * 8 + half * 4 + p;
+                            word << 4 | u16::from(art(x, row * 8 + line))
+                        });
+                        let at =
+                            tiles + 16 * (1 + number) + u32::try_from(line * 2 + half).unwrap();
+                        device.write_address(at, word);
+                    }
+                }
+            }
+        };
+        // Background 1: tile 1 is a bar tile and tile 2 is the one with the light line
+        load_tiles(&mut device, &bar_art, 0x8400, &[(0, 0), (0, 1)]);
+        for column in 0..32 {
+            device.write_address(0x8000 + column, 1);
+            device.write_address(0x8000 + 32 + column, 2);
+        }
+        // Background 2: the nine tiles of the dialog (corners, edges and the fill) in its 16 by 8 cells
+        let (left, top, width, height) = DIALOG;
+        let (columns, rows) = (width / 8, height / 8);
+        let places: Vec<(i32, i32)> = [0, 1, columns - 1]
+            .iter()
+            .flat_map(|c| [0, 1, rows - 1].map(|r| (left / 8 + c, top / 8 + r)))
+            .collect();
+        load_tiles(&mut device, &dialog_art, 0x8C00, &places);
+        for row in 0..rows {
+            for column in 0..columns {
+                let class = |at: i32, size: i32| {
+                    if at == 0 {
+                        0
+                    } else if at == size - 1 {
+                        2
+                    } else {
+                        1
+                    }
+                };
+                let tile = class(column, columns) * 3 + class(row, rows) + 1;
+                let cell = (top / 8 + row) * 32 + left / 8 + column;
+                device.write_address(
+                    0x8800 + u32::try_from(cell).unwrap(),
+                    u16::try_from(tile).unwrap(),
+                );
+            }
+        }
+        for (background, map, tiles, offset) in [
+            (0u32, 0x8000u16, 0x8400u16, 0x20u16),
+            (1, 0x8800, 0x8C00, 0x30),
+        ] {
+            device.write_address(0x0002 + background, map);
+            device.write_address(0x0006 + background, tiles);
+            device.write_address(0x0012 + background, offset << 8 | 0x0002);
+        }
+        // Background 3: the ground of the Mode 2 scene
+        load_iso_layer(
+            &mut device,
+            2,
+            crate::iso::map_geometry(false, false),
+            (0, 0),
+            0,
+            0xA800,
+            0xB000,
+            &ground_art,
+        );
+        device.write_address(0x0000, MODE_3);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        for y in 1..i32::from(HEIGHT_PIXELS) {
+            for x in 0..i32::from(WIDTH_PIXELS) {
+                let shown = match (bar_art(x, y), dialog_art(x, y)) {
+                    (0, 0) => GROUND_PALETTE[usize::from(ground_art(x, y))],
+                    (0, dialog) => DIALOG_PALETTE[usize::from(dialog)],
+                    (bar, _) => BAR_PALETTE[usize::from(bar)],
+                };
+                assert_eq!(
+                    drawn_pixel(&device, x, y),
+                    ppu_colour_to_rgb(colour(shown)),
+                    "pixel ({x}, {y})"
+                );
+            }
+        }
+        insta::assert_binary_snapshot!("mode_3_demo.png", frame_png(&device));
+    }
+
+    #[test]
     fn mode_2_ignores_the_priority_bit_and_the_tile_size_bits() {
         let mut device = iso_device(false, false);
         let geometry = crate::iso::map_geometry(false, false);
@@ -4206,27 +4313,7 @@ mod tests {
             }
         }
 
-        let mut imgbuf = image::ImageBuffer::new(u32::from(WIDTH_PIXELS), u32::from(HEIGHT_PIXELS));
-        for (x, y, pixel) in imgbuf.enumerate_pixels_mut() {
-            let packed_pixel = video_device.buffer[(x + y * u32::from(WIDTH_PIXELS)) as usize];
-            *pixel = image::Rgb::from(<[u8; 3]>::from(unpack_rgb(packed_pixel)));
-        }
-
-        let mut png_buffer = Cursor::new(Vec::new());
-        imgbuf
-            .write_to(&mut png_buffer, ImageFormat::Png)
-            .expect("Failed to write PNG data to buffer");
-
-        let result = optimize_from_memory(
-            png_buffer.into_inner().as_slice(),
-            &Options {
-                // Strip metadata (e.g. create/update date) that causes the snapshot tests to fail
-                strip: StripChunks::All,
-                force: true,
-                ..Options::default()
-            },
-        )
-        .expect("Failed to optimize PNG");
+        let result = frame_png(&video_device);
         insta::assert_binary_snapshot!("last_frame.png", result);
     }
 }
