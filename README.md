@@ -126,6 +126,8 @@ Options:
   -q, --quiet...                   Decrease logging verbosity
   -e, --enable-video
       --enable-audio               Map SIRCAS, the sound chip, in region 4
+      --audio-wav <FILE>           Write what SIRCAS plays to a WAV file
+      --play-audio                 Play what SIRCAS makes on the default sound output
   -d, --debug
   -h, --help                       Print help
   -V, --version                    Print version

@@ -9,11 +9,14 @@
 //! Frames are held to the console's rate with a `FramePacer`, and are not synchronised to the display
 //! (see `Shell::create`), so a display that is slower than the console does not slow it down. The picture is scaled by `pixels` with a
 //! nearest-neighbour filter and kept at its aspect ratio, with bars where the window is the wrong
-//! shape. Audio and gamepads are not handled here yet (E5.8, E8).
+//! shape. Sound is `audio::LiveAudio`, which plays on the host's default output device; gamepads are
+//! not handled here yet (E8).
 //!
 //! The browser has its own frontend (E12): the pump is a desktop-only way of running winit.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+
+pub mod audio;
 
 use std::{fmt, sync::Arc, time::Duration};
 

@@ -82,6 +82,24 @@ pub trait AudioSink {
     fn finish(&mut self) {}
 }
 
+/// Sends the samples to every sink in the list, for a program that plays them and records them.
+#[derive(Default)]
+pub struct Tee(pub Vec<Box<dyn AudioSink>>);
+
+impl AudioSink for Tee {
+    fn push_audio(&mut self, samples: &[StereoSample]) {
+        for sink in &mut self.0 {
+            sink.push_audio(samples);
+        }
+    }
+
+    fn finish(&mut self) {
+        for sink in &mut self.0 {
+            sink.finish();
+        }
+    }
+}
+
 /// A sink the caller keeps a handle to, so that it can call `finish` on it after handing it on.
 #[derive(Debug)]
 pub struct SharedSink<S>(pub Rc<RefCell<S>>);
@@ -217,6 +235,30 @@ impl Frontend for HeadlessFrontend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct Count(Rc<RefCell<(usize, u32)>>);
+
+    impl AudioSink for Count {
+        fn push_audio(&mut self, samples: &[StereoSample]) {
+            self.0.borrow_mut().0 += samples.len();
+        }
+        fn finish(&mut self) {
+            self.0.borrow_mut().1 += 1;
+        }
+    }
+
+    #[test]
+    fn a_tee_gives_every_sink_every_sample_and_the_end() {
+        let (a, b) = (Count::default(), Count::default());
+        let (seen_a, seen_b) = (Rc::clone(&a.0), Rc::clone(&b.0));
+        let mut tee = Tee(vec![Box::new(a), Box::new(b)]);
+        tee.push_audio(&[StereoSample::default(); 3]);
+        tee.push_audio(&[StereoSample::default()]);
+        tee.finish();
+        assert_eq!(*seen_a.borrow(), (4, 1));
+        assert_eq!(*seen_b.borrow(), (4, 1));
+    }
 
     #[test]
     fn a_headless_frontend_keeps_the_last_frame_and_counts_them() {

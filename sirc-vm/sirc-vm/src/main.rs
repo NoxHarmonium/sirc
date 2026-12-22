@@ -13,10 +13,7 @@
 )]
 // #![deny(warnings)]
 
-use std::{
-    cell::RefCell, fs::File, io::BufWriter, path::PathBuf, process::exit, rc::Rc, thread,
-    time::Duration,
-};
+use std::{cell::RefCell, path::PathBuf, process::exit, rc::Rc, thread, time::Duration};
 
 use clap::{CommandFactory, Parser};
 use log::{error, info, Level};
@@ -28,7 +25,7 @@ use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail,
 use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
-use frontend::{wav::WavWriter, AudioSink, SharedSink};
+use frontend::{wav::LazyWav, AudioSink, SharedSink, Tee};
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
@@ -159,6 +156,12 @@ pub struct Args {
     /// while the simulation runs, so the file is as long as the run.
     #[clap(long, value_name = "FILE", requires = "enable_audio")]
     audio_wav: Option<PathBuf>,
+
+    /// Play what SIRCAS makes on the default sound output. It needs the window, which keeps the
+    /// simulation to the console's speed so that the sound is not too fast or too slow.
+    #[cfg(feature = "video")]
+    #[clap(long, requires_all = ["enable_audio", "enable_video"])]
+    play_audio: bool,
 
     #[clap(short, long)]
     debug: bool,
@@ -318,15 +321,22 @@ fn main() {
     exit(0);
 }
 
-type WavCapture = SharedSink<WavWriter<BufWriter<File>>>;
+type WavCapture = SharedSink<LazyWav>;
+
+/// The rate SIRCAS makes samples at: its clock divided by the 336 cycles of a sample period, rounded
+/// to a whole number of Hz (31,960 for NTSC).
+fn sample_rate_hz(region: Region) -> u32 {
+    (region.clki_hz() + CLKI_PER_FRAME / 2) / CLKI_PER_FRAME
+}
 
 /// The WAV file `--audio-wav` asks for, at the rate the chip makes samples (its clock divided by the
 /// 336 cycles of a sample period, rounded to a whole number of Hz).
-fn open_audio_wav(args: &Args) -> Option<WavCapture> {
+/// The answer also says whether the file was made, so that it can be removed if the VM does not start.
+fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     let path = args.audio_wav.as_ref()?;
     refuse_to_overwrite_an_input(args, path);
-    let rate = (args.region.clki_hz() + CLKI_PER_FRAME / 2) / CLKI_PER_FRAME;
-    let writer = WavWriter::create(path, rate).unwrap_or_else(|error| {
+    let rate = sample_rate_hz(args.region);
+    let (writer, created) = LazyWav::new(path, rate).unwrap_or_else(|error| {
         Args::command()
             .error(
                 clap::error::ErrorKind::Io,
@@ -334,7 +344,7 @@ fn open_audio_wav(args: &Args) -> Option<WavCapture> {
             )
             .exit()
     });
-    Some(SharedSink(Rc::new(RefCell::new(writer))))
+    Some((SharedSink(Rc::new(RefCell::new(writer))), created))
 }
 
 /// Stops `--audio-wav` from naming a file the VM reads (the ROM, the cartridge or a preloaded
@@ -469,16 +479,32 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     }
     // The WAV file is made only now that the options have been checked, so that a command line that
     // is refused does not leave an empty file behind.
-    let wav = open_audio_wav(args);
+    let opened = open_audio_wav(args);
+    let wav = opened.as_ref().map(|(wav, _)| wav.clone());
     if args.enable_audio {
         let device = new_audio_device(device_audio::Policy::default());
-        machine.audio = Some(Box::new(match &wav {
-            Some(wav) => device.with_output(Box::new(wav.clone())),
-            None => device,
+        let mut sinks: Vec<Box<dyn AudioSink>> = Vec::new();
+        if let Some(wav) = &wav {
+            sinks.push(Box::new(wav.clone()));
+        }
+        #[cfg(feature = "video")]
+        if args.play_audio {
+            match frontend_window::audio::LiveAudio::open(sample_rate_hz(region)) {
+                Ok(live) => sinks.push(Box::new(live)),
+                Err(error) => Args::command()
+                    .error(clap::error::ErrorKind::Io, error.to_string())
+                    .exit(),
+            }
+        }
+        machine.audio = Some(Box::new(if sinks.is_empty() {
+            device
+        } else {
+            device.with_output(Box::new(Tee(sinks)))
         }));
     }
     if let Err(message) = machine.map_onto(bus_peripheral) {
-        if let Some(path) = args.audio_wav.as_ref().filter(|_| wav.is_some()) {
+        // Only a file that was not there before is taken away again: one that was is untouched.
+        if let (Some(path), Some((_, true))) = (args.audio_wav.as_ref(), opened.as_ref()) {
             let _ = std::fs::remove_file(path);
         }
         Args::command()
@@ -571,6 +597,21 @@ mod hardware_tests {
                 "{bad}"
             );
         }
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn playing_live_needs_the_sound_chip_and_the_window() {
+        assert!(Args::try_parse_from(["sirc-vm", "--play-audio"]).is_err());
+        assert!(Args::try_parse_from(["sirc-vm", "--enable-audio", "--play-audio"]).is_err());
+        assert!(Args::try_parse_from(["sirc-vm", "--enable-video", "--play-audio"]).is_err());
+        assert!(Args::try_parse_from([
+            "sirc-vm",
+            "--enable-audio",
+            "--enable-video",
+            "--play-audio"
+        ])
+        .is_ok());
     }
 
     #[test]
