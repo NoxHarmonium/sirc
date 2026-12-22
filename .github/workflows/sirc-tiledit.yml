@@ -28,6 +28,11 @@ jobs:
         with:
           tool: cargo-c@0.10.19+cargo-0.93.0
 
+      # cargo-c builds the whole workspace, which now includes live sound (cpal), and that needs the
+      # ALSA headers on Linux.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       - name: Generate libsirc
         run: cargo cinstall --meson-paths --prefix=/usr/local --destdir=./libsirc-out --verbose
         working-directory: ./sirc-vm
