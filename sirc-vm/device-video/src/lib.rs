@@ -91,7 +91,7 @@ fn ppu_colour_to_rgb(ppu_colour: PpuPixel) -> u32 {
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 enum RenderStateMachine {
-    FrontPorch, // TODO: Load sprite data in front porch
+    FrontPorch, // Sprites are scanned and fetched in the blanking intervals, not in the porch states
     // We have a budget of 4 x 4 = 16 master cycles = 8 ppu cycles to load a group of four pixels
     // Mode 1 uses all eight slots of a group: four tilemap entries then four words of tile data. Sprites
     // are fetched in the blanking intervals (SIRCADA manual, Mode 1: Fetch Schedule).
@@ -307,10 +307,10 @@ fn resolve_palette_addr(palette_select: u8, palette_register: PaletteRegister) -
 /// The nibble of a word of tile data that is pixel `index` (0 is the leftmost) of its four.
 fn pixel_of(word: TileLine, index: u32) -> u8 {
     match index {
-        0 => word.p1(),
-        1 => word.p2(),
-        2 => word.p3(),
-        _ => word.p4(),
+        0 => word.pixel_1(),
+        1 => word.pixel_2(),
+        2 => word.pixel_3(),
+        _ => word.pixel_4(),
     }
 }
 
@@ -1291,7 +1291,7 @@ impl Device for VideoDevice {
 
         match self.state {
             RenderStateMachine::FrontPorch => {
-                // No drawing happens in the pre/postable TODO: (should load sprite data out of memory here) and cache it in registers
+                // No drawing happens in the preamble. Sprites are fetched in the horizontal blanking interval
                 // The tilemap fetch for the first groups starts in the back porch (`start_line_fetch`), two groups ahead of the picture
                 if self.line_clock >= self.line_preamble_clocks {
                     self.state = RenderStateMachine::FetchTilemapEntry(Backgrounds::Bg1);
@@ -1362,9 +1362,8 @@ impl Device for VideoDevice {
             }
         }
 
-        // Pixels are only output for 224 lines
-        // TODO: This should probably be in the middle of the lines, not at the end
-        // E.g. (black bars below and above) but should check
+        // Pixels are output for the first 224 lines of the frame; the rest is vertical blanking (SIRCADA
+        // manual, Timing)
         if self.state != RenderStateMachine::BackPorch
             && self.state != RenderStateMachine::FrontPorch
             && self.line < HEIGHT_PIXELS
@@ -1501,7 +1500,9 @@ mod tests {
     use crate::new_headless_video_device;
     use crate::shade_colour;
     use crate::sprite::{SpriteFirstWord, SpriteSecondWord};
-    use crate::tile_data::{DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP};
+    use crate::tile_data::{
+        pack_tiles, DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP,
+    };
     use crate::types::PpuPixel;
     use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
     use crate::{
@@ -1517,54 +1518,21 @@ mod tests {
     use std::io::Cursor;
 
     // Assume orig_digit_tiles: [[u16; 64]; 10] where each u16 is a palette index (0..15)
-    // THIS IS SUCH A HACK, need to restructure the constant data to match what we need
-    fn convert_digit_tiles(orig_digit_tiles: &[[u8; 64]; 10]) -> [[TileLine; 16]; 10] {
-        let mut result = [[TileLine::new(); 16]; 10];
-
-        for (digit_idx, tile) in orig_digit_tiles.iter().enumerate() {
-            // 2x8 = 16
-            #[allow(clippy::needless_range_loop)]
-            for i in 0..16 {
-                // Each line in output: 4 pixels per TileLine, so two TileLines per row
-                let base = i * 4;
-                let px0 = tile[base];
-                let px1 = tile[base + 1];
-                let px2 = tile[base + 2];
-                let px3 = tile[base + 3];
-                let tl = TileLine::new()
-                    .with_p1(px0)
-                    .with_p2(px1)
-                    .with_p3(px2)
-                    .with_p4(px3);
-                result[digit_idx][i] = tl;
-            }
-        }
-        result
-    }
-
     fn copy_palettes_to_vram(video_device: &mut VideoDevice) {
         video_device.palette[0x0..0x10].copy_from_slice(PALETTE_1.as_slice());
         video_device.palette[0x10..0x20].copy_from_slice(PALETTE_2.as_slice());
     }
 
     fn copy_tiles_to_vram(video_device: &mut VideoDevice) {
-        let all_tiles = [DIGIT_TILES, TEST_PATTERNS];
+        let all_tiles = [pack_tiles(&DIGIT_TILES), pack_tiles(&TEST_PATTERNS)];
         for (tile_set_idx, tile_set) in all_tiles.iter().enumerate() {
-            for (digit_idx, tile) in convert_digit_tiles(tile_set).iter().enumerate() {
+            for (digit_idx, tile) in tile_set.iter().enumerate() {
                 let tile_offset = (tile_set_idx * 10) + digit_idx;
-                let tile_as_u16: [u16; 16] = tile
-                    .iter()
-                    .map(|t| u16::from(*t))
-                    .collect::<Vec<u16>>()
-                    .try_into()
-                    .unwrap();
                 // vram is mapped to 0x8000, so 0x1000 will actually be 0x9000 when read by CPU
-                video_device.vram[0x1000 + tile_offset * 16..0x1000 + ((tile_offset + 1) * 16)]
-                    .copy_from_slice(tile_as_u16.as_slice());
-                video_device.vram[0x2000 + tile_offset * 16..0x2000 + ((tile_offset + 1) * 16)]
-                    .copy_from_slice(tile_as_u16.as_slice());
-                video_device.vram[0x3000 + tile_offset * 16..0x3000 + ((tile_offset + 1) * 16)]
-                    .copy_from_slice(tile_as_u16.as_slice());
+                for base in [0x1000, 0x2000, 0x3000] {
+                    video_device.vram[base + tile_offset * 16..base + (tile_offset + 1) * 16]
+                        .copy_from_slice(tile.as_slice());
+                }
             }
         }
     }
@@ -1596,10 +1564,10 @@ mod tests {
     fn test_parsing_tile() {
         let tile_hex = [0x12, 0x34];
         let tile: TileLine = u16::from_be_bytes(tile_hex).into();
-        assert_eq!(tile.p1(), 1);
-        assert_eq!(tile.p2(), 2);
-        assert_eq!(tile.p3(), 3);
-        assert_eq!(tile.p4(), 4);
+        assert_eq!(tile.pixel_1(), 1);
+        assert_eq!(tile.pixel_2(), 2);
+        assert_eq!(tile.pixel_3(), 3);
+        assert_eq!(tile.pixel_4(), 4);
     }
 
     #[test]
