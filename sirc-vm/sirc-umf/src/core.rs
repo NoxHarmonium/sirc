@@ -944,6 +944,9 @@ impl Sircas {
                     l.words[l.idx as usize] = self.ram[Self::cpu_word_to_ram(addr)];
                     l.idx += 1;
                     self.chans[c].ctl = Ctl::Load(l);
+                } else if l.idx == 9 {
+                    // The commit that the last slot of the period had no room for
+                    self.commit_note(c, &l);
                 } else {
                     let spit = match l.kind {
                         LoadKind::Full => l.words[3],
@@ -954,7 +957,19 @@ impl Sircas {
                     let word_index = ((byte >> 1) as usize + which) & 0x7FFF;
                     l.spit[which] = self.ram[word_index];
                     l.idx += 1;
-                    if l.idx == 9 {
+                    // A retrigger reads byte 0 of its sample in an audio slot after it commits. In
+                    // the last slot of a period there is none before the boundary, so the commit
+                    // waits for the first slot of the next period and the byte is not lost. A
+                    // glide reads nothing and commits at once.
+                    let ch = &self.chans[c];
+                    let glides = ch.porta_en()
+                        && ch.loaded_index == Some(l.instr)
+                        && ch.env_phase != EnvPhase::Off
+                        && ch.playing;
+                    let last_slot = !glides
+                        && self.clk % u64::from(CLKI_PER_FRAME)
+                            >= u64::from(CLKI_PER_FRAME - SCHEDULE_CLOCKS);
+                    if l.idx == 9 && !last_slot {
                         self.commit_note(c, &l);
                     } else {
                         self.chans[c].ctl = Ctl::Load(l);
@@ -1071,9 +1086,9 @@ impl Sircas {
             ch.env_phase = EnvPhase::Attack;
             ch.gain_dirty = true;
             ch.cache = None;
-            // Flush the fetch pipeline: the byte already fetched for the previous note must not be
-            // played at the new note's gain (it would be a one-frame click).
-            ch.cur_valid = false;
+            // The byte already fetched for the previous note is dropped, and byte 0 of the new
+            // sample is read at once instead of at the next period, so that the output goes from
+            // the old note straight to the new note's first byte with no silent sample between.
             ch.pcm_job = None;
             retriggered = true;
         }
@@ -1082,6 +1097,7 @@ impl Sircas {
             self.stats.note_latency_max_clocks = latency;
         }
         if retriggered {
+            self.advance_voice(c);
             // The first envelope step happens at note-on, so the sample is never played into a
             // silent envelope (otherwise up to 64 frames of attack transient would be lost).
             self.envelope_update(c);
@@ -1272,11 +1288,18 @@ impl Sircas {
 
     fn advance_playback(&mut self) {
         for c in 0..NUM_CHANNELS {
-            let pitch_delta = self.mod_apply.pitch[c];
+            self.advance_voice(c);
+        }
+    }
+
+    /// Queue the read of the voice's byte at its position and add the step to the position.
+    fn advance_voice(&mut self, c: usize) {
+        let pitch_delta = self.mod_apply.pitch[c];
+        {
             let ch = &mut self.chans[c];
             ch.cur_valid = false;
             if !ch.playing {
-                continue;
+                return;
             }
             let ins = ch.loaded;
             let pos = (ch.spa >> 16) as u16;

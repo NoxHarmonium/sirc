@@ -1,138 +1,11 @@
 //! Voices and sample playback against the SIRCAS manual's Data Formats and Sample Playback
 //! chapters. Each test names the rule it checks.
 
-use sirc_umf::core::{reg, EnvPhase, Policy};
-use sirc_umf::{Sircas, CLKI_PER_FRAME};
+mod common;
 
-const FRAME: u64 = CLKI_PER_FRAME as u64;
-const VOICE: usize = 0;
-/// Where the tests put the instrument table, the pitch tables and the samples, as byte offsets.
-/// Away from byte 0, so that a sample that wraps past 0xFFFF does not run into it.
-const TABLE: u16 = 0x8800;
-const SPIT: u16 = 0x0100;
-const SAMPLE: u16 = 0x0400;
-const UNITY: u32 = 1 << 16;
-
-/// An instrument record, as the manual's table gives it.
-#[derive(Clone, Copy)]
-struct Instrument {
-    start: u16,
-    len: u16,
-    loop_start: u16,
-    spit: u16,
-    attack: u8,
-    decay: u8,
-    sustain: u8,
-    release: u8,
-    loop_enable: bool,
-}
-
-impl Instrument {
-    /// Instant attack, full sustain, a slow release, over `len` bytes at `SAMPLE`.
-    fn new(len: u16) -> Self {
-        Self {
-            start: SAMPLE,
-            len,
-            loop_start: 0,
-            spit: SPIT,
-            attack: 0,
-            decay: 1,
-            sustain: 255,
-            release: 1,
-            loop_enable: false,
-        }
-    }
-    fn looping(self, loop_start: u16) -> Self {
-        Self {
-            loop_start,
-            loop_enable: true,
-            ..self
-        }
-    }
-}
-
-fn model() -> Sircas {
-    let mut s = Sircas::new(Policy {
-        capture: true,
-        ..Policy::default()
-    });
-    s.reg_write(reg::CONFIG, 0x8000);
-    s.reg_write(reg::MASTER_VOL, 255);
-    s.reg_write(reg::INSTR_BASE, TABLE);
-    // Full volume, all to the left, so what is heard is the voice's own sample
-    s.reg_write(reg::ch(VOICE, reg::CH_VOLUME_PAN), 0xFF00);
-    s
-}
-
-fn put_instrument(s: &mut Sircas, index: u16, i: Instrument) {
-    let at = usize::from(TABLE - 0x8000 + index * 8);
-    let words = [
-        i.start,
-        i.len,
-        i.loop_start,
-        i.spit,
-        u16::from(i.attack) << 8 | u16::from(i.decay),
-        u16::from(i.sustain) << 8 | u16::from(i.release),
-        if i.loop_enable { 0x8000 } else { 0 },
-        0,
-    ];
-    for (offset, word) in words.into_iter().enumerate() {
-        s.set_ram_word(at + offset, word);
-    }
-}
-
-/// A pitch table whose twelve entries are `entry`, high word first.
-fn put_pitch_table(s: &mut Sircas, at: u16, entry: u32) {
-    for note in 0..12 {
-        let word = usize::from(at / 2) + note * 2;
-        s.set_ram_word(word, (entry >> 16) as u16);
-        s.set_ram_word(word + 1, entry as u16);
-    }
-}
-
-/// A pitch table in which each semitone has a value of its own, `base + 0x111 * semitone`, so that
-/// a lookup of the wrong entry cannot go unseen.
-fn put_distinct_pitch_table(s: &mut Sircas, at: u16, base: u32) {
-    for semitone in 0..12_u32 {
-        let entry = base + 0x111 * semitone;
-        let word = usize::from(at / 2) + semitone as usize * 2;
-        s.set_ram_word(word, (entry >> 16) as u16);
-        s.set_ram_word(word + 1, entry as u16);
-    }
-}
-
-fn put_sample(s: &mut Sircas, at: u16, bytes: &[i8]) {
-    for (offset, byte) in bytes.iter().enumerate() {
-        s.set_ram_byte(usize::from(at).wrapping_add(offset) & 0xFFFF, *byte as u8);
-    }
-}
-
-/// A voice playing `bytes` at `entry` (16.16), as instrument 0.
-fn voice(bytes: &[i8], entry: u32, shape: impl Fn(Instrument) -> Instrument) -> Sircas {
-    let mut s = model();
-    put_instrument(&mut s, 0, shape(Instrument::new(bytes.len() as u16)));
-    put_pitch_table(&mut s, SPIT, entry);
-    put_sample(&mut s, SAMPLE, bytes);
-    s
-}
-
-fn note(s: &mut Sircas, note: u16) {
-    s.reg_write(reg::ch(VOICE, reg::CH_COMMAND), 0x8000 | note);
-}
-
-fn frames(s: &mut Sircas, count: u64) {
-    let target = s.clk() + count * FRAME;
-    while s.clk() < target {
-        s.clock();
-    }
-}
-
-/// The output of a voice with an envelope at its peak, as the mixer makes it.
-fn heard(byte: i8) -> i16 {
-    let gain = (4095_i64 * 255) >> 8;
-    let sample = ((i64::from(byte) << 8) * gain) >> 12;
-    ((sample * 255) >> 8) as i16
-}
+use common::*;
+use sirc_umf::core::{reg, EnvPhase};
+use sirc_umf::Sircas;
 
 /// The output samples after the first one that is not silent, left channel only.
 fn played(s: &Sircas, count: usize) -> Vec<i16> {
@@ -190,17 +63,11 @@ fn contains(haystack: &[u32], needle: &[u32]) -> bool {
 fn a_voice_plays_the_byte_at_the_integer_position_with_no_interpolation_and_the_first_byte_is_byte_0(
 ) {
     let bytes = [10, 20, 30, 40, 50, 60, 70, 80];
-    let mut s = voice(&bytes, UNITY, Instrument::looping_none);
+    let mut s = voice(&bytes, UNITY, |i| i);
     note(&mut s, 0);
     frames(&mut s, 12);
     let expected: Vec<i16> = bytes.iter().map(|byte| heard(*byte)).collect();
     assert_eq!(played(&s, 8), expected);
-}
-
-impl Instrument {
-    fn looping_none(self) -> Self {
-        self
-    }
 }
 
 #[test]
@@ -652,4 +519,44 @@ fn a_command_with_an_invalid_note_is_ignored_and_replaces_nothing() {
     note(&mut s, 127);
     frames(&mut s, 4);
     assert_eq!(s.snapshot(VOICE).spi, 0x1000 + 3 * 0x111);
+}
+
+/// A model with a voice playing at 0x1000 and gliding, and a note to 0x2000 written at the clock
+/// `write`, or three periods on if there is none. The clock after which its step first moved.
+fn glide_moved(write: Option<u64>) -> u64 {
+    let mut s = voice(&[1; 64], 0x1000, |i| i.looping(0));
+    s.reg_write(reg::ch(VOICE, reg::CH_CONTROL), reg::CONTROL_PORTA_EN);
+    s.reg_write(reg::ch(VOICE, reg::CH_PORTA_RATE), 0x10);
+    note(&mut s, 0);
+    frames(&mut s, 200);
+    let at = write.unwrap_or(s.clk() + 3 * FRAME);
+    run_to(&mut s, at);
+    note(&mut s, 12);
+    while s.snapshot(VOICE).spi == 0x1000 {
+        s.clock();
+        assert!(s.clk() < at + 200 * FRAME, "the glide never moved");
+    }
+    s.clk()
+}
+
+#[test]
+fn a_glide_moves_at_the_first_envelope_update_after_its_load_whatever_the_clock() {
+    // Voice 0 updates every 64 periods. Find one update boundary, `b`, from a glide
+    let update = 64 * FRAME;
+    let b = glide_moved(None) - 1;
+    assert_eq!(b % FRAME, 0, "an update is at a period boundary");
+    let b = b + 6 * update;
+    // A note on the instrument the voice has loaded takes two reads, in the audio slots that
+    // come every 8 clocks from the write, and a glide is applied by the second. It is seen by the
+    // update at `b` if that slot is before it
+    for back in 1..=48 {
+        let write = b - back;
+        let applied = write.next_multiple_of(8) + 8;
+        let expected = if applied < b { b } else { b + update } + 1;
+        assert_eq!(
+            glide_moved(Some(write)),
+            expected,
+            "written {back} clocks before the update"
+        );
+    }
 }
