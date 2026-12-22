@@ -2,6 +2,8 @@
 //! instrument, pitch table and sample the manual describes, and ways to run it.
 #![allow(dead_code)]
 
+pub mod kit;
+
 use sirc_umf::core::{reg, Policy};
 use sirc_umf::{Sircas, CLKI_PER_FRAME};
 
