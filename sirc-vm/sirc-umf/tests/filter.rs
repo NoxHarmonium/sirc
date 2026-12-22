@@ -193,6 +193,8 @@ fn ringing(muted: bool) -> Vec<(i16, i16)> {
     if muted {
         assert!(s.captured.iter().rev().take(20).all(|f| *f == (0, 0)));
     }
+    // Not in the cycle that starts a period, whose write is taken a period later
+    run_for(&mut s, 1);
     s.reg_write(reg::CONFIG, 0x8000);
     frames(&mut s, 60);
     s.captured[s.captured.len() - 60..].to_vec()

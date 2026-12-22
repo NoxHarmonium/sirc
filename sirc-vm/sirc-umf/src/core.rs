@@ -660,10 +660,19 @@ impl Sircas {
 
     /// Run the boundary of the current cycle now if it starts a period and has not run.
     fn run_boundary_early(&mut self) {
-        if self.clk.is_multiple_of(u64::from(CLKI_PER_FRAME)) && !self.boundary_ran {
+        // The first period starts the device: nothing is in flight for a write to wait behind.
+        if self.clk > 0 && self.clk.is_multiple_of(u64::from(CLKI_PER_FRAME)) && !self.boundary_ran
+        {
             self.frame_boundary();
             self.boundary_ran = true;
         }
+    }
+
+    /// Rebuild the sample waiting to be sent from the mix it was made of, after an effect's share
+    /// of it has changed.
+    fn remix_latch(&mut self) {
+        let remix = |sum: i64| sat_i((sat_i(sum, 20) * self.latch_master) >> 8, 16) as i16;
+        self.out_latch = (remix(self.latch_raw.0), remix(self.latch_raw.1));
     }
 
     fn sfx_write(&mut self, e: usize, offset: u16, value: u16) {
@@ -674,12 +683,16 @@ impl Sircas {
             self.run_boundary_early();
         }
         let clk = self.clk;
+        if offset == reg::SFX_VOLUME_PAN {
+            // Used by the mix of the next period and heard in the second, as a voice's volume is
+            // (sirc-manuals#34). A write in the cycle that starts a period is made in that period.
+            self.run_boundary_early();
+            self.fx[e].volume = (value >> 8) as u8;
+            self.fx[e].pan = value as u8;
+            return;
+        }
         let fx = &mut self.fx[e];
         match offset {
-            reg::SFX_VOLUME_PAN => {
-                fx.volume = (value >> 8) as u8;
-                fx.pan = value as u8;
-            }
             reg::SFX_COMMAND => {
                 if value & reg::SFX_STOP != 0 {
                     // STOP wins over PLAY: the effect ends at the next output sample.
@@ -696,9 +709,7 @@ impl Sircas {
                         let (left, right) = std::mem::take(&mut self.latch_fx[e]);
                         self.latch_raw.0 -= left;
                         self.latch_raw.1 -= right;
-                        let remix =
-                            |sum: i64| sat_i((sat_i(sum, 20) * self.latch_master) >> 8, 16) as i16;
-                        self.out_latch = (remix(self.latch_raw.0), remix(self.latch_raw.1));
+                        self.remix_latch();
                     }
                 } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.step != 0 {
                     fx.pending = true;
@@ -715,7 +726,40 @@ impl Sircas {
         }
     }
 
+    /// Registers the device uses from the next sample period. A write in the cycle that starts a
+    /// period is made in that period, so the period's boundary runs before it.
+    fn taken_next_period(word: u16) -> bool {
+        matches!(
+            word,
+            reg::CONFIG
+                | reg::MASTER_VOL
+                | reg::VOICE_MUTE
+                | reg::FILTER_CONFIG
+                | reg::FILTER_CUTOFF
+                | reg::FILTER_RESONANCE
+                | reg::FILTER_VOL_PAN
+        ) || (0x0010..=0x006F).contains(&word)
+            && matches!(
+                (word - reg::CH_BASE) & 0xF,
+                reg::CH_VOLUME_PAN | reg::CH_MOD_ROUTE
+            )
+    }
+
     pub fn reg_write(&mut self, word: u16, value: u16) {
+        // `SEQ_EN` is taken at the next tick, which is at a boundary the write can precede; the
+        // other bits of `CONTROL` are taken with the period.
+        let control_bits_change = (0x0010..=0x006F).contains(&word)
+            && (word - reg::CH_BASE) & 0xF == reg::CH_CONTROL
+            && (self.chans[((word - reg::CH_BASE) >> 4) as usize].control ^ value) & 0x7000 != 0;
+        if control_bits_change {
+            // `SEQ_EN` is stored before the boundary runs, and the rest of the register after
+            let c = ((word - reg::CH_BASE) >> 4) as usize;
+            let ch = &mut self.chans[c];
+            ch.control = (ch.control & !reg::CONTROL_SEQ_EN) | (value & reg::CONTROL_SEQ_EN);
+        }
+        if Self::taken_next_period(word) || control_bits_change {
+            self.run_boundary_early();
+        }
         match word {
             reg::CONFIG => self.audio_en = value & 0x8000 != 0,
             reg::STATUSCLR => {
