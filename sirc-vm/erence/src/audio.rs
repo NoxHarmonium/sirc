@@ -130,12 +130,17 @@ fn next_sample(st: &mut Shared, step: f64) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let i = st.pos as usize;
-    if i + 1 >= st.frames.len() {
+    // The frame after the last one of a repeated range is the first one of it.
+    let next = match st.wrap {
+        Some((start, end)) if i + 1 >= end => start,
+        _ => i + 1,
+    };
+    if i >= st.frames.len() || next >= st.frames.len() {
         st.playing = false;
         return (0.0, 0.0);
     }
     let frac = (st.pos - i as f64) as f32;
-    let (a, b) = (st.frames[i], st.frames[i + 1]);
+    let (a, b) = (st.frames[i], st.frames[next]);
     let mix = |x: i16, y: i16| (f32::from(x) + (f32::from(y) - f32::from(x)) * frac) / 32768.0;
     let out = (mix(a.0, b.0), mix(a.1, b.1));
     st.pos += step;
@@ -187,6 +192,30 @@ mod tests {
         }
         assert!(st.playing);
         assert!((20.0..40.0).contains(&st.pos), "pos {}", st.pos);
+    }
+
+    #[test]
+    fn a_wrap_at_the_end_of_the_buffer_keeps_playing() {
+        let frames: Vec<(i16, i16)> = (0..100).map(|i| (i as i16 * 100, 0)).collect();
+        let mut st = Shared {
+            frames,
+            wrap: Some((20, 100)),
+            pos: 99.0,
+            playing: true,
+        };
+        // Half way from the last frame back to the start of the range.
+        st.pos = 99.5;
+        let (left, _) = next_sample(&mut st, 1.0);
+        assert!(
+            (left - (9900.0 + 2000.0) / 2.0 / 32768.0).abs() < 1e-6,
+            "{left}"
+        );
+        // A card that is faster than the chip, over many passes.
+        for _ in 0..1000 {
+            next_sample(&mut st, 0.6658);
+        }
+        assert!(st.playing);
+        assert!((20.0..100.0).contains(&st.pos), "pos {}", st.pos);
     }
 
     #[test]

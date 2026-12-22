@@ -32,7 +32,9 @@ F2 is the instrument editor: choose a generated waveform (sine, saw, square, tri
 file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. F3 holds the song settings: tick
 length, speed, master volume, the filter, and each channel's volume, pan, filter routing, portamento and modulation.
 
-Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-Q quits.
+Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-Q quits. With unsaved changes, Ctrl-O and Ctrl-Q need a
+second press. An imported sample is saved relative to the song when it is in the song's directory or below, and as an
+absolute path otherwise.
 
 Playback renders the song through the model first (about 35 times faster than real time), then plays the result, so
 there is a short pause before the sound starts and a looping song repeats from the loop row without a gap. Edits made

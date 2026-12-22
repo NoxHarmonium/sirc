@@ -89,7 +89,8 @@ pub struct App {
     pub status: String,
     pub status_err: bool,
     pub quit: bool,
-    quit_armed: bool,
+    /// The key that was refused because of unsaved changes, and goes ahead if pressed again.
+    armed: Option<char>,
     audio: Box<dyn Audio>,
     play: Option<PlayInfo>,
 }
@@ -130,6 +131,13 @@ fn piano_key(c: char) -> Option<i32> {
     })
 }
 
+/// `path` in full, with no `..` or links left in it if it exists, so that two can be compared.
+fn resolve(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn clamp_add(v: i64, delta: i64, lo: i64, hi: i64) -> i64 {
     (v + delta).clamp(lo, hi)
 }
@@ -157,7 +165,7 @@ impl App {
                 .into(),
             status_err: false,
             quit: false,
-            quit_armed: false,
+            armed: None,
             audio,
             play: None,
         }
@@ -175,7 +183,6 @@ impl App {
 
     fn touch(&mut self) {
         self.dirty = true;
-        self.quit_armed = false;
     }
 
     #[must_use]
@@ -327,9 +334,37 @@ impl App {
         self.prompt = Some(Prompt { kind, buf: initial });
     }
 
+    /// The song with its sample paths written for a file saved at `path`: relative to its
+    /// directory for samples under it, and absolute for the rest.
+    fn rebased(&self, path: &Path) -> Song {
+        let old = self.base_dir().unwrap_or_default();
+        // The directory is the same whether or not the file is there yet.
+        let dir_of = |p: &Path| {
+            let full = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+            full.parent().map(resolve)
+        };
+        let new = dir_of(path);
+        let moved = self.path.as_deref().and_then(dir_of) != new;
+        let mut song = self.song.clone();
+        for inst in &mut song.instruments {
+            if let Source::Sample { path: p, .. } = &mut inst.source {
+                // A relative path stays as it is written while the song stays where it is.
+                if Path::new(p.as_str()).is_relative() && !moved {
+                    continue;
+                }
+                let full = resolve(&old.join(p.as_str()));
+                let kept = new.as_ref().and_then(|d| full.strip_prefix(d).ok());
+                *p = kept.unwrap_or(&full).display().to_string();
+            }
+        }
+        song
+    }
+
     fn save_to(&mut self, path: &Path) {
-        match std::fs::write(path, self.song.to_text()) {
+        let song = self.rebased(path);
+        match std::fs::write(path, song.to_text()) {
             Ok(()) => {
+                self.song = song;
                 self.path = Some(path.to_path_buf());
                 self.dirty = false;
                 self.info(format!("Saved {}", path.display()));
@@ -378,7 +413,11 @@ impl App {
                     self.path = Some(path.to_path_buf());
                     self.dirty = false;
                     self.cur_row = 0;
+                    self.cur_inst = 0;
                     self.inst_sel = 0;
+                    // The new song may have fewer fields than the one that was open.
+                    self.inst_field = 0;
+                    self.song_field = 0;
                     if warnings.is_empty() {
                         self.info(format!("Opened {}", path.display()));
                     } else {
@@ -420,30 +459,22 @@ impl App {
         let name = Path::new(path)
             .file_stem()
             .map_or_else(|| "Sample".to_string(), |s| s.to_string_lossy().to_string());
-        // Keep paths relative to the song file when possible.
-        let stored = self
-            .base_dir()
-            .and_then(|b| Path::new(path).strip_prefix(b).ok().map(Path::to_path_buf))
-            .map_or_else(|| path.to_string(), |p| p.display().to_string());
         // A new instrument, or replace the sample of the selected one.
         let existing = self
             .song
             .instruments
             .get(self.inst_sel)
             .is_some_and(|i| matches!(i.source, Source::Sample { .. }));
-        let base = self.base_dir();
-        let load_from = if Path::new(path).is_absolute() || base.is_none() {
-            None
-        } else {
-            base.as_deref()
+        // A relative path is looked for from the working directory, then beside the song.
+        let typed = Path::new(path);
+        let full = match self.base_dir() {
+            Some(base) if typed.is_relative() && !typed.exists() => base.join(typed),
+            _ => typed.to_path_buf(),
         };
-        // Relative paths typed by the user resolve against the working directory first.
-        let attempt = Instrument::load_sample(&name, path, load_from, 39, 4);
+        let full = resolve(&full).display().to_string();
+        let attempt = Instrument::load_sample(&name, &full, None, 39, 4);
         match attempt {
-            Ok(mut inst) => {
-                if let Source::Sample { path: p, .. } = &mut inst.source {
-                    *p = stored;
-                }
+            Ok(inst) => {
                 if existing {
                     if let Some(slot) = self.song.instruments.get_mut(self.inst_sel) {
                         let name = slot.name.clone();
@@ -479,10 +510,12 @@ impl App {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Any other key in between takes the confirmation back.
+        let armed = self.armed.take();
         match (key.code, ctrl) {
             (KeyCode::Char('q'), true) => {
-                if self.dirty && !self.quit_armed {
-                    self.quit_armed = true;
+                if self.dirty && armed != Some('q') {
+                    self.armed = Some('q');
                     self.fail("Unsaved changes: press Ctrl-Q again to quit");
                 } else {
                     self.quit = true;
@@ -501,7 +534,12 @@ impl App {
                 return;
             }
             (KeyCode::Char('o'), true) => {
-                self.open_prompt(PromptKind::Open, String::new());
+                if self.dirty && armed != Some('o') {
+                    self.armed = Some('o');
+                    self.fail("Unsaved changes: press Ctrl-O again to open another song");
+                } else {
+                    self.open_prompt(PromptKind::Open, String::new());
+                }
                 return;
             }
             (KeyCode::Char('e'), true) => {
@@ -768,7 +806,10 @@ impl App {
         }
         let inst = c.inst.unwrap_or(inst_now);
         self.touch();
-        self.audition(usize::from(inst), note);
+        // A preview of the note would replace the song that is playing.
+        if self.play.is_none() || !self.playing() {
+            self.audition(usize::from(inst), note);
+        }
         self.move_row(1);
     }
 
@@ -827,13 +868,14 @@ impl App {
         let fields = self.instrument_fields().len();
         match key.code {
             KeyCode::PageUp => self.inst_sel = self.inst_sel.saturating_sub(1),
-            KeyCode::PageDown => self.inst_sel = (self.inst_sel + 1).min(n - 1),
+            KeyCode::PageDown => self.inst_sel = (self.inst_sel + 1).min(n.saturating_sub(1)),
             KeyCode::Up => self.inst_field = self.inst_field.saturating_sub(1),
-            KeyCode::Down => self.inst_field = (self.inst_field + 1).min(fields - 1),
+            KeyCode::Down => self.inst_field = (self.inst_field + 1).min(fields.saturating_sub(1)),
             KeyCode::Left => self.adjust_instrument(-1, key.modifiers),
             KeyCode::Right => self.adjust_instrument(1, key.modifiers),
             KeyCode::Enter => {
-                let label = self.instrument_fields()[self.inst_field].0;
+                let fields = self.instrument_fields();
+                let label = fields.get(self.inst_field).map_or("", |f| f.0);
                 match label {
                     "Name" => {
                         let name = self.song.instruments[self.inst_sel].name.clone();
@@ -854,7 +896,7 @@ impl App {
                 }
             }
             KeyCode::Char('c') => {
-                if n < MAX_INSTRUMENTS {
+                if (1..MAX_INSTRUMENTS).contains(&n) {
                     let mut copy = self.song.instruments[self.inst_sel].clone();
                     copy.name.push_str(" copy");
                     self.song.instruments.push(copy);
@@ -1411,6 +1453,141 @@ mod tests {
         a.handle_key(key(KeyCode::Enter));
         a.handle_key(key(KeyCode::Esc));
         assert!(a.prompt.is_none());
+    }
+
+    /// An audio back end that says it is playing, and counts what it is given.
+    struct Playing(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl Audio for Playing {
+        fn play(&mut self, _frames: Vec<(i16, i16)>, _wrap: Option<(usize, usize)>) {
+            self.0.set(self.0.get() + 1);
+        }
+        fn stop(&mut self) {}
+        fn position(&self) -> Option<usize> {
+            (self.0.get() > 0).then_some(0)
+        }
+    }
+
+    #[test]
+    fn entering_a_note_does_not_interrupt_the_song() {
+        let plays = std::rc::Rc::default();
+        let mut a = app();
+        a.audio = Box::new(Playing(std::rc::Rc::clone(&plays)));
+        // With nothing playing, or only an earlier preview, each note is heard.
+        type_keys(&mut a, "zx");
+        assert_eq!(plays.get(), 2);
+        a.handle_key(key(KeyCode::F(5)));
+        type_keys(&mut a, "cv");
+        assert_eq!(plays.get(), 3);
+    }
+
+    #[test]
+    fn opening_over_unsaved_changes_needs_a_second_press() {
+        let mut a = app();
+        type_keys(&mut a, "z");
+        a.handle_key(ctrl('o'));
+        assert!(a.prompt.is_none());
+        a.handle_key(key(KeyCode::Down));
+        a.handle_key(ctrl('o'));
+        assert!(
+            a.prompt.is_none(),
+            "another key takes the confirmation back"
+        );
+        a.handle_key(ctrl('o'));
+        assert!(a.prompt.is_some());
+    }
+
+    /// An empty directory for one test.
+    fn empty_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("erence-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `path` written from the working directory.
+    fn from_here(path: &Path) -> String {
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let down = path.strip_prefix("/").unwrap_or(path);
+        format!("{}{}", "../".repeat(up), down.display())
+    }
+
+    fn sample_path(song: &Song) -> &str {
+        match &song.instruments.last().unwrap().source {
+            Source::Sample { path, .. } => path,
+            Source::Wave { .. } => panic!("expected a sample"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imported_samples_are_found_again_wherever_the_song_is_saved() {
+        let dir = empty_dir("paths");
+        let songs = dir.join("songs");
+        std::fs::create_dir_all(&songs).unwrap();
+        let wav = songs.join("kick.wav");
+        sirc_umf::wav::write_wav(&wav, &[(1000, 1000); 64], 8000).unwrap();
+        let reopen = |file: &Path| {
+            let text = std::fs::read_to_string(file).unwrap();
+            let (song, warnings) = Song::from_text(&text, file.parent()).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+            song
+        };
+
+        // Typed from the working directory, into a song that already has a directory.
+        let mut a = app();
+        a.path = Some(songs.join("song.erence"));
+        a.import_sample(&from_here(&wav));
+        assert!(!a.status_err, "{}", a.status);
+        a.save_to(&songs.join("song.erence"));
+        assert_eq!(sample_path(&reopen(&songs.join("song.erence"))), "kick.wav");
+
+        // Saved somewhere else afterwards.
+        let elsewhere = dir.join("other.erence");
+        a.save_to(&elsewhere);
+        assert_eq!(sample_path(&reopen(&elsewhere)), "songs/kick.wav");
+        a.save_to(&empty_dir("away").join("away.erence"));
+        assert!(Path::new(sample_path(&a.song)).is_absolute());
+
+        // Into a song with no file yet.
+        let mut a = app();
+        a.import_sample(&from_here(&wav));
+        a.save_to(&elsewhere);
+        assert_eq!(sample_path(&reopen(&elsewhere)), "songs/kick.wav");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opening_a_song_leaves_no_field_that_it_does_not_have() {
+        let dir = empty_dir("fields");
+        let file = dir.join("wave.erence");
+        let mut a = app();
+        a.save_to(&file);
+        a.tab = Tab::Instruments;
+        a.inst_field = 30;
+        a.song_field = 200;
+        a.cur_inst = 9;
+        a.open_song(&file);
+        assert_eq!((a.inst_field, a.song_field, a.cur_inst), (0, 0, 0));
+        a.handle_key(key(KeyCode::Enter));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_instrument_tab_copes_with_a_song_that_has_none() {
+        let mut a = app();
+        a.song.instruments.clear();
+        a.tab = Tab::Instruments;
+        for k in [
+            KeyCode::PageDown,
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Right,
+        ] {
+            a.handle_key(key(k));
+        }
+        type_keys(&mut a, "cx");
+        assert!(a.song.instruments.is_empty());
     }
 
     #[test]
