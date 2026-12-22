@@ -15,6 +15,7 @@ device_debug = { path = "../device-debug" }
 device_ram = { path = "../device-ram" }
 device_terminal = { path = "../device-terminal" }
 device_video = { path = "../device-video", optional = true }
+frontend = { path = "../frontend" }
 frontend_window = { path = "../frontend-window", optional = true }
 log = "0.4.21"
 peripheral_bus = { path = "../peripheral-bus" }

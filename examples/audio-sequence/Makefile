@@ -2,7 +2,7 @@
 
 NAME=audio-sequence
 include ../common/sircle.mk
-RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma --register-dump-file ./audio-sequence.register-dump
+RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma --audio-wav ./audio-sequence.wav --register-dump-file ./audio-sequence.register-dump
 
 all: audio-sequence.bin
 
@@ -14,9 +14,10 @@ debug: audio-sequence.bin rom.bin
 
 check: run
 	diff -u ./audio-sequence.register-dump ./audio-sequence.register-dump-expected
+	cmp ./audio-sequence.wav ./audio-sequence.wav-expected
 
 clean:
-	rm -f audio-sequence.bin audio-sequence.o boot.o rom.o rom.bin audio-sequence.register-dump audio-sequence.bin.dbg
+	rm -f audio-sequence.bin audio-sequence.o boot.o rom.o rom.bin audio-sequence.register-dump audio-sequence.wav audio-sequence.bin.dbg
 
 clean_all: clean
 	cargo clean ${CARGO_ARGS}

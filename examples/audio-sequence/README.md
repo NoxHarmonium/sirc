@@ -15,3 +15,6 @@ happened; the expected values are explained at the top of `audio-sequence.sasm`.
 
 Run it with `make check`. It needs `--enable-audio` and the DMA coprocessor (`--optional-coprocessors dma`), which the
 Makefile passes.
+
+The run also captures the chip's output with `--audio-wav`, and `make check` compares it byte for byte with
+`audio-sequence.wav-expected`: 119 sample periods at 31,960 Hz, the note in the middle.
