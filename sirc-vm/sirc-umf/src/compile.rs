@@ -476,12 +476,14 @@ fn clock_until(s: &mut Sircas, frames: u64) {
 /// Export an image as SIRC assembly data that a program links and copies into the device.
 ///
 /// The output has two blobs of 16-bit words, written with `.DQ` so each slot holds two
-/// consecutive words:
+/// consecutive words, and a third, one-word table:
 ///
 /// * `:erence_image`: a word count `n`, then the `n` words of audio memory to copy to the
 ///   device window from offset `0x8000`.
 /// * `:erence_regs`: a count `n`, then `n` pairs of (register offset, value) to write to the
 ///   device in order.
+/// * `:erence_done_mask`: the `SEQ_DONE` bits that are set when the song has played to its end:
+///   one for each channel that has a sequence. It is 0 if the song loops, which never ends.
 #[must_use]
 pub fn export_asm(song: &Song, image: &Image) -> String {
     let mut s = String::new();
@@ -508,7 +510,27 @@ pub fn export_asm(song: &Song, image: &Image) -> String {
     let _ = writeln!(s, ";\n;; Register setup: (offset, value) pairs, in order");
     let _ = writeln!(s, ":erence_regs");
     dq_table(&mut s, image.regs.len() as u16, &flat);
+    let _ = writeln!(
+        s,
+        ";\n;; SEQ_DONE bits set once the song has played to its end (0: it loops and never ends)"
+    );
+    let _ = writeln!(s, ":erence_done_mask");
+    let _ = writeln!(s, ".DQ #0x{:04X}0000", done_mask(song, image));
     s
+}
+
+/// The `SEQ_DONE` bits of the channels with a sequence, or 0 for a song that loops.
+#[must_use]
+pub fn done_mask(song: &Song, image: &Image) -> u16 {
+    if song.loop_row.is_some() {
+        return 0;
+    }
+    image
+        .seq_pc
+        .iter()
+        .enumerate()
+        .filter(|(_, pc)| pc.is_some())
+        .fold(0, |mask, (c, _)| mask | 1 << c)
 }
 
 fn dq_table(s: &mut String, count: u16, words: &[u16]) {
@@ -825,5 +847,20 @@ mod tests {
         assert_eq!(usize::from(regs_table[0]), img.regs.len());
         assert_eq!(regs_table[1], img.regs[0].0);
         assert_eq!(regs_table[2], img.regs[0].1);
+    }
+
+    #[test]
+    fn the_done_mask_names_the_channels_with_a_sequence_and_is_zero_for_a_loop() {
+        let mut s = small_song();
+        s.rows[0][0] = note(39);
+        s.rows[0][2] = note(41);
+        s.loop_row = None;
+        let img = compile(&s, [false; CHANNELS]).unwrap();
+        assert_eq!(done_mask(&s, &img), 0b101);
+        let asm = export_asm(&s, &img);
+        assert!(asm.contains(":erence_done_mask\n.DQ #0x00050000"), "{asm}");
+        s.loop_row = Some(0);
+        let img = compile(&s, [false; CHANNELS]).unwrap();
+        assert_eq!(done_mask(&s, &img), 0);
     }
 }

@@ -1,0 +1,122 @@
+; Plays a song exported by ERENCE on SIRCAS.
+;
+; The exported data (erence_image, erence_regs and erence_done_mask) is linked in from demo.sasm, which
+; the Makefile makes from demo.erence with `erence --export`. The loader copies the audio memory image
+; into the chip's window, makes the register writes (the last of them start the sequencers), waits
+; until every sequence has run to its END, lets the last notes ring out and asks the VM to exit.
+;
+; Run it with --enable-audio, and --audio-wav to capture what the chip plays.
+
+; The system's segments: SIRCAS (region 4), the debug device and working memory
+.EQU $AUDIO_SEGMENT                 #0x0080
+.EQU $DEBUG_SEGMENT                 #0x00E1
+.EQU $DEBUG_EXIT                    #0x0007
+.EQU $STACK_SEGMENT                 #0x0000
+
+; Word offsets in the chip: SEQ_DONE, and the start of the memory window
+.EQU $SEQ_DONE                      #0x0004
+.EQU $WINDOW                        #0x8000
+
+; The tail after the last sequence ends is 0x15 times 0xFFFF counts of a two-instruction loop
+.EQU $TAIL_OUTER                    #0x0015
+
+; The reset vector points at the shared start-up code (common/boot.sasm), which copies this table of
+; vectors into working memory and jumps to main
+.ORG 0x0000
+.DQ @boot
+
+.ORG 0x0200
+:main
+; The stack works backwards from the end of working memory
+MOVI sh, $STACK_SEGMENT
+MOVI sl, #0xFFFF
+
+BRSR @erence_load
+
+; The chip is playing. Wait until every channel that has a sequence has reached its END. The mask
+; is zero for a song that loops: this program is for a song that ends.
+MOVI r2, @erence_done_mask.l
+MOVI r3, @erence_done_mask.u
+MOVR ah, r3
+MOVI al, #0
+LOAD r2, (r2, a)
+:wait_for_end
+MOVI ah, $AUDIO_SEGMENT
+MOVI al, $SEQ_DONE
+LOAD r1, (a)
+ANDR r1, r2
+CMPR r1, r2
+BRAN|!= @wait_for_end
+
+; Let the last releases ring out
+MOVI r2, $TAIL_OUTER
+:tail_outer
+MOVI r1, #0xFFFF
+:tail_inner
+SUBI r1, #1
+BRAN|!= @tail_inner
+SUBI r2, #1
+BRAN|!= @tail_outer
+
+; Ask the VM to exit through the debug device
+MOVI ah, $DEBUG_SEGMENT
+MOVI al, $DEBUG_EXIT
+MOVI r7, #1
+STOR (a), r7
+
+;; erence_load: copy the audio memory image into the chip's window, then make the register writes
+;; in order. Uses r1-r6, a and l. Returns with RETS.
+;;
+;; The source is read through `a` (the cartridge segment, indexed by r1) and written through `l`
+;; (the chip's segment). An index register is signed, so the window, which starts at 0x8000, is
+;; reached as l = 0x8000 with an index from 0, and the registers as l = 0.
+:erence_load
+STOR -(s), lh
+STOR -(s), ll
+
+; The source tables are consecutive 16-bit words: a count, then the data.
+MOVI r1, @erence_image.l
+MOVI r2, @erence_image.u
+MOVI al, #0
+MOVR ah, r2
+LOAD r5, (r1, a)
+ADDI r1, #1
+MOVI lh, $AUDIO_SEGMENT
+MOVI ll, $WINDOW
+MOVI r3, #0
+CMPI r5, #0
+BRAN|== @image_done
+
+:image_loop
+LOAD r6, (r1, a)
+STOR (r3, l), r6
+ADDI r1, #1
+ADDI r3, #1
+SUBI r5, #1
+BRAN|!= @image_loop
+
+:image_done
+MOVI r1, @erence_regs.l
+MOVI r2, @erence_regs.u
+MOVI al, #0
+MOVR ah, r2
+LOAD r5, (r1, a)
+ADDI r1, #1
+MOVI ll, #0
+CMPI r5, #0
+BRAN|== @regs_done
+
+:regs_loop
+; (offset, value) pairs
+LOAD r3, (r1, a)
+ADDI r1, #1
+LOAD r6, (r1, a)
+ADDI r1, #1
+STOR (r3, l), r6
+SUBI r5, #1
+BRAN|!= @regs_loop
+
+:regs_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
