@@ -194,6 +194,8 @@ struct FetchRegisters {
     disabled: [bool; 4],
     /// `MODE`, sampled at the first cycle of the line.
     mode: u8,
+    /// `BRT`, sampled with the scroll (114 cycles into the line).
+    brightness: u8,
     /// The word of 2-bit tile data last read for each background, with the plane position it covers
     /// (eight pixels) and the tilemap entry it was read for: the second group of four pixels in a word
     /// reuses it instead of reading it again (SIRCADA manual, Mode 1: Fetch Schedule).
@@ -242,6 +244,9 @@ pub struct VideoDevice {
     quit_requested: bool,
     /// An access to video memory that has been taken and is waiting for its second cycle.
     vram_access: Option<VramAccess>,
+    /// How many reads the renderer has made, for tests of when it reads.
+    #[cfg(test)]
+    vram_reads: std::cell::Cell<u32>,
     /// `GD` as it was at the first cycle of the line: a change to `CONFIG` takes effect at the start of
     /// the next line (SIRCADA manual, Base Configuration Register).
     graphics_disable_at_line_start: u8,
@@ -426,6 +431,19 @@ fn shade_colour(colour: PpuPixel, shade: i8) -> PpuPixel {
     }
 }
 
+/// Scales each channel by `(brightness + 1) / 16`, rounding down, so 15 leaves the colour as it is. It
+/// is the last step, after the palette and the shading (SIRCADA manual, Base Configuration Register:
+/// Brightness; the order and the rounding are proposed there, in sirc-manuals).
+fn scale_brightness(colour: PpuPixel, brightness: u8) -> PpuPixel {
+    let scale = |channel: u8| {
+        u8::try_from(u16::from(channel) * (u16::from(brightness) + 1) / 16).unwrap_or(u8::MAX)
+    };
+    colour
+        .with_r(scale(colour.r()))
+        .with_g(scale(colour.g()))
+        .with_b(scale(colour.b()))
+}
+
 /// A video device that draws nowhere. For benchmarks and tests that need the chip on the bus
 /// without opening a window.
 #[must_use]
@@ -480,6 +498,8 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         region,
         quit_requested: false,
         vram_access: None,
+        #[cfg(test)]
+        vram_reads: std::cell::Cell::new(0),
         graphics_disable_at_line_start: 1,
         buffer: vec![0; total_pixels as usize],
         frontend,
@@ -936,6 +956,7 @@ impl VideoDevice {
             config.s3_disable() == 1,
         ];
         self.sprites.shadows = config.sprite_shadow_enable() == 1;
+        self.vram_fetch_register.brightness = config.screen_brightness();
     }
 
     /// The back porch of a line: the first two groups are fetched, with the scroll sampled earlier in
@@ -1002,6 +1023,11 @@ impl VideoDevice {
             unit.cursor = (0, 0);
             unit.fetch_active = !blank;
             unit.buffer.clear();
+        }
+        // A fetch that was under way when the picture was turned off stops at the line boundary, where `GD`
+        // takes effect, so the CPU has video memory to itself from then on
+        if blank {
+            self.sprites.fetch_active = false;
         }
         if self.sprites.fetch_active {
             self.fetch_sprite_word();
@@ -1085,6 +1111,8 @@ impl VideoDevice {
     /// start of video memory gives zero: the renderer does not read the registers, the palette or the
     /// sprite table, and does not alias into video memory (SIRCADA manual, Memory Map).
     fn fetch_vram(&self, address: u16) -> u16 {
+        #[cfg(test)]
+        self.vram_reads.set(self.vram_reads.get() + 1);
         u32::from(address)
             .checked_sub(VRAM_OFFSET)
             .map_or(0, |offset| self.vram[offset as usize])
@@ -1206,8 +1234,12 @@ impl Device for VideoDevice {
         if self.line_clock == SCROLL_SAMPLE_CLOCK {
             self.sample_scroll();
         }
-        self.status_back_porch_slot();
-        self.iso_back_porch_slot();
+        // With the picture off (`GD`) the device makes no reads, so it fetches nothing for the line
+        let blank = self.graphics_disable_at_line_start == 1;
+        if !blank {
+            self.status_back_porch_slot();
+            self.iso_back_porch_slot();
+        }
         // https://wiki.superfamicom.org/timing#detailed-renderer-timing-200
         // 1. In front porch, load data for 32 sprites
         // 2. Read BG data on the fly
@@ -1267,7 +1299,7 @@ impl Device for VideoDevice {
             }
             RenderStateMachine::FetchTilemapEntry(background) => {
                 let index = background.index();
-                if background == Backgrounds::Bg1 {
+                if !blank && background == Backgrounds::Bg1 {
                     if group == 0 {
                         // The back porch: fetch the first two groups
                         self.start_line_fetch();
@@ -1287,6 +1319,7 @@ impl Device for VideoDevice {
                 }
                 // Two groups ahead of the one being drawn: the window keeps this and the group before
                 match self.vram_fetch_register.mode {
+                    _ if blank => {}
                     1 => self.iso_slot(index, group + 2),
                     2 => self.mode_3_slot(index, group + 2),
                     _ => self.orthogonal_entry(index, group + 2),
@@ -1301,6 +1334,7 @@ impl Device for VideoDevice {
             RenderStateMachine::FetchTile(background) => {
                 let index = background.index();
                 match self.vram_fetch_register.mode {
+                    _ if blank => {}
                     1 => self.iso_slot(4 + index, group + 2),
                     2 => self.mode_3_slot(4 + index, group + 2),
                     _ => self.orthogonal_word(index, group + 2),
@@ -1339,13 +1373,17 @@ impl Device for VideoDevice {
             let y = self.line * WIDTH_PIXELS;
 
             // Line 0 is always black, whatever the registers hold (SIRCADA manual, Timing, The First
-            // Line). The manual's sprite work for line 1 happens in it, which is not drawn yet.
-            self.buffer[(x + y) as usize] = if self.line == 0 {
+            // Line), and so is a line drawn with the picture off (`GD`). Brightness scales the colour last.
+            self.buffer[(x + y) as usize] = if self.line == 0 || blank {
                 BLACK
             } else {
                 let (entry, shade) =
                     self.pixel_mux_buffer_register[(x % PIXEL_BUFFER_SIZE) as usize];
-                ppu_colour_to_rgb(shade_colour(self.palette[usize::from(entry)], shade))
+                let shaded = shade_colour(self.palette[usize::from(entry)], shade);
+                ppu_colour_to_rgb(scale_brightness(
+                    shaded,
+                    self.vram_fetch_register.brightness,
+                ))
             };
         }
 
@@ -3137,6 +3175,164 @@ mod tests {
         assert_eq!(row, expected);
     }
 
+    /// A device showing only the backdrop, palette entry 0, as the colour 31, 20, 7, with `config` written.
+    fn backdrop_device(config: u16) -> VideoDevice {
+        let mut device = new_headless_video_device(Region::Ntsc);
+        device.write_address(
+            0x6000,
+            PpuPixel::new().with_r(31).with_g(20).with_b(7).into(),
+        );
+        device.write_address(0x0000, config);
+        device
+    }
+
+    /// Every layer switched off, the picture on, and brightness `brt`.
+    fn backdrop_config(brt: u16) -> u16 {
+        0x7F00 | 0x0800 | brt << 3
+    }
+
+    #[test]
+    fn brightness_multiplies_each_channel_by_brt_plus_1_over_16_rounding_down() {
+        for brt in 0..16u8 {
+            let mut device = backdrop_device(backdrop_config(u16::from(brt)));
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            let scale =
+                |channel: u8| u8::try_from(u16::from(channel) * (u16::from(brt) + 1) / 16).unwrap();
+            let expected = ppu_colour_to_rgb(
+                PpuPixel::new()
+                    .with_r(scale(31))
+                    .with_g(scale(20))
+                    .with_b(scale(7)),
+            );
+            assert_eq!(drawn_pixel(&device, 100, 5), expected, "BRT {brt}");
+        }
+        // Full brightness leaves the colour alone, and 0 is nearly black but not black
+        let full = ppu_colour_to_rgb(PpuPixel::new().with_r(31).with_g(20).with_b(7));
+        let mut device = backdrop_device(backdrop_config(15));
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        assert_eq!(drawn_pixel(&device, 0, 100), full);
+        let mut device = backdrop_device(backdrop_config(0));
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        assert_ne!(drawn_pixel(&device, 0, 100), 0);
+    }
+
+    #[test]
+    fn brightness_is_sampled_at_clock_228_like_the_scroll() {
+        // A write is made before the poll at cycle `written_at` of line 5. The sample is taken at the poll
+        // at cycle 114, so a write before it is seen by that line and one after it by the next.
+        for (written_at, line_5, line_6) in [(114, 7u8, 7u8), (115, 15, 7)] {
+            let mut device = backdrop_device(backdrop_config(15));
+            step_n(&mut device, 5 * 682 + written_at);
+            device.write_address(0x0000, backdrop_config(7));
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            let seen = |brt: u8| {
+                let scale = |channel: u8| {
+                    u8::try_from(u16::from(channel) * (u16::from(brt) + 1) / 16).unwrap()
+                };
+                ppu_colour_to_rgb(
+                    PpuPixel::new()
+                        .with_r(scale(31))
+                        .with_g(scale(20))
+                        .with_b(scale(7)),
+                )
+            };
+            assert_eq!(
+                drawn_pixel(&device, 40, 5),
+                seen(line_5),
+                "written at {written_at}"
+            );
+            assert_eq!(
+                drawn_pixel(&device, 40, 6),
+                seen(line_6),
+                "written at {written_at}"
+            );
+        }
+    }
+
+    #[test]
+    fn brightness_is_applied_after_shading() {
+        // Palette entry 5 is 6 in each channel. Lightened (the H bit) it is 6 + 12 = 18, and at BRT 7 that
+        // is 18 * 8 / 16 = 9. Scaled first it would be 3, and then lightened 3 + 14 = 17.
+        let mut device = shaded_ground(0x4000);
+        // Mode 2, brightness 7, background 1 only
+        device.write_address(0x0000, 0x3F01 | 7 << 3);
+        step_n(&mut device, Region::Ntsc.cycles_per_frame());
+        let expected = ppu_colour_to_rgb(PpuPixel::new().with_r(9).with_g(9).with_b(9));
+        assert_eq!(drawn_pixel(&device, 20, 20), expected);
+    }
+
+    #[test]
+    fn a_line_drawn_with_gd_set_is_black_at_any_brightness_and_gd_is_sampled_at_the_start_of_the_line(
+    ) {
+        // GD is set by a write in the middle of line 10: line 10 is still drawn, line 11 is black
+        let mut device = backdrop_device(backdrop_config(15));
+        step_n(&mut device, 10 * 682 + 300);
+        device.write_address(0x0000, backdrop_config(15) | 0x8000);
+        step_n(
+            &mut device,
+            Region::Ntsc.cycles_per_frame() - (10 * 682 + 300),
+        );
+        assert_ne!(drawn_pixel(&device, 30, 10), 0, "line 10");
+        for x in [0, 30, 255] {
+            assert_eq!(drawn_pixel(&device, x, 11), 0, "line 11, column {x}");
+            assert_eq!(drawn_pixel(&device, x, 100), 0, "line 100, column {x}");
+        }
+        // And cleared in the middle of line 10 it is drawn from line 11
+        let mut device = backdrop_device(backdrop_config(15) | 0x8000);
+        step_n(&mut device, 10 * 682 + 300);
+        device.write_address(0x0000, backdrop_config(15));
+        step_n(
+            &mut device,
+            Region::Ntsc.cycles_per_frame() - (10 * 682 + 300),
+        );
+        assert_eq!(drawn_pixel(&device, 30, 10), 0, "line 10");
+        assert_ne!(drawn_pixel(&device, 30, 11), 0, "line 11");
+        assert_ne!(drawn_pixel(&device, 30, 200), 0, "line 200");
+    }
+
+    #[test]
+    fn with_the_picture_off_the_renderer_makes_no_reads_in_any_mode() {
+        for (config, name) in [
+            (0x0F78u16, "Mode 1"),
+            (MODE_2, "Mode 2"),
+            (MODE_3, "Mode 3"),
+        ] {
+            let mut device = mode_3_device([(0, 0); 3], [false; 3], config | 0x8000);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            assert_eq!(device.vram_reads.get(), 0, "{name}, picture off");
+            // The same device with the picture on does read
+            device.write_address(0x0000, config);
+            step_n(&mut device, Region::Ntsc.cycles_per_frame());
+            assert!(device.vram_reads.get() > 10_000, "{name}, picture on");
+        }
+    }
+
+    #[test]
+    fn a_picture_turned_on_part_way_down_the_frame_is_drawn_whole_from_its_first_line() {
+        // GD is cleared in line 49, so line 50 is the first drawn: its first pixels are right, which
+        // they could not be if the prefetch of its first groups had been skipped
+        let mut device = mode_3_device([(3, 5), (1, 2), (7, 9)], [false; 3], MODE_3 | 0x8000);
+        step_n(&mut device, 49 * 682 + 300);
+        device.write_address(0x0000, MODE_3);
+        step_n(
+            &mut device,
+            Region::Ntsc.cycles_per_frame() - (49 * 682 + 300),
+        );
+        assert!(
+            (0..256).all(|x| drawn_pixel(&device, x, 49) == 0),
+            "line 49 is black"
+        );
+        for y in [50, 51, 120] {
+            for x in 0..i32::from(WIDTH_PIXELS) {
+                assert_eq!(
+                    drawn_pixel(&device, x, y),
+                    mode_3_expected([(3, 5), (1, 2), (7, 9)], [false; 3], x, y),
+                    "pixel ({x}, {y})"
+                );
+            }
+        }
+    }
+
     #[test]
     fn mode_3_does_not_draw_background_4_and_the_disables_work_on_each_layer() {
         let scrolls = [(2, 2), (3, 3), (4, 4)];
@@ -3848,13 +4044,46 @@ mod tests {
         }
         sprites.draw(0x8078);
         assert_eq!(sprites.device.read_address(0x0019) & 0x20, 0, "SOV");
-        // The backgrounds draw nothing here, so the picture is the backdrop with no sprite on it
+        // The picture is off, so every line is black: no sprite, and not even the backdrop
         for line in [1, 50, 100, 101, 223] {
-            assert_eq!(sprites.extent(line), None, "line {line}");
+            assert!(
+                (0..256).all(|column| sprites.pixel(column, line) == 0),
+                "line {line}"
+            );
         }
         // Turning the picture on shows them from the next line
         sprites.draw(GD_CLEAR);
         assert_eq!(sprites.extent(100), Some((0, 224)));
+    }
+
+    #[test]
+    fn a_sprite_fetch_under_way_stops_at_the_boundary_where_gd_takes_effect() {
+        // 32 sprites of 8 by 8 on line 100: their 64 words are fetched from the end of line 99, which
+        // takes longer than the horizontal blanking interval, so some are still to read at line 100
+        let reads_in_line_100 = |set_gd_in_line_99: bool| {
+            let mut sprites = Sprites::new();
+            for index in 0..32 {
+                sprites.put(index, 0, 0, 0, u16::try_from(index).unwrap() * 7, 100, 1);
+            }
+            sprites.device.write_address(0x0000, GD_CLEAR);
+            step_n(&mut sprites.device, 99 * CYCLES_PER_LINE + 300);
+            if set_gd_in_line_99 {
+                sprites.device.write_address(0x0000, GD_CLEAR | 0x8000);
+            }
+            step_n(&mut sprites.device, CYCLES_PER_LINE - 300);
+            sprites.device.vram_reads.set(0);
+            step_n(&mut sprites.device, 60);
+            sprites.device.vram_reads.get()
+        };
+        assert!(
+            reads_in_line_100(false) > 0,
+            "the fetch runs on with the picture on"
+        );
+        assert_eq!(
+            reads_in_line_100(true),
+            0,
+            "and stops where GD takes effect"
+        );
     }
 
     #[test]
@@ -4232,6 +4461,8 @@ mod tests {
         for config in &mut device.ppu_registers.palette_config[..3] {
             *config = PaletteRegister::new().with_palette_size(PaletteSize::Sixteen);
         }
+        // Mode 1 with the picture on: it is off at reset
+        device.write_address(0x0000, 0x0078);
         // The device writes the picture into a buffer as it goes, so poll one whole frame
         for _ in 0..Region::Ntsc.cycles_per_frame() {
             let _ = step(&mut device);
@@ -4254,6 +4485,8 @@ mod tests {
     #[test]
     fn test_video_line_timing() {
         let mut video_device = new_headless_video_device(Region::Ntsc);
+        // Mode 1 with the picture on: it is off at reset
+        video_device.write_address(0x0000, 0x0078);
 
         copy_palettes_to_vram(&mut video_device);
         copy_tiles_to_vram(&mut video_device);
