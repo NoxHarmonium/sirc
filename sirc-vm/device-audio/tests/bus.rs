@@ -521,3 +521,55 @@ fn a_voice_is_programmed_and_played_with_nothing_but_bus_accesses() {
     assert_eq!(heard, [one_cycle, one_cycle].concat(), "the sample loops");
     assert_eq!(access(&mut device, reg::ch(0, reg::CH_INSTR), false, 0), 0);
 }
+
+#[test]
+fn the_cpu_reads_effect_active_as_0_in_the_first_clock_of_the_period_the_last_sample_is_sent() {
+    let mut device = new_audio_device(Policy {
+        capture: true,
+        ..Policy::default()
+    });
+    let sfx = |offset: u16| reg::sfx(0, offset);
+    // Five bytes of sample at byte 0x0600, played at 1.0 with the output on
+    for (word, value) in [0x1111_u16, 0x2222, 0x3333].into_iter().enumerate() {
+        access(&mut device, RAM_WINDOW + 0x300 + word as u16, true, value);
+    }
+    access(&mut device, reg::CONFIG, true, 0x8000);
+    access(&mut device, sfx(reg::SFX_SAMPLE_START), true, 0x0600);
+    access(&mut device, sfx(reg::SFX_SAMPLE_LENGTH), true, 5);
+    access(&mut device, sfx(reg::SFX_STEP_HI), true, 1);
+    access(&mut device, sfx(reg::SFX_VOLUME_PAN), true, 0xFF00);
+    // Idle until part way through a period, then write PLAY
+    while device.core.clk() % 336 != 100 {
+        let _ = device.poll(BusAssertions::default(), false);
+    }
+    let written = device.core.clk();
+    let period = written / 336;
+    access(&mut device, sfx(reg::SFX_COMMAND), true, reg::SFX_PLAY);
+    // Back to back reads of the status, one in every cycle, as the CPU can make
+    let mut seen = Vec::new();
+    while device.core.clk() < 30 * 336 {
+        let cycle = device.core.clk();
+        let request = BusAssertions {
+            address: BASE + u32::from(sfx(reg::SFX_STATUS)),
+            op: BusOperation::Read,
+            bus_access_strobe: true,
+            ..BusAssertions::default()
+        };
+        let response = device.poll(request, true);
+        assert!(response.bus_acknowledge);
+        seen.push((cycle, response.data));
+    }
+    let last_period = period + 3 + 4;
+    let first_zero = seen
+        .iter()
+        .find(|s| s.0 > written + 1 && s.1 == 0)
+        .unwrap()
+        .0;
+    assert_eq!(first_zero, last_period * 336);
+    let around: Vec<u16> = seen
+        .iter()
+        .filter(|s| (last_period * 336 - 1..=last_period * 336 + 1).contains(&s.0))
+        .map(|s| s.1)
+        .collect();
+    assert_eq!(around, [reg::SFX_ACTIVE, 0, 0]);
+}

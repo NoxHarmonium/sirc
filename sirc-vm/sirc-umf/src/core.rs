@@ -284,18 +284,23 @@ struct Effect {
     // State.
     /// A `PLAY` has been accepted and takes effect at the next frame boundary.
     pending: bool,
+    /// The clock the `PLAY` was written at. One written in the cycle that starts a period belongs
+    /// to that period, so the boundary of that same cycle does not start it.
+    pending_clk: u64,
     running: bool,
     spa: u64,
     cache: Option<(u16, u16)>,
     pcm_job: Option<(u16, bool)>,
     cur_byte: i8,
     cur_valid: bool,
+    /// The last byte has been mixed and is being sent to the converter in this period.
+    in_flight: bool,
 }
 
 impl Effect {
     /// `ACTIVE`: from an accepted `PLAY` until the last output sample of the effect.
     const fn active(&self) -> bool {
-        self.pending || self.running || self.pcm_job.is_some() || self.cur_valid
+        self.pending || self.running || self.pcm_job.is_some() || self.cur_valid || self.in_flight
     }
 }
 
@@ -386,6 +391,8 @@ pub struct Sircas {
     // Filter and modulation.
     svf: SvfFixed,
     mod_apply: ModApply,
+    /// The boundary of the current cycle has been run early, by a read.
+    boundary_ran: bool,
     // CPU port.
     cpu_pending: Option<CpuReq>,
     cpu_inflight: Option<(u64, u16)>,
@@ -478,10 +485,11 @@ impl Sircas {
             filter_cutoff: 0,
             filter_res: 0,
             filter_vol: 0,
-            filter_pan: 128,
+            filter_pan: 0,
             mem_overrun: false,
             svf: SvfFixed::new(policy.filter),
             mod_apply: ModApply::default(),
+            boundary_ran: false,
             cpu_pending: None,
             cpu_inflight: None,
             cpu_result: None,
@@ -590,6 +598,13 @@ impl Sircas {
     // Register interface
     // -----------------------------------------------------------------------------------------
 
+    /// A register read made by the CPU in the cycle that starts a sample period sees the device as
+    /// that period finds it, so the boundary is run first. A write in that cycle is made before it.
+    pub fn reg_read_now(&mut self, word: u16) -> u16 {
+        self.run_boundary_early();
+        self.reg_read(word)
+    }
+
     #[must_use]
     pub fn reg_read(&self, word: u16) -> u16 {
         match word {
@@ -643,7 +658,22 @@ impl Sircas {
         }
     }
 
+    /// Run the boundary of the current cycle now if it starts a period and has not run.
+    fn run_boundary_early(&mut self) {
+        if self.clk.is_multiple_of(u64::from(CLKI_PER_FRAME)) && !self.boundary_ran {
+            self.frame_boundary();
+            self.boundary_ran = true;
+        }
+    }
+
     fn sfx_write(&mut self, e: usize, offset: u16, value: u16) {
+        // The sample and step are held while the channel is active, and it is idle from the start
+        // of the period in which its last sample is sent, so a write to them in that cycle is made
+        // after the boundary. (PLAY and STOP are made before it, which their own timing relies on.)
+        if offset <= reg::SFX_STEP_LO {
+            self.run_boundary_early();
+        }
+        let clk = self.clk;
         let fx = &mut self.fx[e];
         match offset {
             reg::SFX_VOLUME_PAN => {
@@ -657,6 +687,7 @@ impl Sircas {
                     fx.running = false;
                     fx.pcm_job = None;
                     fx.cur_valid = false;
+                    fx.in_flight = false;
                     // The sample mixed at the start of the write's period is sent in the next one,
                     // and the effect is not heard from then. In the cycle that starts a period the
                     // boundary has not run, so the sample waiting is the write's own period's and
@@ -671,6 +702,7 @@ impl Sircas {
                     }
                 } else if value & reg::SFX_PLAY != 0 && fx.len != 0 && fx.step != 0 {
                     fx.pending = true;
+                    fx.pending_clk = clk;
                 }
             }
             // The sample and step are held while the effect is active.
@@ -794,9 +826,10 @@ impl Sircas {
     /// Advance one `CLKI` cycle.
     pub fn clock(&mut self) {
         let in_frame = (self.clk % u64::from(CLKI_PER_FRAME)) as u32;
-        if in_frame == 0 {
+        if in_frame == 0 && !self.boundary_ran {
             self.frame_boundary();
         }
+        self.boundary_ran = false;
         let phase = (self.clk % u64::from(SCHEDULE_CLOCKS)) as u32;
         if phase.is_multiple_of(SLOT_CLOCKS) {
             let slot = phase / SLOT_CLOCKS;
@@ -1172,9 +1205,10 @@ impl Sircas {
 
     /// Start pending effects, schedule each running effect's next byte and step its position.
     fn advance_effects(&mut self) {
+        let now = self.clk;
         for fx in &mut self.fx {
             fx.cur_valid = false;
-            if fx.pending {
+            if fx.pending && fx.pending_clk != now {
                 fx.pending = false;
                 fx.running = true;
                 fx.spa = 0;
@@ -1381,7 +1415,8 @@ impl Sircas {
 
         // Effect channels: raw sample times volume, panned, added to the dry mix.
         let mut fx_added = [(0, 0); NUM_EFFECTS];
-        for (e, fx) in self.fx.iter().enumerate() {
+        for (e, fx) in self.fx.iter_mut().enumerate() {
+            fx.in_flight = fx.cur_valid;
             if fx.cur_valid {
                 let scaled = i64::from(fx.cur_byte) * i64::from(fx.volume);
                 let r = (scaled * i64::from(fx.pan)) >> 8;
