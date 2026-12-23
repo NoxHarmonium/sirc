@@ -1,5 +1,7 @@
 //! The standard pad read through SIRCULAR's registers, the way the manual says to read it.
 
+const CLKI_HZ: u32 = 10_738_635;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -70,7 +72,7 @@ fn a_direction_pad_cannot_press_opposite_directions() {
 
 #[test]
 fn each_port_sends_its_own_frame() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     let _one = plugged(&mut device, 0, PadButtons::UP.with(PadButtons::A));
     let _two = plugged(&mut device, 1, PadButtons::START);
     assert_eq!(read_pads(&mut device), [0x177F, 0x1FFB]);
@@ -78,7 +80,7 @@ fn each_port_sends_its_own_frame() {
 
 #[test]
 fn a_port_with_no_controller_reads_all_ones() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     assert_eq!(read_pads(&mut device), [0xFFFF, 0xFFFF]);
     // A pad that is unplugged reads the same as no pad.
     let shared = plugged(&mut device, 0, PadButtons::A);
@@ -88,7 +90,7 @@ fn a_port_with_no_controller_reads_all_ones() {
 
 #[test]
 fn the_bits_after_the_frame_read_one() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     let _one = plugged(&mut device, 0, PadButtons(PadButtons::SWITCHES));
     let _ = read_pads(&mut device);
     for _ in 0..4 {
@@ -100,7 +102,7 @@ fn the_bits_after_the_frame_read_one() {
 
 #[test]
 fn the_switches_are_taken_when_latch_rises() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     let shared = plugged(&mut device, 0, PadButtons::default());
     let _ = read_pads(&mut device);
     out(&mut device, 0x02);
@@ -121,7 +123,7 @@ fn the_switches_are_taken_when_latch_rises() {
 
 #[test]
 fn clock_pulses_while_latch_is_low_do_not_shift() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     let _one = plugged(&mut device, 0, PadButtons::default());
     out(&mut device, 0x02);
     for _ in 0..3 {

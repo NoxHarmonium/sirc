@@ -5,11 +5,11 @@
 //! itself (Wait States and BACK). The decoder, the wait states of the memories and the boot overlay
 //! are SIRCULAR's too, but the bus does them (`peripheral_bus`).
 //!
-//! Nothing here changes with time, so the device is lazy
-//! (`sirc-vm/design/lazy-synchronisation.md`): it is polled only while it is addressed.
+//! The serial channels are in `serial`, and the controller ports are in `ports`.
 //!
-//! The serial channels are in `serial`, and the controller ports are in `ports`. Nothing moves on the
-//! serial lines yet: a character written stays in the transmit buffer and none arrives.
+//! The device is lazy (`sirc-vm/design/lazy-synchronisation.md`): it is polled while it is
+//! addressed, and on the cycles where a character finishes crossing a serial line or the far end of
+//! one is to be asked for the next.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(
@@ -33,8 +33,8 @@ use std::any::Any;
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
 use ports::{PortDevice, Ports};
-use serial::Channel;
 pub use serial::TXRDY;
+use serial::{Channel, Endpoint};
 
 /// The address lines that choose a register: A0 to A7.
 pub const ADDRESS_MASK: u32 = 0xFF;
@@ -60,18 +60,29 @@ pub mod reg {
 pub const ID_VALUE: u8 = 0x01;
 
 /// The system controller, as seen on the bus.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SircularDevice {
     /// Channel A and channel B.
     channels: [Channel; 2],
     ports: Ports,
     /// An access has had its first cycle and is answered on the next.
     waiting: bool,
+    /// The rate of the bus clock, which the serial character times are counted in. The chip takes
+    /// them from a crystal of its own.
+    clki_hz: u32,
+    /// The cycle the device has been run up to: it has done everything before it.
+    synced_to: u64,
 }
 
 #[must_use]
-pub fn new_sircular_device() -> SircularDevice {
-    SircularDevice::default()
+pub fn new_sircular_device(clki_hz: u32) -> SircularDevice {
+    SircularDevice {
+        channels: Default::default(),
+        ports: Ports::default(),
+        waiting: false,
+        clki_hz,
+        synced_to: 0,
+    }
 }
 
 impl SircularDevice {
@@ -81,6 +92,22 @@ impl SircularDevice {
     /// Panics if there is no such port.
     pub fn connect(&mut self, port: usize, device: Box<dyn PortDevice>) {
         self.ports.connect(port, device);
+    }
+
+    /// Plugs `endpoint` onto the line of serial channel `channel` (0 is A).
+    ///
+    /// # Panics
+    /// Panics if there is no such channel.
+    pub fn connect_serial(&mut self, channel: usize, endpoint: Box<dyn Endpoint>) {
+        self.channels[channel].connect(endpoint);
+    }
+
+    /// Does what is due on the serial lines on the cycle `now`.
+    fn step_serial(&mut self, now: u64) {
+        let [a, b] = &mut self.channels;
+        a.step(now, self.clki_hz, true);
+        let has_pins = self.ports.mode() & ports::MODE_SERIAL != 0;
+        b.step(now, self.clki_hz, has_pins);
     }
 
     /// `STATUS`: bit 0 channel A, bit 1 channel B, set while a condition that the channel's mask
@@ -147,8 +174,12 @@ impl Device for SircularDevice {
         // RSTO puts every register in its reset state and drops the access under way.
         if bus.reset_devices_on_bus {
             self.reset();
+            self.synced_to += 1;
             return BusAssertions::default();
         }
+        let now = self.synced_to;
+        self.synced_to += 1;
+        self.step_serial(now);
         // Letting go of BAS clears the wait-state counter.
         if !(selected && bus.bus_access_strobe) {
             self.waiting = false;
@@ -168,6 +199,8 @@ impl Device for SircularDevice {
                 #[allow(clippy::cast_possible_truncation)] // Only D0 to D7 are wired.
                 BusOperation::Write => self.set_register(bus.address, bus.data as u8),
             }
+            // What the access changed starts now.
+            self.step_serial(now);
         } else {
             self.waiting = true;
         }
@@ -175,7 +208,9 @@ impl Device for SircularDevice {
     }
 
     fn reset(&mut self) {
-        self.channels = Default::default();
+        for channel in &mut self.channels {
+            channel.reset();
+        }
         self.waiting = false;
         self.ports.reset();
     }
@@ -184,9 +219,21 @@ impl Device for SircularDevice {
         true
     }
 
-    /// Only an access that is waiting for its second cycle needs the next clock.
+    fn catch_up_to(&mut self, now: Cycle) {
+        self.synced_to = now.0;
+    }
+
+    /// An access waiting for its second cycle needs the next clock. Otherwise only the serial lines
+    /// move with time.
     fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
-        self.waiting.then_some(now + 1)
+        if self.waiting {
+            return Some(now + 1);
+        }
+        self.channels
+            .iter()
+            .filter_map(Channel::next_event)
+            .min()
+            .map(|at| Cycle(at.max(now.0 + 1)))
     }
 
     fn as_any(&mut self) -> &mut dyn Any {

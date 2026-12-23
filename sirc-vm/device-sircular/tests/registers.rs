@@ -1,5 +1,7 @@
 //! SIRCULAR's registers on the real `BusPeripheral` (SIRCULAR manual, Registers and Wait States).
 
+const CLKI_HZ: u32 = 10_738_635;
+
 use std::any::Any;
 
 use device_sircular::{new_sircular_device, reg, ID_VALUE, TXRDY};
@@ -23,7 +25,7 @@ impl Device for Master {
 
 fn bus() -> BusPeripheral {
     let mut bus = new_bus_peripheral(Box::new(Master));
-    bus.map_region("SIRCULAR", 5, true, Box::new(new_sircular_device()));
+    bus.map_region("SIRCULAR", 5, true, Box::new(new_sircular_device(CLKI_HZ)));
     bus
 }
 

@@ -477,7 +477,7 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     let pads: [SharedPad; 2] = Default::default();
     pads[0].set(args.pad1);
     pads[1].set(args.pad2);
-    let mut sircular = new_sircular_device();
+    let mut sircular = new_sircular_device(region.clki_hz());
     for (port, pad) in pads.iter().enumerate() {
         sircular.connect(port, Box::new(new_standard_pad(pad.clone())));
     }
