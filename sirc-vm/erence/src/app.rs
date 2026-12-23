@@ -509,6 +509,7 @@ impl App {
         self.stop_playback();
         self.song.rows = imported.rows;
         self.song.tick = imported.tick;
+        self.song.speed = imported.speed;
         self.song.loop_row = None;
         self.cur_row = 0;
         self.touch();

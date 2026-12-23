@@ -58,12 +58,19 @@ pub struct MidiFile {
 /// What was made of a file, and what was lost on the way.
 pub struct Imported {
     pub rows: Vec<[Cell; CHANNELS]>,
-    /// Samples to a sequencer tick, for the file's first tempo.
+    /// Samples to a sequencer tick and ticks to a row, for the file's first tempo.
     pub tick: u16,
+    pub speed: u16,
+    /// The song's ticks to a row had to be changed to reach the tempo.
+    pub speed_changed: bool,
+    /// The tempo could not be matched to within one part in a hundred.
+    pub tempo_approximated: bool,
     pub notes: usize,
     pub chord: usize,
     pub out_of_range: usize,
     pub past_limit: usize,
+    /// Notes still sounding where the length limit cut them off.
+    pub held_past_limit: usize,
     pub moved: usize,
     pub cut_short: usize,
     pub tempo_changes: usize,
@@ -81,6 +88,7 @@ impl Imported {
             (self.chord, "dropped from chords"),
             (self.out_of_range, "out of range"),
             (self.past_limit, "past the length limit"),
+            (self.held_past_limit, "held past the length limit"),
             (self.cut_short, "cut short by the next"),
             (self.moved, "moved to the row grid"),
             (self.tempo_changes, "tempo changes ignored"),
@@ -89,16 +97,25 @@ impl Imported {
                 text.push_str(&format!("; {count} {what}"));
             }
         }
+        if self.speed_changed {
+            text.push_str(&format!(
+                "; ticks a row set to {} for the tempo",
+                self.speed
+            ));
+        }
+        if self.tempo_approximated {
+            text.push_str("; the tempo could only be approximated");
+        }
         text
     }
 }
 
 impl MidiFile {
     /// # Errors
-    /// Fails if the data is not a MIDI file, counts time in frames rather than beats, or has no
-    /// notes.
+    /// Fails if the data is not a MIDI file or any of it is damaged, if it counts time in frames
+    /// rather than beats, or if it has no notes.
     pub fn parse(data: &[u8]) -> Result<Self, String> {
-        let smf = Smf::parse(data).map_err(|e| format!("not a MIDI file: {e}"))?;
+        let smf = Smf::parse(data).map_err(|e| format!("cannot read this MIDI file: {e}"))?;
         let Timing::Metrical(ticks) = smf.header.timing else {
             return Err("this MIDI file times its notes in frames, not beats".into());
         };
@@ -165,7 +182,7 @@ impl MidiFile {
             parts,
             ticks_per_beat: u64::from(ticks.as_int()).max(1),
             tempo,
-            tempo_changes: tempos.iter().filter(|&&(_, t)| t != tempo).count(),
+            tempo_changes: tempos.windows(2).filter(|w| w[0].1 != w[1].1).count(),
         })
     }
 
@@ -180,7 +197,8 @@ impl MidiFile {
     }
 
     /// Puts the parts `assign` names, by channel, into a pattern of at most `max_rows` rows, on
-    /// `instrument`, for a song of `speed` ticks to a row.
+    /// `instrument`, for a song of `speed` ticks to a row, which is raised if the tempo is too
+    /// slow for it.
     #[must_use]
     pub fn import(
         &self,
@@ -191,16 +209,24 @@ impl MidiFile {
     ) -> Imported {
         let max_rows = max_rows.clamp(1, MAX_ROWS);
         let row_frames = f64::from(self.tempo) / 1e6 / ROWS_PER_BEAT as f64 * OUTPUT_RATE_HZ;
-        let tick = (row_frames / f64::from(speed.max(1)))
+        // A tick holds 65,535 samples at most, so a slow tempo needs more ticks to the row.
+        let fewest = (row_frames / f64::from(u16::MAX)).ceil() as u16;
+        let new_speed = speed.max(fewest).max(1);
+        let tick = (row_frames / f64::from(new_speed))
             .round()
             .clamp(1.0, f64::from(u16::MAX)) as u16;
+        let reached = f64::from(tick) * f64::from(new_speed);
         let mut out = Imported {
             rows: vec![[Cell::default(); CHANNELS]; max_rows],
             tick,
+            speed: new_speed,
+            speed_changed: new_speed != speed,
+            tempo_approximated: (reached - row_frames).abs() > row_frames / 100.0,
             notes: 0,
             chord: 0,
             out_of_range: 0,
             past_limit: 0,
+            held_past_limit: 0,
             moved: 0,
             cut_short: 0,
             tempo_changes: self.tempo_changes,
@@ -253,7 +279,11 @@ impl MidiFile {
                         out.rows[end][channel].note = NoteCell::Off;
                         length = length.max(end + 1);
                     }
-                    _ => {}
+                    // It fills the pattern, with no row left for its end.
+                    _ => {
+                        length = max_rows;
+                        out.held_past_limit += usize::from(end > max_rows);
+                    }
                 }
             }
         }
@@ -404,9 +434,86 @@ pub mod tests {
     }
 
     #[test]
+    fn a_long_note_makes_the_pattern_as_long_as_it_is_held() {
+        let import = |beats: u32| {
+            let data = file(DEFAULT_TEMPO, &[&[(0, 96 * beats, 0, 60)]]);
+            MidiFile::parse(&data).unwrap().import(one(0, 0), 512, 0, 6)
+        };
+        // Ending inside the limit, exactly on it, and past it.
+        for (beats, rows, held) in [(100, 416, 0), (128, 512, 0), (256, 512, 1)] {
+            let imported = import(beats);
+            assert_eq!(
+                (imported.rows.len(), imported.held_past_limit),
+                (rows, held),
+                "{beats} beats"
+            );
+        }
+        assert!(import(256)
+            .summary()
+            .contains("1 held past the length limit"));
+    }
+
+    #[test]
+    fn a_damaged_track_is_refused_and_not_half_read() {
+        let mut data = file(DEFAULT_TEMPO, &[&[(0, 96, 0, 60), (96, 96, 0, 72)]]);
+        // The second note's number, made into a status byte that MIDI leaves undefined.
+        let at = data.iter().position(|&b| b == 72).unwrap();
+        data[at] = 0xF4;
+        assert!(MidiFile::parse(&data).is_err());
+    }
+
+    #[test]
+    fn a_slow_tempo_takes_more_ticks_and_one_too_fast_is_reported() {
+        let import = |tempo: u32, speed: u16| {
+            let data = file(tempo, &[&[(0, 96, 0, 60)]]);
+            MidiFile::parse(&data)
+                .unwrap()
+                .import(one(0, 0), 512, 0, speed)
+        };
+        // The slowest a file can ask for: 134,052 samples to a row.
+        let slow = import(0x00FF_FFFF, 1);
+        assert_eq!((slow.speed, slow.tick), (3, 44_684));
+        assert!(!slow.tempo_approximated);
+        assert!(slow.summary().contains("ticks a row set to 3"));
+        let fast = import(100, 6);
+        assert!(fast.tempo_approximated);
+        assert!(fast.summary().contains("only be approximated"));
+    }
+
+    #[test]
+    fn each_change_of_tempo_is_counted() {
+        let mut smf = Smf::new(Header::new(
+            Format::SingleTrack,
+            Timing::Metrical((BEAT as u16).into()),
+        ));
+        let event = |kind| TrackEvent {
+            delta: BEAT.into(),
+            kind,
+        };
+        let tempo = |t: u32| event(TrackEventKind::Meta(MetaMessage::Tempo(t.into())));
+        let note = event(TrackEventKind::Midi {
+            channel: 0.into(),
+            message: MidiMessage::NoteOn {
+                key: 60.into(),
+                vel: 90.into(),
+            },
+        });
+        smf.tracks.push(vec![
+            tempo(500_000),
+            tempo(600_000),
+            tempo(600_000),
+            tempo(500_000),
+            note,
+        ]);
+        let mut data = Vec::new();
+        smf.write_std(&mut data).unwrap();
+        assert_eq!(MidiFile::parse(&data).unwrap().tempo_changes, 2);
+    }
+
+    #[test]
     fn files_that_cannot_be_used_say_why() {
         let error = |data: &[u8]| MidiFile::parse(data).err().unwrap();
-        assert!(error(b"not music").starts_with("not a MIDI file"));
+        assert!(error(b"not music").starts_with("cannot read this MIDI file"));
         assert!(error(&file(DEFAULT_TEMPO, &[&[]])).contains("no notes"));
     }
 }
