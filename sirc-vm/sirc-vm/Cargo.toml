@@ -13,6 +13,7 @@ clap-verbosity-flag = "3.0.0"
 device_audio = { path = "../device-audio" }
 device_debug = { path = "../device-debug" }
 device_ram = { path = "../device-ram" }
+device_sircular = { path = "../device-sircular" }
 device_terminal = { path = "../device-terminal" }
 device_video = { path = "../device-video", optional = true }
 frontend = { path = "../frontend" }

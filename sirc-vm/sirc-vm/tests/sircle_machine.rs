@@ -2,6 +2,7 @@
 //! from the reset vector in a cartridge or a ROM.
 
 use device_debug::new_debug_device;
+use device_sircular::{new_sircular_device, ID_VALUE};
 use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
     coprocessors::processing_unit::{
@@ -12,7 +13,8 @@ use peripheral_cpu::{
     registers::{AddressRegisterName, RegisterName},
 };
 use sirc_vm::machine::{
-    ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, VIDEO_ADDRESS,
+    ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, SIRCULAR_ADDRESS,
+    VIDEO_ADDRESS,
 };
 
 const CARTRIDGE_BASE: u32 = 2 << 21;
@@ -567,4 +569,14 @@ fn the_audio_segment_is_at_0x0080_0000_and_answers_every_word_of_its_offset_and_
             let _ = bus.poll_all(BusAssertions::default());
         }
     }
+}
+
+#[test]
+fn sircular_answers_in_region_5() {
+    let mut bus = machine_bus(Sircle {
+        cartridge: Some(booting_cartridge()),
+        sircular: Some(Box::new(new_sircular_device())),
+        ..Sircle::default()
+    });
+    assert_eq!(bus.read_address(SIRCULAR_ADDRESS), u16::from(ID_VALUE));
 }

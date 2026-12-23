@@ -2,7 +2,8 @@
 //!
 //! The bus knows regions, a boot overlay and devices. This is the one place that says which device
 //! is in which region: working memory in region 0, the system ROM in region 1, the cartridge in
-//! region 2, and, for the simulator only, extra devices in region 7.
+//! region 2, the chips from region 3 to SIRCULAR in region 5, and, for the simulator only, extra
+//! devices in region 7.
 
 use device_ram::{
     new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_words,
@@ -22,6 +23,8 @@ pub const VIDEO_REGION: u32 = 3;
 /// SIRCAS, the sound chip: one 64K-word segment at the start of its region (SIRCAS manual, Memory
 /// Map and Bus Access).
 pub const AUDIO_REGION: u32 = 4;
+/// SIRCULAR's own registers, which repeat every 256 words (SIRCULAR manual, Registers).
+pub const SIRCULAR_REGION: u32 = 5;
 /// Region 7 is a bus error on a real console. The simulator puts its own devices there.
 pub const SIMULATOR_REGION: u32 = 7;
 
@@ -30,6 +33,7 @@ pub const SYSTEM_ROM: &str = "SYSTEM_ROM";
 pub const CARTRIDGE: &str = "CARTRIDGE";
 pub const VIDEO: &str = "VIDEO";
 pub const AUDIO: &str = "AUDIO";
+pub const SIRCULAR: &str = "SIRCULAR";
 pub const TERMINAL: &str = "TERMINAL";
 pub const DEBUG: &str = "DEBUG";
 
@@ -52,6 +56,8 @@ pub const VIDEO_ADDRESS: u32 = VIDEO_REGION << 21;
 pub const VIDEO_WORDS: u32 = 0x1_0000;
 /// Where SIRCAS is, at segment `0x0080`.
 pub const AUDIO_ADDRESS: u32 = AUDIO_REGION << 21;
+/// The first register of SIRCULAR.
+pub const SIRCULAR_ADDRESS: u32 = SIRCULAR_REGION << 21;
 /// SIRCAS answers to all 16 bits of the offset: its registers, then the window to its memory.
 pub const AUDIO_WORDS: u32 = 0x1_0000;
 
@@ -73,6 +79,7 @@ pub struct Sircle {
     pub cartridge: Option<Vec<u8>>,
     pub video: Option<Box<dyn MemoryMappedDevice>>,
     pub audio: Option<Box<dyn MemoryMappedDevice>>,
+    pub sircular: Option<Box<dyn MemoryMappedDevice>>,
     pub terminal: Option<Box<dyn MemoryMappedDevice>>,
     pub debug: Option<Box<dyn MemoryMappedDevice>>,
     pub extra_ram: Vec<ExtraRam>,
@@ -138,6 +145,7 @@ impl Sircle {
             CARTRIDGE,
             VIDEO,
             AUDIO,
+            SIRCULAR,
             TERMINAL,
             DEBUG,
         ];
@@ -243,6 +251,9 @@ impl Sircle {
         }
         if let Some(audio) = self.audio {
             bus.map_segment(AUDIO, AUDIO_ADDRESS, AUDIO_WORDS, true, audio);
+        }
+        if let Some(sircular) = self.sircular {
+            bus.map_region(SIRCULAR, SIRCULAR_REGION as usize, true, sircular);
         }
         if let Some(terminal) = self.terminal {
             bus.map_segment(TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS, true, terminal);

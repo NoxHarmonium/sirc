@@ -11,6 +11,7 @@ members = [
     "device-debug",
     "device-audio",
     "device-ram",
+    "device-sircular",
     "sirc-umf",
     "device-terminal",
     "device-video",

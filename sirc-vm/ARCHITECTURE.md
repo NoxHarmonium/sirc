@@ -13,6 +13,7 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
 | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
+| `device-sircular` | lib | SIRCULAR's registers in region 5 (the decoder, wait states and boot overlay are in the bus). Lazy |
 | `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
 | `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
@@ -109,7 +110,7 @@ machine's configuration. A device that has state of its own drops it when it see
 The VM builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
 region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
 region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, the old video device at the start of
-region 3, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
+region 3, SIRCULAR's registers in region 5, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
 ROM region). `--dev-devices` adds the simulator's terminal and debug devices, and `--segment` adds extra RAM, in
 region 7 only. A machine with neither a ROM nor a cartridge is refused, since nothing would answer the reset vector.
 The examples boot from `examples/common/boot.sasm` and `rom.sasm` (see `examples/common/README.md`).
