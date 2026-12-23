@@ -17,7 +17,7 @@ use crate::audio::Audio;
 use crate::browse::{Browser, Chosen};
 use crate::check::Checker;
 use crate::midi::MidiFile;
-use crate::preview::{ChipPlayback, Preview};
+use crate::preview::{ChipPlayback, Preview, RowMove};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -105,6 +105,8 @@ pub struct App {
     pub midi: Option<MidiPick>,
     pub browser: Option<Browser>,
     heard_row: Option<usize>,
+    /// Rows put in and taken out that the preview has not been told of.
+    moved: Vec<RowMove>,
     /// Where a file was last chosen from.
     last_dir: Option<PathBuf>,
     pub status: String,
@@ -186,6 +188,7 @@ impl App {
             midi: None,
             browser: None,
             heard_row: None,
+            moved: Vec::new(),
             last_dir: None,
             status: "F1 pattern  F2 instruments  F3 song  Space play  Ctrl-S save  Ctrl-Q quit"
                 .into(),
@@ -257,6 +260,7 @@ impl App {
         let start = from_row.min(self.song.rows.len().saturating_sub(1));
         match Preview::new(self.song.clone(), start, self.effective_mute()) {
             Ok(source) => {
+                self.moved.clear();
                 self.play = Some(Playing {
                     sent: Some((self.song.clone(), self.effective_mute())),
                 });
@@ -286,11 +290,12 @@ impl App {
     pub fn refresh(&mut self) {
         let mute = self.effective_mute();
         if let Some(Playing { sent: Some(sent) }) = &mut self.play {
-            if sent.0 != self.song || sent.1 != mute {
+            if sent.0 != self.song || sent.1 != mute || !self.moved.is_empty() {
                 *sent = (self.song.clone(), mute);
-                self.audio.update(&self.song, mute);
+                self.audio.update(&self.song, mute, &self.moved);
             }
         }
+        self.moved.clear();
         self.heard_row = self.play.as_ref().and_then(|_| self.audio.row());
         self.checker.update(&self.song);
         if self.playing() && self.audio.overrun() {
@@ -859,6 +864,7 @@ impl App {
                     self.song
                         .rows
                         .insert(self.cur_row, [Cell::default(); CHANNELS]);
+                    self.moved.push(RowMove::Inserted(self.cur_row));
                     if let Some(l) = &mut self.song.loop_row {
                         if *l >= self.cur_row {
                             *l += 1;
@@ -870,6 +876,7 @@ impl App {
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if self.song.rows.len() > 1 {
                     self.song.rows.remove(self.cur_row);
+                    self.moved.push(RowMove::Deleted(self.cur_row));
                     // The loop goes on starting at the same music.
                     let (gone, last) = (self.cur_row, self.song.rows.len() - 1);
                     self.song.loop_row = self
@@ -1719,6 +1726,7 @@ mod tests {
         made: Vec<(i16, i16)>,
         rows: Vec<(u64, usize)>,
         updates: Vec<(Song, [bool; CHANNELS])>,
+        moves: Vec<RowMove>,
     }
 
     impl Audio for Recording {
@@ -1741,8 +1749,10 @@ mod tests {
             let last = heard.rows.iter().rev().find(|&&(at, _)| at <= position);
             last.map(|&(_, row)| row)
         }
-        fn update(&mut self, song: &Song, mute: [bool; CHANNELS]) {
-            self.0.borrow_mut().updates.push((song.clone(), mute));
+        fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
+            let mut heard = self.0.borrow_mut();
+            heard.updates.push((song.clone(), mute));
+            heard.moves.extend_from_slice(moves);
         }
         fn stop(&mut self) {
             self.0.borrow_mut().source = None;
@@ -1815,6 +1825,20 @@ mod tests {
         a.song.rows[2][1].note = NoteCell::None;
         a.refresh();
         assert_eq!(sent(&audio), 2);
+    }
+
+    #[test]
+    fn the_preview_is_told_of_rows_put_in_and_taken_out() {
+        let (mut a, audio) = two_notes();
+        a.handle_key(key(KeyCode::F(5)));
+        a.refresh();
+        a.handle_key(key(KeyCode::Insert));
+        a.handle_key(ctrl('d'));
+        a.refresh();
+        // The song is as it was, but the playhead has still to follow both.
+        let row = a.cur_row;
+        let told = [RowMove::Inserted(row), RowMove::Deleted(row)];
+        assert_eq!(audio.0.borrow().moves, told);
     }
 
     #[test]

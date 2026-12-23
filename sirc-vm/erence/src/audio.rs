@@ -13,6 +13,7 @@ use frontend::{PlaybackBuffer, StereoSample};
 use sirc_umf::song::{Song, CHANNELS};
 use sirc_umf::OUTPUT_RATE_HZ;
 
+use crate::preview::RowMove;
 use crate::preview::SampleSource;
 
 /// What the application needs from an audio back end.
@@ -27,7 +28,7 @@ pub trait Audio {
         None
     }
     /// Passes an edit on to what is playing.
-    fn update(&mut self, _song: &Song, _mute: [bool; CHANNELS]) {}
+    fn update(&mut self, _song: &Song, _mute: [bool; CHANNELS], _moves: &[RowMove]) {}
     /// Whether what is playing has made the chip miss a deadline.
     fn overrun(&self) -> bool {
         false
@@ -119,6 +120,15 @@ impl Shared {
         (!self.ended || heard < self.made).then_some(heard)
     }
 
+    /// Keeps the rows waiting to be heard on the same music.
+    fn move_rows(&mut self, moves: &[RowMove]) {
+        for (_, row) in &mut self.rows {
+            for m in moves {
+                *row = m.moved(*row + 1).saturating_sub(1);
+            }
+        }
+    }
+
     fn row(&mut self) -> Option<usize> {
         let heard = self.position()?;
         while self.rows.get(1).is_some_and(|&(at, _)| at <= heard) {
@@ -139,7 +149,7 @@ type Start = (u64, Box<dyn SampleSource>);
 enum Command {
     Play(Start),
     /// An edit for the source started under this number.
-    Update(u64, Box<Song>, [bool; CHANNELS]),
+    Update(u64, Box<Song>, [bool; CHANNELS], Vec<RowMove>),
 }
 
 /// The feeding thread's side.
@@ -196,9 +206,9 @@ impl Feeder {
     fn obey(&mut self, command: Command) {
         match command {
             Command::Play(start) => self.source = Some(start),
-            Command::Update(number, song, mute) => {
+            Command::Update(number, song, mute, moves) => {
                 if let Some((_, source)) = self.source.as_mut().filter(|s| s.0 == number) {
-                    source.update(&song, mute);
+                    source.update(&song, mute, &moves);
                 }
             }
         }
@@ -312,11 +322,14 @@ impl Audio for CpalAudio {
         lock(&self.shared).row()
     }
 
-    fn update(&mut self, song: &Song, mute: [bool; CHANNELS]) {
-        let number = lock(&self.shared).number;
-        let _ = self
-            .commands
-            .send(Command::Update(number, Box::new(song.clone()), mute));
+    fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
+        let number = {
+            let mut shared = lock(&self.shared);
+            shared.move_rows(moves);
+            shared.number
+        };
+        let update = Command::Update(number, Box::new(song.clone()), mute, moves.to_vec());
+        let _ = self.commands.send(update);
     }
 
     fn overrun(&self) -> bool {
