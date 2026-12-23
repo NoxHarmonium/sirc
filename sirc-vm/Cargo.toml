@@ -28,3 +28,5 @@ debug = true
 
 [profile.dev.package]
 insta.opt-level = 3
+# ERENCE makes audio from the chip model as it plays, which a debug build barely keeps up with.
+sirc_umf.opt-level = 3

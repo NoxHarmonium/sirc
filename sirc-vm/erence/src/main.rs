@@ -5,6 +5,7 @@
 
 mod app;
 mod audio;
+mod preview;
 mod ui;
 
 use std::io;
@@ -34,7 +35,7 @@ usage:
   erence --render out.wav song.erence   render the song to a WAV file and exit
   erence --new song.erence              write a new empty song and exit
 
-In the editor: F1 pattern, F2 instruments, F3 song, Space plays, Ctrl-S saves, Ctrl-E exports
+In the editor: F1 pattern, F2 instruments, F3 song, Space plays, F8 plays on the chip's sequencers, Ctrl-S saves, Ctrl-E exports
 assembly, Ctrl-W renders a WAV, Ctrl-O opens, Ctrl-Q quits.";
 
 fn load(path: &Path) -> Result<Song, String> {
@@ -155,6 +156,7 @@ fn event_loop(
     app: &mut App,
 ) -> io::Result<()> {
     while !app.quit {
+        app.refresh();
         terminal.draw(|f| ui::draw(f, app))?;
         // Redraw often enough to follow the play position.
         if event::poll(Duration::from_millis(40))? {

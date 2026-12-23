@@ -6,6 +6,7 @@ description = "ERENCE: Event Recording, Editing, Notation and Composition Enviro
 
 [dependencies]
 sirc_umf = { path = "../sirc-umf" }
+frontend = { path = "../frontend" }
 ratatui = "0.30"
 crossterm = "0.29"
 cpal = "0.18.2"
