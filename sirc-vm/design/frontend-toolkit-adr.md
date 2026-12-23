@@ -82,7 +82,15 @@ Use `winit` 0.30, `pixels` 0.17, `cpal` 0.18 and `gilrs` 0.11, behind the `Front
 - **E4.3 (windowed backend, pacing):** starts from the prototype, and decides the clock (point 6).
 - **E5.8 (live audio and `--audio-wav`):** the audio stream, a ring buffer with a prefill (for the startup underrun) and
   resampling to the device's rate.
-- **E10.6 (align the toolkit choices, issue 633):** this table is the list.
+- **E10.6 (align the toolkit choices, issue 633):** this table is the list. The result: ERENCE (`erence`) plays its
+  preview through `cpal` 0.18, the same version and the same open-then-`build_output_stream` calls as `frontend_window`
+  (it was on 0.15), and its sample formats are the same four (`f32`, `i16`, `u16`, `i32`). It does not use `winit`,
+  `pixels` or `gilrs`, because it is a terminal program (`ratatui` and `crossterm`, which only `erence`
+  depends on), so it has no window to pace. For now it keeps its own player and does not share `frontend_window`'s
+  `PlaybackBuffer`, because ERENCE plays a finished render from memory and jumps back at a loop point, while the simulator
+  streams samples as they are made. Issue 747 would have the preview stream too, and that is a reason to share the buffer
+  while ERENCE stays a terminal program: the buffer needs no window, though it would have to move out of the
+  `frontend_window` crate, which depends on `winit` and `pixels`.
 - **E12:** the browser build was shown to work for the frontend; the core crate's build for wasm is separate.
 - **A dependency note for the PR that adds them:** four direct dependencies, a fifth (`wgpu`) named in the browser build to
   pin it, and `pollster` and the `wasm-bindgen` crates in the prototype only. The prototype adds nothing to the workspace.

@@ -79,6 +79,9 @@ impl CpalAudio {
             cpal::SampleFormat::U16 => {
                 build::<u16>(&device, stream_config, &shared, channels, step)
             }
+            cpal::SampleFormat::I32 => {
+                build::<i32>(&device, stream_config, &shared, channels, step)
+            }
             other => return Err(format!("unsupported sample format {other:?}")),
         }
         .map_err(|e| format!("audio stream: {e}"))?;
