@@ -1612,4 +1612,61 @@ mod tests {
         a.handle_key(key(KeyCode::F(5)));
         assert!(a.status.starts_with("Playing"), "{}", a.status);
     }
+
+    /// A scratch folder for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("erence-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn enter(a: &mut App) {
+        a.handle_key(key(KeyCode::Enter));
+    }
+
+    #[test]
+    fn a_tune_played_on_the_keys_is_saved_reopened_exported_and_rendered() {
+        let dir = scratch("session");
+        let tune = dir.join("tune.erence");
+        let mut a = App::new(
+            Song::default(),
+            Some(tune.clone()),
+            Box::new(NullAudio::default()),
+        );
+        // A phrase on the piano keys: C, E, G, an octave up, then a note off
+        type_keys(&mut a, "zcg]z1");
+        assert_eq!(a.cur_row, 5);
+        assert!(a.dirty);
+
+        a.handle_key(ctrl('s'));
+        assert!(!a.dirty, "{}", a.status);
+        let saved = std::fs::read_to_string(&tune).unwrap();
+        assert!(saved.starts_with("ERENCE 1"), "{saved}");
+
+        // A second editor opens the file through the prompt and has the same song
+        let mut b = app();
+        b.handle_key(ctrl('o'));
+        type_keys(&mut b, tune.to_str().unwrap());
+        enter(&mut b);
+        assert_eq!(b.song.to_text(), a.song.to_text(), "{}", b.status);
+        assert_eq!(b.path.as_deref(), Some(tune.as_path()));
+        assert_eq!(b.song.rows[3][0].note, NoteCell::On(51));
+        assert_eq!(b.song.rows[4][0].note, NoteCell::Off);
+
+        // Export the assembly and render the audio under the names the prompts offer
+        b.handle_key(ctrl('e'));
+        enter(&mut b);
+        let asm = std::fs::read_to_string(dir.join("tune.sasm")).unwrap();
+        assert!(
+            asm.contains(":erence_image") && asm.contains(":erence_done_mask"),
+            "{asm}"
+        );
+        b.handle_key(ctrl('w'));
+        enter(&mut b);
+        let wav = std::fs::read(dir.join("tune.wav")).unwrap();
+        assert!(wav.starts_with(b"RIFF"), "{}", b.status);
+        assert!(wav.len() > 44, "the render is not empty");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
