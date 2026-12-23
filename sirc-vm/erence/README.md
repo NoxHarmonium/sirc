@@ -57,7 +57,7 @@ pattern is replaced, the tick (and for a very slow file the ticks a row) is set 
 starts on the instrument selected in the pattern.
 
 Notes are snapped to rows, four to a beat. A channel plays one note at a time, so of notes that start together the
-highest is kept. The status line says what was lost. A damaged file is refused rather than read in part.
+highest is kept. The status line says what was lost. A file that is cut short or has a track that cannot be read is refused rather than read in part.
 
 ## How a song becomes SIRCAS code
 

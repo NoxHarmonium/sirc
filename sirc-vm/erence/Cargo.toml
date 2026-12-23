@@ -10,4 +10,4 @@ frontend = { path = "../frontend" }
 ratatui = "0.30"
 crossterm = "0.29"
 cpal = "0.18.2"
-midly = { version = "0.5", default-features = false, features = ["std", "strict"] }
+midly = { version = "0.5", default-features = false, features = ["std"] }

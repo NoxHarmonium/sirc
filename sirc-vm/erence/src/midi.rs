@@ -16,6 +16,60 @@ const LOWEST_KEY: u8 = 21;
 /// Microseconds to a beat in a file that does not say: 120 beats a minute.
 const DEFAULT_TEMPO: u32 = 500_000;
 
+/// The event added to the end of each track before it is read, to see whether it gets that far:
+/// a sequencer-specific one holding `ERENCE`, straight after the event before it.
+const MARK: &[u8] = b"ERENCE";
+
+/// The file with the mark on the end of every track.
+///
+/// midly stops reading a track, without saying so, at the first thing it cannot make out. Its
+/// `strict` feature says so, but also refuses files for faults that lose nothing, such as a port
+/// number above 127. So the mark is looked for instead: if it is not the last thing read from a
+/// track, something before it was not understood.
+fn marked(data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    const DAMAGED: &str = "it is cut short";
+    // A MIDI file may be wrapped in a RIFF one.
+    let start = data.windows(4).position(|w| w == b"MThd").unwrap_or(0);
+    let mut rest = &data[start..];
+    let declared = rest.get(10..12).map(|n| u16::from_be_bytes([n[0], n[1]]));
+    let mut out = Vec::with_capacity(data.len());
+    let mut tracks = 0;
+    while let Some((head, body)) = rest.split_first_chunk::<8>() {
+        let (id, length) = head.split_at(4);
+        let length = u32::from_be_bytes([length[0], length[1], length[2], length[3]]);
+        let Some((body, after)) = usize::try_from(length)
+            .ok()
+            .and_then(|l| body.split_at_checked(l))
+        else {
+            if id == b"MTrk" {
+                return Err(DAMAGED);
+            }
+            break;
+        };
+        out.extend_from_slice(id);
+        if id == b"MTrk" {
+            tracks += 1;
+            let event = [0x00, 0xFF, 0x7F, MARK.len() as u8];
+            let marked_length = length
+                .checked_add((event.len() + MARK.len()) as u32)
+                .ok_or(DAMAGED)?;
+            out.extend_from_slice(&marked_length.to_be_bytes());
+            out.extend_from_slice(body);
+            out.extend_from_slice(&event);
+            out.extend_from_slice(MARK);
+        } else {
+            out.extend_from_slice(&head[4..]);
+            out.extend_from_slice(body);
+        }
+        rest = after;
+    }
+    if declared.is_some_and(|n| tracks < n) {
+        return Err(DAMAGED);
+    }
+    // Not a MIDI file at all: leave midly to say what is wrong with it.
+    Ok(if out.is_empty() { data.to_vec() } else { out })
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Note {
     start: u64,
@@ -115,13 +169,22 @@ impl MidiFile {
     /// Fails if the data is not a MIDI file or any of it is damaged, if it counts time in frames
     /// rather than beats, or if it has no notes.
     pub fn parse(data: &[u8]) -> Result<Self, String> {
-        let smf = Smf::parse(data).map_err(|e| format!("cannot read this MIDI file: {e}"))?;
+        let unreadable = |why: &dyn std::fmt::Display| format!("cannot read this MIDI file: {why}");
+        let data = marked(data).map_err(|e| unreadable(&e))?;
+        let smf = Smf::parse(&data).map_err(|e| unreadable(&e))?;
         let Timing::Metrical(ticks) = smf.header.timing else {
             return Err("this MIDI file times its notes in frames, not beats".into());
         };
         let mut parts = Vec::new();
         let mut tempos = Vec::new();
         for (index, track) in smf.tracks.iter().enumerate() {
+            let whole = matches!(
+                track.last().map(|e| e.kind),
+                Some(TrackEventKind::Meta(MetaMessage::SequencerSpecific(MARK)))
+            );
+            if !whole {
+                return Err(unreadable(&format!("track {} is damaged", index + 1)));
+            }
             let mut name = format!("Track {}", index + 1);
             let mut now = 0u64;
             let mut held = BTreeMap::<(u8, u8), u64>::new();
@@ -460,6 +523,50 @@ pub mod tests {
         let at = data.iter().position(|&b| b == 72).unwrap();
         data[at] = 0xF4;
         assert!(MidiFile::parse(&data).is_err());
+    }
+
+    #[test]
+    fn faults_that_lose_nothing_are_let_by() {
+        let good = file(DEFAULT_TEMPO, &[&[(0, 96, 0, 60)]]);
+        let notes = |data: &[u8]| MidiFile::parse(data).map(|m| m.parts[0].notes.len());
+
+        // A port number above 127, which some libraries write, first in the track.
+        let body = good.windows(4).position(|w| w == b"MTrk").unwrap() + 8;
+        let mut port = good.clone();
+        port.splice(body..body, [0x00, 0xFF, 0x21, 0x01, 0xFF]);
+        let length = u32::try_from(port.len() - body).unwrap();
+        port[body - 4..body].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(notes(&port), Ok(1));
+
+        // With an end-of-track event, which the mark then follows. The files made here have none.
+        let mut ended = good.clone();
+        ended.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+        let length = u32::try_from(ended.len() - body).unwrap();
+        ended[body - 4..body].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(notes(&ended), Ok(1));
+
+        // Fewer tracks declared than there are, something after the last chunk, and a RIFF
+        // wrapper around the lot.
+        let mut extra = good.clone();
+        extra[10..12].copy_from_slice(&0u16.to_be_bytes());
+        extra.extend_from_slice(b"junk");
+        assert_eq!(notes(&extra), Ok(1));
+        let mut riff = b"RIFF\0\0\0\0RMIDdata".to_vec();
+        riff.extend_from_slice(&u32::try_from(good.len()).unwrap().to_le_bytes());
+        riff.extend_from_slice(&good);
+        let size = u32::try_from(riff.len() - 8).unwrap();
+        riff[4..8].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(notes(&riff), Ok(1));
+    }
+
+    #[test]
+    fn a_file_that_has_lost_its_end_or_a_track_is_refused() {
+        let good = file(DEFAULT_TEMPO, &[&[(0, 96, 0, 60)], &[(0, 96, 0, 72)]]);
+        assert!(MidiFile::parse(&good).is_ok());
+        // Cut anywhere after the header, mid-event or between chunks.
+        for length in 14..good.len() {
+            assert!(MidiFile::parse(&good[..length]).is_err(), "{length}");
+        }
     }
 
     #[test]
