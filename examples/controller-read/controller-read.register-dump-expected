@@ -1,0 +1,71 @@
+===REGISTERS===
+Registers {
+    sr: 0x0,
+    r1: 0x1880,
+    r2: 0x1004,
+    r3: 0x1,
+    r4: 0x1,
+    r5: 0x5,
+    r6: 0x1,
+    r7: 0x0,
+    lh: 0x0,
+    ll: 0x0,
+    ah: 0xe1,
+    al: 0x7,
+    sh: 0x0,
+    sl: 0x0,
+    ph: 0x40,
+    pl: 0x23e,
+    coprocessor_select_register: 0x0,
+}
+===EXCEPTION UNIT REGISTERS===
+ExceptionUnitRegisters {
+    pending_hardware_exceptions: 0x0,
+    l5_overrun: false,
+    pending_fault: None,
+    link_registers: [
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+        ExceptionLinkRegister {
+            return_address: 0x0,
+            return_status_register: 0x0,
+            saved_exception_level: 0x0,
+        },
+    ],
+    waiting_for_exception: false,
+    cpu_halted: false,
+    current_exception_level: 0x0,
+}

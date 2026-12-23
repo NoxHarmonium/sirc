@@ -85,3 +85,7 @@ gamepad is controller 2, and with none that port is empty. Input reaches the con
 | Select, Start | Right Shift, Enter | Select, Start |
 
 Escape closes the window.
+
+Without a window, `--pad1 <SWITCHES>` and `--pad2 <SWITCHES>` plug a pad into a port and hold those switches
+down for the whole run. The value is the hexadecimal switch bits of the frame (`800` Up to `001` X). See
+[controller-read](../examples/controller-read/README.md).
