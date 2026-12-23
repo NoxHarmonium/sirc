@@ -9,7 +9,8 @@ IFS=$'\n\t'
 # An example's `make run` can start the VM more than once (one per hardware configuration, say).
 # Each start writes its own numbered trace, and the traces are compared in pairs.
 #
-# Usage: ./check-lazy-equivalence.sh [example ...]   (default: every example with a Makefile)
+# Usage: ./check-lazy-equivalence.sh [example ...]
+#   (default: every example with a Makefile, except those in SLOW_EXAMPLES, which can still be named)
 
 cd "$(dirname "$0")"
 
@@ -18,7 +19,15 @@ if [ "$#" -gt 0 ]; then
 else
     EXAMPLES=()
     for MAKEFILE in */Makefile; do
-        EXAMPLES+=("$(dirname "$MAKEFILE")")
+        EXAMPLE="$(dirname "$MAKEFILE")"
+        # Too long to trace twice on every run: erence plays a whole song, about 49 million
+        # clocks. Lazy polling of the audio device is still compared by audio-sequence and by
+        # device-audio's tests.
+        if [ "$EXAMPLE" = erence ]; then
+            echo "skip $EXAMPLE (too long; name it to compare it)"
+            continue
+        fi
+        EXAMPLES+=("$EXAMPLE")
     done
 fi
 
