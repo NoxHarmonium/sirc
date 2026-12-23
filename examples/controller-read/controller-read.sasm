@@ -1,0 +1,71 @@
+; Reads both controller ports in one pass (SIRCLE system manual, Controller Ports; SIRCULAR manual,
+; Reading the Two Controllers).
+;
+; The pass is 48 accesses to SIRCULAR: two writes to pulse latch, 16 reads of PORT_IN, and 15 clock
+; pulses of two writes each. The first bit read is bit 15 of the frame: four bits of identity, then
+; the switches, a pressed one reading 0.
+;
+; At the end r1 is port 1 and r2 is port 2, with the switches inverted so that 1 means pressed.
+
+.EQU $SIRCULAR_REGION_HIGH          #0x00A0      ; Region 5: 0xA0_0000
+.EQU $PORT_OUT                      #16
+.EQU $PORT_IN                       #17
+
+.EQU $BOTH_LATCHES_LOW              #0x000A      ; A set bit pulls its line low
+.EQU $BOTH_CLOCKS_LOW               #0x0005
+.EQU $SWITCH_BITS                   #0x0FFF
+
+.EQU $DEBUG_SEGMENT                 #0x00E1
+.EQU $DEBUG_EXIT                    #0x0007
+
+; First vector is the reset vector
+.ORG 0x0000
+.DQ @boot
+
+.ORG 0x0200
+:main
+
+MOVI    ah, $SIRCULAR_REGION_HIGH
+MOVI    al, #0
+MOVI    r1, #0
+MOVI    r2, #0
+MOVI    r6, #0
+
+; Pulse latch: the controllers load their switches, and the first bit is on the data lines
+MOVI    r5, $BOTH_LATCHES_LOW
+STOR    ($PORT_OUT, a), r5
+STOR    ($PORT_OUT, a), r6
+LOAD    r3, ($PORT_IN, a)
+
+MOVI    r5, $BOTH_CLOCKS_LOW
+MOVI    r7, #16                 ; Bits still to be shifted into the two words
+
+:next_bit
+; Bit 0 of PORT_IN is port 1
+MOVR    r4, r3
+ANDI    r4, #1
+SHFT    r1, LSL #1
+ORRR    r1, r4
+; Bit 1 is port 2
+SHFT    r3, LSR #1
+ANDI    r3, #1
+SHFT    r2, LSL #1
+ORRR    r2, r3
+SUBI    r7, #1
+BRAN|== @all_read
+
+; Pulse clock: the controllers shift the next bit to the data lines
+STOR    ($PORT_OUT, a), r5
+STOR    ($PORT_OUT, a), r6
+LOAD    r3, ($PORT_IN, a)
+BRAN    @next_bit
+
+:all_read
+XORI    r1, $SWITCH_BITS
+XORI    r2, $SWITCH_BITS
+
+; Stop the simulator via the debug device
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_EXIT
+MOVI    r6, #1
+STOR    (a), r6

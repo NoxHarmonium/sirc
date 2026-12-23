@@ -28,7 +28,11 @@ use device_sircular::{controller::new_standard_pad, new_sircular_device};
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 #[cfg(feature = "video")]
 use frontend::pad::PadBridge;
-use frontend::{pad::SharedPad, wav::LazyWav, AudioSink, SharedSink, Tee};
+use frontend::{
+    pad::{PadButtons, SharedPad},
+    wav::LazyWav,
+    AudioSink, SharedSink, Tee,
+};
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
@@ -75,6 +79,14 @@ fn segment_file_parser(s: &str) -> Result<SegmentFileArg, String> {
             "'{s}' is not in the format <label>:<file>, for example SCRATCH:./data.bin"
         )),
     }
+}
+
+fn pad_parser(s: &str) -> Result<PadButtons, String> {
+    u16::from_str_radix(s, 16)
+        .ok()
+        .filter(|bits| *bits <= PadButtons::SWITCHES)
+        .map(PadButtons)
+        .ok_or_else(|| format!("'{s}' is not switch bits in hexadecimal, 0 to fff"))
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +177,17 @@ pub struct Args {
     #[cfg(feature = "video")]
     #[clap(long, requires_all = ["enable_audio", "enable_video"])]
     play_audio: bool,
+
+    /// Plug a controller into port 1 and hold these switches down, as the hexadecimal switch bits
+    /// of its frame (800 is Up, 001 is X). Without it the port is empty.
+    #[clap(long, value_parser = pad_parser, value_name = "SWITCHES")]
+    #[cfg_attr(feature = "video", clap(conflicts_with = "enable_video"))]
+    pad1: Option<PadButtons>,
+
+    /// The same for port 2.
+    #[clap(long, value_parser = pad_parser, value_name = "SWITCHES")]
+    #[cfg_attr(feature = "video", clap(conflicts_with = "enable_video"))]
+    pad2: Option<PadButtons>,
 
     #[clap(short, long)]
     debug: bool,
@@ -452,6 +475,8 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     }
     // Each port has a pad whose switches the host sets; an unset one is an empty port.
     let pads: [SharedPad; 2] = Default::default();
+    pads[0].set(args.pad1);
+    pads[1].set(args.pad2);
     let mut sircular = new_sircular_device();
     for (port, pad) in pads.iter().enumerate() {
         sircular.connect(port, Box::new(new_standard_pad(pad.clone())));

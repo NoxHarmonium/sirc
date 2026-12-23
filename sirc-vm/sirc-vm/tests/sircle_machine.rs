@@ -2,8 +2,11 @@
 //! from the reset vector in a cartridge or a ROM.
 
 use device_debug::new_debug_device;
+use device_ram::new_ram_device_with_latency;
 use device_sircular::{new_sircular_device, ID_VALUE};
-use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
+use peripheral_bus::{
+    device::BusAssertions, new_bus_peripheral, timing::WORKING_MEMORY_CYCLES, BusPeripheral,
+};
 use peripheral_cpu::{
     coprocessors::processing_unit::{
         definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
@@ -579,4 +582,49 @@ fn sircular_answers_in_region_5() {
         ..Sircle::default()
     });
     assert_eq!(bus.read_address(SIRCULAR_ADDRESS), u16::from(ID_VALUE));
+}
+
+/// The system manual counts a controller pass as 48 loads and stores, each 8 cycles from working
+/// memory plus the register's one wait state, 432 cycles in all (SIRCLE system manual, The
+/// Controller Ports).
+#[test]
+fn an_access_to_sircular_from_working_memory_takes_nine_cycles() {
+    let mut cpu = new_cpu_peripheral();
+    cpu.registers.sr = 0;
+    cpu.registers.ah = (SIRCULAR_ADDRESS >> 16) as u16;
+    cpu.registers.al = 0;
+    cpu.reset();
+    let mut bus = new_bus_peripheral(Box::new(cpu));
+    bus.map_region(
+        "RAM",
+        0,
+        true,
+        Box::new(new_ram_device_with_latency(WORKING_MEMORY_CYCLES)),
+    );
+    bus.map_region("SIRCULAR", 5, true, Box::new(new_sircular_device()));
+    // The reset vector, then two stores to PORT_OUT through `a`.
+    let stores: Vec<u8> = [
+        store(RegisterName::R1, 16, AddressRegisterName::Address),
+        store(RegisterName::R1, 16, AddressRegisterName::Address),
+    ]
+    .concat();
+    bus.write_address(1, 0x0300);
+    for (word, pair) in (0x0300..).zip(stores.chunks(2)) {
+        bus.write_address(word, u16::from_be_bytes([pair[0], pair[1]]));
+    }
+
+    // The cycle each SYNC rises: the reset vector's dispatch, then each instruction.
+    let mut starts = Vec::new();
+    let mut syncing = false;
+    let mut response = BusAssertions::default();
+    while starts.len() < 4 {
+        response = bus.poll_all(response);
+        if response.instruction_sync && !syncing {
+            starts.push(bus.cycle().0);
+        }
+        syncing = response.instruction_sync;
+        assert!(bus.cycle().0 < 1000, "the stores never ran");
+    }
+    assert_eq!(starts[2] - starts[1], 9);
+    assert_eq!(starts[3] - starts[2], 9);
 }
