@@ -843,9 +843,13 @@ impl App {
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if self.song.rows.len() > 1 {
                     self.song.rows.remove(self.cur_row);
-                    self.cur_row = self.cur_row.min(self.song.rows.len() - 1);
-                    self.song.loop_row =
-                        self.song.loop_row.map(|l| l.min(self.song.rows.len() - 1));
+                    // The loop goes on starting at the same music.
+                    let (gone, last) = (self.cur_row, self.song.rows.len() - 1);
+                    self.song.loop_row = self
+                        .song
+                        .loop_row
+                        .map(|l| (l - usize::from(l > gone)).min(last));
+                    self.cur_row = gone.min(last);
                     self.touch();
                 }
             }
@@ -1523,6 +1527,18 @@ mod tests {
         assert_eq!(a.song.loop_row, Some(5));
         a.handle_key(ctrl('d'));
         assert_eq!(a.song.rows.len(), 32);
+        assert_eq!(a.song.loop_row, Some(4), "deleted above it");
+        // Deleting the loop row itself, or one below it, leaves the number.
+        for row in [4, 9] {
+            a.cur_row = row;
+            a.handle_key(ctrl('d'));
+            assert_eq!(a.song.loop_row, Some(4), "deleted row {row}");
+        }
+        // Unless it was the last row.
+        a.song.loop_row = Some(a.song.rows.len() - 1);
+        a.cur_row = a.song.rows.len() - 1;
+        a.handle_key(ctrl('d'));
+        assert_eq!(a.song.loop_row, Some(a.song.rows.len() - 1));
     }
 
     #[test]
