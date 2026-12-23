@@ -2,25 +2,29 @@
 //!
 //! The simulation owns the main loop and the window is serviced from inside it, so this uses winit's
 //! `pump_app_events`, which handles whatever events are waiting and returns, rather than `run_app`,
-//! which never does. Events are taken in on every `present_frame` and `poll_input`, so a window that
-//! is not being shown frames (a paused debugger) still sees a close. This must be used from the main
-//! thread on macOS and Windows, as winit requires.
+//! which never does. Events are taken in on every `present_frame`, `poll_input` and `service`, so a
+//! window that is not being shown frames (a paused debugger) still sees a close. This must be used
+//! from the main thread on macOS and Windows, as winit requires.
 //!
 //! Frames are held to the console's rate with a `FramePacer`, and are not synchronised to the display
 //! (see `Shell::create`), so a display that is slower than the console does not slow it down. The picture is scaled by `pixels` with a
 //! nearest-neighbour filter and kept at its aspect ratio, with bars where the window is the wrong
-//! shape. Sound is `audio::LiveAudio`, which plays on the host's default output device; gamepads are
-//! not handled here yet (E8).
+//! shape. Sound is `audio::LiveAudio`, which plays on the host's default output device. The keyboard
+//! and any gamepads are the console's controllers (`input`).
 //!
 //! The browser has its own frontend (E12): the pump is a desktop-only way of running winit.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 
 pub mod audio;
+pub mod input;
 
 use std::{fmt, sync::Arc, time::Duration};
 
-use frontend::{pacing::FramePacer, Frame, Frontend, FrontendError, InputState, StereoSample};
+use frontend::{
+    pacing::FramePacer, pad::PadButtons, Frame, Frontend, FrontendError, InputState, StereoSample,
+};
+use input::{key_button, Gamepads};
 use log::debug;
 use pixels::{Pixels, SurfaceTexture};
 use winit::{
@@ -62,6 +66,8 @@ struct Shell {
     window: Option<Arc<Window>>,
     pixels: Option<Pixels<'static>>,
     quit_requested: bool,
+    /// The switches the keyboard holds down.
+    keys: PadButtons,
     error: Option<String>,
 }
 
@@ -109,12 +115,20 @@ impl ApplicationHandler for Shell {
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.quit_requested = true,
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed()
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape) =>
-            {
-                self.quit_requested = true;
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(code) = event.physical_key else {
+                    return;
+                };
+                let pressed = event.state.is_pressed();
+                if code == KeyCode::Escape && pressed {
+                    self.quit_requested = true;
+                }
+                if let Some(button) = key_button(code) {
+                    self.keys = input::hold(self.keys, button, pressed);
+                }
             }
+            // A key released while another window has the keyboard is never reported.
+            WindowEvent::Focused(false) => self.keys = PadButtons::default(),
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(pixels) = self.pixels.as_mut() {
                     if let Err(error) = pixels.resize_surface(size.width, size.height) {
@@ -132,6 +146,7 @@ pub struct WindowFrontend {
     event_loop: EventLoop<()>,
     shell: Shell,
     pacer: Option<FramePacer>,
+    gamepads: Gamepads,
 }
 
 impl fmt::Debug for WindowFrontend {
@@ -162,6 +177,7 @@ impl WindowFrontend {
             window: None,
             pixels: None,
             quit_requested: false,
+            keys: PadButtons::default(),
             error: None,
         };
         let mut event_loop = EventLoop::new().map_err(|error| FrontendError(error.to_string()))?;
@@ -181,6 +197,7 @@ impl WindowFrontend {
             event_loop,
             shell,
             pacer: None,
+            gamepads: Gamepads::open(),
         })
     }
 
@@ -224,9 +241,20 @@ impl Frontend for WindowFrontend {
 
     fn poll_input(&mut self) -> InputState {
         self.pump();
+        let [first, second] = self.gamepads.poll();
         InputState {
             quit_requested: self.shell.quit_requested,
+            // The keyboard is always the first controller, so there is one with no gamepad.
+            pads: [
+                Some(first.map_or(self.shell.keys, |pad| pad.with(self.shell.keys))),
+                second,
+            ],
         }
+    }
+
+    fn service(&mut self) -> bool {
+        self.pump();
+        self.shell.quit_requested
     }
 
     fn is_open(&self) -> bool {

@@ -17,7 +17,7 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
 | `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
-| `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels) and paces frames. Used by `sirc_vm` with the `video` feature |
+| `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
 | `device-video` | lib | The current video device (SIRCADA precursor). Hands each frame to a `Frontend` |
 | `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
@@ -187,7 +187,7 @@ The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant
    wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
 3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
    (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); frame pacing is a `FramePacer` the frontends use, and the desktop window (winit and pixels) is
-   `frontend-window` (E4.3). Audio (cpal) and gamepads (gilrs) are still to come (E5.8, E8).
+   `frontend-window` (E4.3). The window also plays sound (cpal) and reads the keyboard and gamepads (gilrs) as the controllers.
 4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
 5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
    compile for `wasm32-unknown-unknown`. `spin_sleep` is gone: a frontend that shows frames to a clock holds each one back with `frontend::pacing::FramePacer`, and the run loop does not keep time.

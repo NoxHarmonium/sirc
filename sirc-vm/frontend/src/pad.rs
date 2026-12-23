@@ -3,6 +3,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::{Frame, Frontend, FrontendError, InputState, StereoSample};
+
 /// The switches of the standard pad that are held down.
 ///
 /// A set bit is a pressed switch, at its place in the controller's frame (system manual, The
@@ -59,3 +61,72 @@ impl PadButtons {
 /// The controller in one port, shared between the host, which changes it, and the console, which
 /// reads it. `None` is nothing plugged in.
 pub type SharedPad = Rc<Cell<Option<PadButtons>>>;
+
+/// A frontend that passes the host's controls on to the controller ports.
+///
+/// Polling it for input (which the video chip does once a frame) also updates the controllers, so
+/// the console sees new input at frame boundaries. Servicing it does not.
+#[derive(Debug)]
+pub struct PadBridge {
+    inner: Box<dyn Frontend>,
+    pads: [SharedPad; 2],
+}
+
+impl PadBridge {
+    #[must_use]
+    pub fn new(inner: Box<dyn Frontend>, pads: [SharedPad; 2]) -> Self {
+        Self { inner, pads }
+    }
+}
+
+impl Frontend for PadBridge {
+    fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), FrontendError> {
+        self.inner.present_frame(frame)
+    }
+
+    fn push_audio(&mut self, samples: &[StereoSample]) {
+        self.inner.push_audio(samples);
+    }
+
+    fn poll_input(&mut self) -> InputState {
+        let input = self.inner.poll_input();
+        for (pad, state) in self.pads.iter().zip(input.pads) {
+            pad.set(state);
+        }
+        input
+    }
+
+    fn service(&mut self) -> bool {
+        self.inner.service()
+    }
+
+    fn is_open(&self) -> bool {
+        self.inner.is_open()
+    }
+
+    fn set_frame_rate(&mut self, frame_rate_hz: f64) {
+        self.inner.set_frame_rate(frame_rate_hz);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::HeadlessFrontend;
+
+    #[test]
+    fn what_the_host_holds_reaches_the_ports_when_input_is_polled() {
+        let pads: [SharedPad; 2] = Default::default();
+        let mut host = HeadlessFrontend::new();
+        host.set_input(InputState {
+            pads: [Some(PadButtons::A), None],
+            ..InputState::default()
+        });
+        pads[1].set(Some(PadButtons::B));
+        let mut bridge = PadBridge::new(Box::new(host), pads.clone());
+        assert_eq!(pads[0].get(), None, "not before the host is asked");
+        let _ = bridge.poll_input();
+        assert_eq!(pads[0].get(), Some(PadButtons::A));
+        assert_eq!(pads[1].get(), None, "the host has no second pad");
+    }
+}

@@ -1439,7 +1439,7 @@ impl Device for VideoDevice {
     // The window must be looked after while the simulation is held at a breakpoint, or it cannot be
     // moved or closed.
     fn service_host(&mut self) -> bool {
-        if self.frontend.poll_input().quit_requested {
+        if self.frontend.service() {
             self.quit_requested = true;
         }
         self.quit_requested
@@ -1809,7 +1809,11 @@ mod tests {
         fn poll_input(&mut self) -> frontend::InputState {
             frontend::InputState {
                 quit_requested: self.quit,
+                ..frontend::InputState::default()
             }
+        }
+        fn service(&mut self) -> bool {
+            self.quit
         }
         fn is_open(&self) -> bool {
             self.open
@@ -1910,6 +1914,27 @@ mod tests {
             );
             assert_eq!(video_device.service_host(), quit);
         }
+    }
+
+    // Looking after the window at a breakpoint is not a frame, so the controllers must not change.
+    #[test]
+    fn servicing_the_host_leaves_the_controllers_as_the_last_frame_had_them() {
+        use frontend::pad::{PadBridge, PadButtons, SharedPad};
+
+        let pads: [SharedPad; 2] = Default::default();
+        pads[0].set(Some(PadButtons::A));
+        let mut host = frontend::HeadlessFrontend::new();
+        host.set_input(frontend::InputState {
+            pads: [Some(PadButtons::B), None],
+            ..frontend::InputState::default()
+        });
+        let mut video_device = new_video_device(
+            Region::Ntsc,
+            Box::new(PadBridge::new(Box::new(host), pads.clone())),
+        );
+
+        assert!(!video_device.service_host());
+        assert_eq!(pads[0].get(), Some(PadButtons::A));
     }
 
     #[test]

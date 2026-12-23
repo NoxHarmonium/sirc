@@ -125,13 +125,13 @@ impl<S: AudioSink> AudioSink for SharedSink<S> {
 }
 
 /// What the host's controls say right now.
-///
-/// The controller ports are SIRCULAR's (E10 and the SIRCULAR manual); the buttons are added here
-/// with them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InputState {
     /// The user asked to stop, for example by closing the window.
     pub quit_requested: bool,
+    /// The switches held on the controller of each port, or `None` for a port with no
+    /// controller.
+    pub pads: [Option<pad::PadButtons>; 2],
 }
 
 /// A frontend could not do what it was asked.
@@ -159,8 +159,13 @@ pub trait Frontend: fmt::Debug {
 
     /// Reads the controls. This is when the frontend takes in what the host has told it (a key, a
     /// closed window), so the state returned is as fresh as the call, whether or not frames are being
-    /// shown. A host that is paused calls it to find out whether to stop.
+    /// shown.
     fn poll_input(&mut self) -> InputState;
+
+    /// Looks after the host while the console is stopped (at a breakpoint): takes in what the host
+    /// has told the frontend and returns whether the user has asked to stop. The console is not
+    /// given the controls, which it only sees through `poll_input`, once a frame.
+    fn service(&mut self) -> bool;
 
     /// Whether the frontend can still show frames. A closed window cannot. This is as of the last
     /// `present_frame` or `poll_input`: it does not take in new events.
@@ -234,6 +239,10 @@ impl Frontend for HeadlessFrontend {
     fn poll_input(&mut self) -> InputState {
         self.input
     }
+
+    fn service(&mut self) -> bool {
+        self.input.quit_requested
+    }
 }
 
 #[cfg(test)]
@@ -293,6 +302,7 @@ mod tests {
         assert!(!frontend.poll_input().quit_requested);
         frontend.set_input(InputState {
             quit_requested: true,
+            ..InputState::default()
         });
         assert!(frontend.poll_input().quit_requested);
         assert!(frontend.is_open());
