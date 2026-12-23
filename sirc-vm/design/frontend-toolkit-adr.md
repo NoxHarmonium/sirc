@@ -86,10 +86,11 @@ Use `winit` 0.30, `pixels` 0.17, `cpal` 0.18 and `gilrs` 0.11, behind the `Front
   preview through `cpal` 0.18, the same version and the same open-then-`build_output_stream` calls as `frontend_window`
   (it was on 0.15), and its sample formats are the same four (`f32`, `i16`, `u16`, `i32`). It does not use `winit`,
   `pixels` or `gilrs`, because it is a terminal program (`ratatui` and `crossterm`, which only `erence`
-  depends on), so it has no window to pace. It keeps its own player and does not share `frontend_window`'s
-  `PlaybackBuffer`: ERENCE plays a finished render from memory and jumps back at a loop point, while the simulator streams
-  samples as they are made, and the two have nothing in common but the resampling arithmetic. A windowed editor would
-  use `winit` and `pixels` as this ADR says, and could then share the buffer; nothing here stops that.
+  depends on), so it has no window to pace. For now it keeps its own player and does not share `frontend_window`'s
+  `PlaybackBuffer`, because ERENCE plays a finished render from memory and jumps back at a loop point, while the simulator
+  streams samples as they are made. Issue 747 would have the preview stream too, and that is a reason to share the buffer
+  while ERENCE stays a terminal program: the buffer needs no window, though it would have to move out of the
+  `frontend_window` crate, which depends on `winit` and `pixels`.
 - **E12:** the browser build was shown to work for the frontend; the core crate's build for wasm is separate.
 - **A dependency note for the PR that adds them:** four direct dependencies, a fifth (`wgpu`) named in the browser build to
   pin it, and `pollster` and the `wasm-bindgen` crates in the prototype only. The prototype adds nothing to the workspace.
