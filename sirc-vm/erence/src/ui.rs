@@ -167,7 +167,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D add/delete row  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition (not x c n)"
@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn the_keys_are_all_visible_in_an_ordinary_terminal() {
         let s = screen(&app(), 80, 24);
-        for keys in ["^R import MIDI", "^Q quit", "F8 on the", "chip"] {
+        for keys in ["^R import MIDI", "^Q quit", "Ins/^D", "F8 on the", "chip"] {
             assert!(s.contains(keys), "{keys}: {s}");
         }
     }
