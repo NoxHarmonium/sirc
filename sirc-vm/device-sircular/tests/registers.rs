@@ -65,6 +65,8 @@ fn the_registers_have_their_reset_values() {
         let expected = match offset {
             reg::ID => u16::from(ID_VALUE),
             reg::A_STATUS | reg::B_STATUS => u16::from(TXRDY),
+            // Both data lines and CTSA are pulled up.
+            reg::PORT_IN => 0x07,
             _ => 0,
         };
         assert_eq!(read(&mut bus, offset), expected, "offset {offset}");
