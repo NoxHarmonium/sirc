@@ -24,6 +24,7 @@ use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail,
 
 use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
+use device_sircular::new_sircular_device;
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 use frontend::{wav::LazyWav, AudioSink, SharedSink, Tee};
 use peripheral_bus::clock::Region;
@@ -237,6 +238,7 @@ fn main() {
             "device_audio",
             "device_debug",
             "device_ram",
+            "device_sircular",
             "device_terminal",
             "device_video",
             "peripheral_bus",
@@ -427,6 +429,8 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
         cartridge: args.cartridge.as_ref().map(read_image),
+        // SIRCULAR is the console's own glue, so it is always there.
+        sircular: Some(Box::new(new_sircular_device())),
         ..Sircle::default()
     };
     if args.dev_devices {
