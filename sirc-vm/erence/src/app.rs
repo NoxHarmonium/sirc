@@ -17,7 +17,7 @@ use crate::audio::Audio;
 use crate::browse::{Browser, Chosen};
 use crate::check::Checker;
 use crate::midi::MidiFile;
-use crate::preview::{ChipPlayback, Preview, RowClock};
+use crate::preview::{ChipPlayback, Preview, RowMove};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -61,6 +61,13 @@ impl PromptKind {
     }
 }
 
+/// What the song marker is following.
+struct Playing {
+    /// The song and mutes the preview was last given; `None` for the chip's own sequencers, which
+    /// play what they were loaded with.
+    sent: Option<(Song, [bool; CHANNELS])>,
+}
+
 /// Choosing which parts of a MIDI file go into which channels.
 pub struct MidiPick {
     pub file: MidiFile,
@@ -97,6 +104,9 @@ pub struct App {
     pub prompt: Option<Prompt>,
     pub midi: Option<MidiPick>,
     pub browser: Option<Browser>,
+    heard_row: Option<usize>,
+    /// Rows put in and taken out that the preview has not been told of.
+    moved: Vec<RowMove>,
     /// Where a file was last chosen from.
     last_dir: Option<PathBuf>,
     pub status: String,
@@ -105,7 +115,7 @@ pub struct App {
     /// The Ctrl key that is waiting for `y`, because it would discard unsaved changes.
     armed: Option<char>,
     audio: Box<dyn Audio>,
-    play: Option<RowClock>,
+    play: Option<Playing>,
     pub checker: Checker,
 }
 
@@ -177,6 +187,8 @@ impl App {
             prompt: None,
             midi: None,
             browser: None,
+            heard_row: None,
+            moved: Vec::new(),
             last_dir: None,
             status: "F1 pattern  F2 instruments  F3 song  Space play  Ctrl-S save  Ctrl-Q quit"
                 .into(),
@@ -217,7 +229,7 @@ impl App {
     /// Row being played, from the audio position.
     #[must_use]
     pub fn play_row(&self) -> Option<usize> {
-        self.play?.row_at(self.audio.position()?)
+        self.heard_row
     }
 
     #[must_use]
@@ -248,9 +260,13 @@ impl App {
         let start = from_row.min(self.song.rows.len().saturating_sub(1));
         match Preview::new(self.song.clone(), start, self.effective_mute()) {
             Ok(source) => {
-                self.play = Some(RowClock::new(&self.song, start));
+                self.moved.clear();
+                self.play = Some(Playing {
+                    sent: Some((self.song.clone(), self.effective_mute())),
+                });
                 self.audio.play(Box::new(source));
-                self.info("Playing (preview)");
+                self.heard_row = self.audio.row();
+                self.info("Playing (preview): edits are heard as you make them");
             }
             Err(e) => self.fail(e),
         }
@@ -261,8 +277,9 @@ impl App {
         let tail = RenderOpts::default().tail_seconds;
         match ChipPlayback::new(&self.song, self.effective_mute(), tail) {
             Ok(source) => {
-                self.play = Some(RowClock::new(&self.song, 0));
+                self.play = Some(Playing { sent: None });
                 self.audio.play(Box::new(source));
+                self.heard_row = self.audio.row();
                 self.info("Playing on the chip's sequencers, as a program will hear it");
             }
             Err(e) => self.fail(e),
@@ -271,6 +288,15 @@ impl App {
 
     /// Called between key presses, to report what has happened since.
     pub fn refresh(&mut self) {
+        let mute = self.effective_mute();
+        if let Some(Playing { sent: Some(sent) }) = &mut self.play {
+            if sent.0 != self.song || sent.1 != mute || !self.moved.is_empty() {
+                *sent = (self.song.clone(), mute);
+                self.audio.update(&self.song, mute, &self.moved);
+            }
+        }
+        self.moved.clear();
+        self.heard_row = self.play.as_ref().and_then(|_| self.audio.row());
         self.checker.update(&self.song);
         if self.playing() && self.audio.overrun() {
             self.fail("The sequencer missed a tick: lengthen the tick");
@@ -280,6 +306,7 @@ impl App {
     fn stop_playback(&mut self) {
         self.audio.stop();
         self.play = None;
+        self.heard_row = None;
     }
 
     /// Play one note on the selected instrument, on channel 0's settings, for auditioning.
@@ -308,6 +335,7 @@ impl App {
         match ChipPlayback::new(&song, [false; CHANNELS], 0.5) {
             Ok(source) => {
                 self.play = None;
+                self.heard_row = None;
                 self.audio.play(Box::new(source));
             }
             Err(e) => self.fail(e),
@@ -836,6 +864,7 @@ impl App {
                     self.song
                         .rows
                         .insert(self.cur_row, [Cell::default(); CHANNELS]);
+                    self.moved.push(RowMove::Inserted(self.cur_row));
                     if let Some(l) = &mut self.song.loop_row {
                         if *l >= self.cur_row {
                             *l += 1;
@@ -847,6 +876,7 @@ impl App {
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if self.song.rows.len() > 1 {
                     self.song.rows.remove(self.cur_row);
+                    self.moved.push(RowMove::Deleted(self.cur_row));
                     // The loop goes on starting at the same music.
                     let (gone, last) = (self.cur_row, self.song.rows.len() - 1);
                     self.song.loop_row = self
@@ -1693,11 +1723,36 @@ mod tests {
         source: Option<Box<dyn SampleSource>>,
         position: u64,
         overrun: bool,
+        made: Vec<(i16, i16)>,
+        rows: Vec<(u64, usize)>,
+        updates: Vec<(Song, [bool; CHANNELS])>,
+        moves: Vec<RowMove>,
     }
 
     impl Audio for Recording {
         fn play(&mut self, source: Box<dyn SampleSource>) {
-            self.0.borrow_mut().source = Some(source);
+            let mut heard = self.0.borrow_mut();
+            heard.source = Some(source);
+            (heard.made, heard.rows) = (Vec::new(), Vec::new());
+        }
+        fn row(&mut self) -> Option<usize> {
+            let mut heard = self.0.borrow_mut();
+            // Run the source on to where the test says it has been heard.
+            let more = (heard.position as usize + 1).saturating_sub(heard.made.len());
+            let mut out = Vec::new();
+            let source = heard.source.as_mut()?;
+            source.generate(&mut out, more);
+            let rows = source.take_rows();
+            heard.made.append(&mut out);
+            heard.rows.extend(rows);
+            let position = heard.position;
+            let last = heard.rows.iter().rev().find(|&&(at, _)| at <= position);
+            last.map(|&(_, row)| row)
+        }
+        fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
+            let mut heard = self.0.borrow_mut();
+            heard.updates.push((song.clone(), mute));
+            heard.moves.extend_from_slice(moves);
         }
         fn stop(&mut self) {
             self.0.borrow_mut().source = None;
@@ -1712,9 +1767,10 @@ mod tests {
     }
 
     impl Recording {
+        /// Everything the source makes, including what has been run to find the row.
         fn samples(&self) -> Vec<(i16, i16)> {
-            let mut out = Vec::new();
             let mut heard = self.0.borrow_mut();
+            let mut out = std::mem::take(&mut heard.made);
             heard.source.as_mut().unwrap().generate(&mut out, 500_000);
             out
         }
@@ -1744,9 +1800,45 @@ mod tests {
         let row = u64::from(a.song.speed) * u64::from(a.song.tick);
         assert_eq!(a.play_row(), Some(4));
         audio.0.borrow_mut().position = u64::from(a.song.tick) + row * 2;
+        a.refresh();
         assert_eq!(a.play_row(), Some(6));
         a.handle_key(key(KeyCode::F(7)));
         assert_eq!(a.play_row(), None);
+    }
+
+    #[test]
+    fn edits_and_mutes_reach_the_preview_while_it_plays_but_not_the_chip() {
+        let (mut a, audio) = two_notes();
+        let sent = |audio: &Recording| audio.0.borrow().updates.len();
+        a.handle_key(key(KeyCode::F(5)));
+        a.refresh();
+        assert_eq!(sent(&audio), 0, "nothing has changed");
+        a.song.rows[2][1].note = NoteCell::Off;
+        a.refresh();
+        a.refresh();
+        assert_eq!(sent(&audio), 1, "once for each change");
+        type_keys(&mut a, "\\");
+        a.refresh();
+        assert_eq!(sent(&audio), 2);
+        assert!(audio.0.borrow().updates[1].1[0], "channel 1 is muted");
+        a.handle_key(key(KeyCode::F(8)));
+        a.song.rows[2][1].note = NoteCell::None;
+        a.refresh();
+        assert_eq!(sent(&audio), 2);
+    }
+
+    #[test]
+    fn the_preview_is_told_of_rows_put_in_and_taken_out() {
+        let (mut a, audio) = two_notes();
+        a.handle_key(key(KeyCode::F(5)));
+        a.refresh();
+        a.handle_key(key(KeyCode::Insert));
+        a.handle_key(ctrl('d'));
+        a.refresh();
+        // The song is as it was, but the playhead has still to follow both.
+        let row = a.cur_row;
+        let told = [RowMove::Inserted(row), RowMove::Deleted(row)];
+        assert_eq!(audio.0.borrow().moves, told);
     }
 
     #[test]

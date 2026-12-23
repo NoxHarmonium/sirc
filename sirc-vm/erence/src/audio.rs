@@ -2,6 +2,7 @@
 //! of the sound card, and a [`PlaybackBuffer`] resamples them from the chip's rate to the card's.
 //! The card's callback only takes what is there: it has too little time to run the chip in.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -9,9 +10,11 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use frontend::{PlaybackBuffer, StereoSample};
+use sirc_umf::song::{Song, CHANNELS};
 use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::preview::SampleSource;
+use crate::preview::{kept, RowMove};
 
 /// What the application needs from an audio back end.
 pub trait Audio {
@@ -20,6 +23,12 @@ pub trait Audio {
     fn stop(&mut self);
     /// Samples of the source heard so far, or `None` when nothing is playing.
     fn position(&self) -> Option<u64>;
+    /// The row being heard.
+    fn row(&mut self) -> Option<usize> {
+        None
+    }
+    /// Passes an edit on to what is playing.
+    fn update(&mut self, _song: &Song, _mute: [bool; CHANNELS], _moves: &[RowMove]) {}
     /// Whether what is playing has made the chip miss a deadline.
     fn overrun(&self) -> bool {
         false
@@ -64,6 +73,8 @@ struct Shared {
     /// Set once the source has no more: the silence after it has been queued.
     ended: bool,
     overrun: bool,
+    /// Rows queued and not yet heard, after the one being heard.
+    rows: VecDeque<(u64, usize)>,
 }
 
 impl Shared {
@@ -76,6 +87,7 @@ impl Shared {
             made: 0,
             ended: false,
             overrun: false,
+            rows: VecDeque::new(),
         }
     }
 
@@ -107,6 +119,21 @@ impl Shared {
         let heard = (self.made + silence).saturating_sub(waiting);
         (!self.ended || heard < self.made).then_some(heard)
     }
+
+    /// Keeps the rows waiting to be heard on the same music.
+    fn move_rows(&mut self, moves: &[RowMove]) {
+        for (_, row) in &mut self.rows {
+            *row = kept(*row, moves);
+        }
+    }
+
+    fn row(&mut self) -> Option<usize> {
+        let heard = self.position()?;
+        while self.rows.get(1).is_some_and(|&(at, _)| at <= heard) {
+            self.rows.pop_front();
+        }
+        self.rows.front().map(|&(_, row)| row)
+    }
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -115,6 +142,13 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 
 /// A source to feed from, and the number it was started under.
 type Start = (u64, Box<dyn SampleSource>);
+
+/// What the editor asks of the feeding thread.
+enum Command {
+    Play(Start),
+    /// An edit for the source started under this number.
+    Update(u64, Box<Song>, [bool; CHANNELS], Vec<RowMove>),
+}
 
 /// The feeding thread's side.
 #[derive(Default)]
@@ -151,6 +185,7 @@ impl Feeder {
         if state.number == *number {
             state.made += samples.len() as u64;
             state.overrun = source.overrun();
+            state.rows.extend(source.take_rows());
             state.buffer.push(&samples);
             if ended {
                 // Silence after the end, so that the last of it is played.
@@ -166,23 +201,41 @@ impl Feeder {
         true
     }
 
-    /// Feeds whatever was last started, until the editor's end of `starts` is dropped.
-    fn run(mut self, starts: &Receiver<Start>, shared: &Mutex<Shared>) {
+    /// Called between stretches, so every row the source has started is in the queue.
+    fn obey(&mut self, command: Command, shared: &Mutex<Shared>) {
+        match command {
+            Command::Play(start) => self.source = Some(start),
+            Command::Update(number, song, mute, moves) => {
+                // The source may have ended with rows still to be heard.
+                let mut state = lock(shared);
+                if state.number == number {
+                    state.move_rows(&moves);
+                }
+                drop(state);
+                if let Some((_, source)) = self.source.as_mut().filter(|s| s.0 == number) {
+                    source.update(&song, mute, &moves);
+                }
+            }
+        }
+    }
+
+    /// Feeds whatever was last started, until the editor's end of `commands` is dropped.
+    fn run(mut self, commands: &Receiver<Command>, shared: &Mutex<Shared>) {
         loop {
             let next = if self.step(shared) {
-                starts.try_recv().ok()
+                commands.try_recv().ok()
             } else if self.source.is_some() {
-                match starts.recv_timeout(NAP) {
-                    Ok(start) => Some(start),
+                match commands.recv_timeout(NAP) {
+                    Ok(command) => Some(command),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             } else {
-                let Ok(start) = starts.recv() else { return };
-                Some(start)
+                let Ok(command) = commands.recv() else { return };
+                Some(command)
             };
-            if next.is_some() {
-                self.source = next;
+            if let Some(command) = next {
+                self.obey(command, shared);
             }
         }
     }
@@ -194,7 +247,7 @@ fn chip_hz() -> u32 {
 
 pub struct CpalAudio {
     shared: Arc<Mutex<Shared>>,
-    starts: Sender<Start>,
+    commands: Sender<Command>,
     _stream: cpal::Stream,
 }
 
@@ -224,12 +277,12 @@ impl CpalAudio {
         }
         .map_err(|e| format!("audio stream: {e}"))?;
         stream.play().map_err(|e| format!("audio start: {e}"))?;
-        let (starts, queue) = channel();
+        let (commands, queue) = channel();
         let fed = Arc::clone(&shared);
         std::thread::spawn(move || Feeder::default().run(&queue, &fed));
         Ok(Self {
             shared,
-            starts,
+            commands,
             _stream: stream,
         })
     }
@@ -259,7 +312,7 @@ impl Audio for CpalAudio {
     fn play(&mut self, source: Box<dyn SampleSource>) {
         let number = lock(&self.shared).start();
         // Sending fails only if the thread has gone, and then there is silence.
-        let _ = self.starts.send((number, source));
+        let _ = self.commands.send(Command::Play((number, source)));
     }
 
     fn stop(&mut self) {
@@ -268,6 +321,16 @@ impl Audio for CpalAudio {
 
     fn position(&self) -> Option<u64> {
         lock(&self.shared).position()
+    }
+
+    fn row(&mut self) -> Option<usize> {
+        lock(&self.shared).row()
+    }
+
+    fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
+        let number = lock(&self.shared).number;
+        let update = Command::Update(number, Box::new(song.clone()), mute, moves.to_vec());
+        let _ = self.commands.send(update);
     }
 
     fn overrun(&self) -> bool {
@@ -394,21 +457,57 @@ mod tests {
     }
 
     #[test]
+    fn the_row_shown_is_the_one_being_heard() {
+        let mut shared = Shared::new(chip_hz());
+        shared.start();
+        shared.rows.extend([(0, 3), (100, 4), (200, 5)]);
+        shared.made = 300;
+        shared
+            .buffer
+            .push(&[StereoSample { left: 0, right: 0 }; 150]);
+        // 150 samples have been heard, though row 5 has been made.
+        assert_eq!(shared.row(), Some(4));
+        assert_eq!(shared.rows.len(), 2);
+    }
+
+    /// A source that starts one row, at the top of its first stretch.
+    struct OneRow(Option<usize>);
+
+    impl SampleSource for OneRow {
+        fn generate(&mut self, out: &mut Vec<(i16, i16)>, frames: usize) {
+            out.resize(out.len() + frames, (0, 0));
+        }
+        fn take_rows(&mut self) -> Vec<(u64, usize)> {
+            self.0.take().map(|row| (0, row)).into_iter().collect()
+        }
+    }
+
+    #[test]
+    fn rows_already_queued_move_with_an_edit_even_after_the_source_ends() {
+        let mut rig = Rig::new(chip_hz());
+        let number = lock(&rig.shared).start();
+        rig.feeder.source = Some((number, Box::new(OneRow(Some(0)))));
+        rig.feeder.step(&rig.shared);
+        rig.feeder.source = None;
+        let moves = vec![RowMove::Inserted(0)];
+        let song = Box::new(Song::default());
+        let update = Command::Update(number, song, [false; CHANNELS], moves);
+        rig.feeder.obey(update, &rig.shared);
+        assert_eq!(lock(&rig.shared).row(), Some(1));
+    }
+
+    #[test]
     fn the_feeding_thread_fills_ahead_and_ends_with_the_editor() {
         let shared = Arc::new(Mutex::new(Shared::new(chip_hz())));
-        let (starts, queue) = channel::<Start>();
+        let (commands, queue) = channel::<Command>();
         let fed = Arc::clone(&shared);
         let thread = std::thread::spawn(move || Feeder::default().run(&queue, &fed));
         let number = lock(&shared).start();
-        starts
-            .send((
-                number,
-                Box::new(Ramp {
-                    next: 0,
-                    left: 30_000,
-                }),
-            ))
-            .unwrap();
+        let ramp = Box::new(Ramp {
+            next: 0,
+            left: 30_000,
+        });
+        commands.send(Command::Play((number, ramp))).unwrap();
         let full = |s: &Shared| s.buffer.queued() >= AHEAD * s.buffer.wanted();
         for _ in 0..2000 {
             if full(&lock(&shared)) {
@@ -417,7 +516,7 @@ mod tests {
             std::thread::sleep(NAP);
         }
         assert!(full(&lock(&shared)));
-        drop(starts);
+        drop(commands);
         thread.join().unwrap();
     }
 }

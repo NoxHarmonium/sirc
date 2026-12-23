@@ -39,10 +39,14 @@ first: press `y` to go ahead. An imported sample is saved relative to the song w
 absolute path otherwise.
 
 Space, F5 and F6 play with ERENCE's own sequencer: it writes each row's notes to the voices as the row comes round, so
-playing starts at once from any row and a looping song goes round for as long as you like. Edits made while it plays are
-heard the next time you press play.
+playing starts at once from any row and a looping song goes round for as long as you like.
 
-F8 compiles the song and lets the chip's sequencers play it, which is what a program that loads the export hears, sample
+You can edit while it plays. Notes, rows, the tempo and the loop are followed from the next row. A change of level, pan,
+filter, mute or instrument is made with the sound faded out for a few milliseconds. Changing an instrument or a sample
+also drops the notes being held, which sound again when next played. A song that stops compiling keeps playing as it
+last was, and the bottom line says why. There is about an eighth of a second between a change and hearing it.
+
+F8 compiles the song as it is and lets the chip's sequencers play it, which is what a program that loads the export hears, sample
 for sample. The preview is the same music but not the same samples, because the sequencer takes a few memory reads to
 reach each note. Listen with F8 before you export: it also shows a tick too short for the sequencers to keep up.
 
