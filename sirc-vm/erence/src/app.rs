@@ -1613,21 +1613,13 @@ mod tests {
         assert!(a.status.starts_with("Playing"), "{}", a.status);
     }
 
-    /// A scratch folder for one test.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("erence-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn enter(a: &mut App) {
         a.handle_key(key(KeyCode::Enter));
     }
 
     #[test]
     fn a_tune_played_on_the_keys_is_saved_reopened_exported_and_rendered() {
-        let dir = scratch("session");
+        let dir = empty_dir("session");
         let tune = dir.join("tune.erence");
         let mut a = App::new(
             Song::default(),
@@ -1635,7 +1627,7 @@ mod tests {
             Box::new(NullAudio::default()),
         );
         // A phrase on the piano keys: C, E, G, an octave up, then a note off
-        type_keys(&mut a, "zcg]z1");
+        type_keys(&mut a, "zcb]z1");
         assert_eq!(a.cur_row, 5);
         assert!(a.dirty);
 
@@ -1651,22 +1643,34 @@ mod tests {
         enter(&mut b);
         assert_eq!(b.song.to_text(), a.song.to_text(), "{}", b.status);
         assert_eq!(b.path.as_deref(), Some(tune.as_path()));
-        assert_eq!(b.song.rows[3][0].note, NoteCell::On(51));
-        assert_eq!(b.song.rows[4][0].note, NoteCell::Off);
+        // C, E and G in the fourth octave, the C above, and the note off
+        let phrase: Vec<NoteCell> = b.song.rows[..5].iter().map(|r| r[0].note).collect();
+        let on = |n| NoteCell::On(n);
+        assert_eq!(phrase, [on(39), on(43), on(46), on(51), NoteCell::Off]);
 
         // Export the assembly and render the audio under the names the prompts offer
         b.handle_key(ctrl('e'));
         enter(&mut b);
         let asm = std::fs::read_to_string(dir.join("tune.sasm")).unwrap();
-        assert!(
-            asm.contains(":erence_image") && asm.contains(":erence_done_mask"),
-            "{asm}"
+        let image = compile::compile(&b.song, [false; CHANNELS]).unwrap();
+        // The count of the image's words comes first, and the exporter writes all of them.
+        let first = format!(
+            ":erence_image\n.DQ #0x{:04X}{:04X}\n",
+            image.words.len(),
+            image.words[0]
         );
+        assert!(!image.words.is_empty() && asm.contains(&first), "{asm}");
+        assert_eq!(asm, compile::export_asm(&b.song, &image));
         b.handle_key(ctrl('w'));
         enter(&mut b);
-        let wav = std::fs::read(dir.join("tune.wav")).unwrap();
-        assert!(wav.starts_with(b"RIFF"), "{}", b.status);
-        assert!(wav.len() > 44, "the render is not empty");
+        let heard = sirc_umf::wav::read_wav(&dir.join("tune.wav")).unwrap();
+        let want = compile::render(&b.song, &RenderOpts::default(), false).unwrap();
+        assert_eq!(heard.samples.len(), want.frames.len(), "{}", b.status);
+        for (got, (l, r)) in heard.samples.iter().zip(&want.frames) {
+            let mixed = (f32::from(*l) / 32768.0 + f32::from(*r) / 32768.0) / 2.0;
+            assert_eq!(*got, mixed);
+        }
+        assert!(heard.samples.iter().any(|v| v.abs() > 0.05), "silent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
