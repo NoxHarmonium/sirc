@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
+use midly::{MetaMessage, MidiMessage, SmfBytemap, Timing, TrackEvent, TrackEventKind};
 use sirc_umf::song::{note_name, Cell, NoteCell, CHANNELS, MAX_NOTE, MAX_ROWS};
 use sirc_umf::OUTPUT_RATE_HZ;
 
@@ -16,24 +16,54 @@ const LOWEST_KEY: u8 = 21;
 /// Microseconds to a beat in a file that does not say: 120 beats a minute.
 const DEFAULT_TEMPO: u32 = 500_000;
 
-/// The event added to the end of each track before it is read, to see whether it gets that far:
-/// a sequencer-specific one holding `ERENCE`, straight after the event before it.
-const MARK: &[u8] = b"ERENCE";
+/// The event added to the end of each track before it is read, to see whether reading gets that
+/// far: a sequencer-specific one holding `ERENCE`, written here without its delta time.
+const MARK_EVENT: &[u8] = b"\xFF\x7F\x06ERENCE";
 
-/// The file with the mark on the end of every track.
-///
+const DAMAGED: &str = "it is cut short";
+
+/// The MIDI data of a file, which may be wrapped in a RIFF one.
+fn unwrapped(data: &[u8]) -> &[u8] {
+    // Each RIFF chunk is a name, a length, that much, and a byte to make the length even.
+    fn chunk(data: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+        let (head, rest) = data.split_first_chunk::<8>()?;
+        let (id, length) = head.split_at(4);
+        let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]);
+        let length = usize::try_from(length).unwrap_or(usize::MAX);
+        let (body, after) = rest.split_at(length.min(rest.len()));
+        Some((id, body, after.get(length % 2..).unwrap_or_default()))
+    }
+    let Some((b"RIFF", body, _)) = chunk(data) else {
+        return data;
+    };
+    let Some(mut rest) = body.strip_prefix(b"RMID") else {
+        return data;
+    };
+    while let Some((id, body, after)) = chunk(rest) {
+        if id == b"data" {
+            return body;
+        }
+        rest = after;
+    }
+    data
+}
+
+/// The file with the mark on the end of every track, and where each track and its mark are.
+struct Marked {
+    data: Vec<u8>,
+    /// For each track, where its first event and the mark's delta time are.
+    tracks: Vec<(usize, usize)>,
+}
+
 /// midly stops reading a track, without saying so, at the first thing it cannot make out. Its
 /// `strict` feature says so, but also refuses files for faults that lose nothing, such as a port
-/// number above 127. So the mark is looked for instead: if it is not the last thing read from a
-/// track, something before it was not understood.
-fn marked(data: &[u8]) -> Result<Vec<u8>, &'static str> {
-    const DAMAGED: &str = "it is cut short";
-    // A MIDI file may be wrapped in a RIFF one.
-    let start = data.windows(4).position(|w| w == b"MThd").unwrap_or(0);
-    let mut rest = &data[start..];
+/// number above 127. So a mark is looked for instead: if it is not read where it was put, something
+/// before it was not understood.
+fn marked(file: &[u8]) -> Result<Marked, &'static str> {
+    let mut rest = unwrapped(file);
     let declared = rest.get(10..12).map(|n| u16::from_be_bytes([n[0], n[1]]));
-    let mut out = Vec::with_capacity(data.len());
-    let mut tracks = 0;
+    let mut data = Vec::with_capacity(file.len());
+    let mut tracks = Vec::new();
     while let Some((head, body)) = rest.split_first_chunk::<8>() {
         let (id, length) = head.split_at(4);
         let length = u32::from_be_bytes([length[0], length[1], length[2], length[3]]);
@@ -46,28 +76,44 @@ fn marked(data: &[u8]) -> Result<Vec<u8>, &'static str> {
             }
             break;
         };
-        out.extend_from_slice(id);
+        data.extend_from_slice(id);
         if id == b"MTrk" {
-            tracks += 1;
-            let event = [0x00, 0xFF, 0x7F, MARK.len() as u8];
             let marked_length = length
-                .checked_add((event.len() + MARK.len()) as u32)
+                .checked_add(1 + MARK_EVENT.len() as u32)
                 .ok_or(DAMAGED)?;
-            out.extend_from_slice(&marked_length.to_be_bytes());
-            out.extend_from_slice(body);
-            out.extend_from_slice(&event);
-            out.extend_from_slice(MARK);
+            data.extend_from_slice(&marked_length.to_be_bytes());
+            let start = data.len();
+            data.extend_from_slice(body);
+            tracks.push((start, data.len()));
+            data.push(0);
+            data.extend_from_slice(MARK_EVENT);
         } else {
-            out.extend_from_slice(&head[4..]);
-            out.extend_from_slice(body);
+            data.extend_from_slice(&head[4..]);
+            data.extend_from_slice(body);
         }
         rest = after;
     }
-    if declared.is_some_and(|n| tracks < n) {
+    if declared.is_some_and(|n| tracks.len() < usize::from(n)) {
         return Err(DAMAGED);
     }
     // Not a MIDI file at all: leave midly to say what is wrong with it.
-    Ok(if out.is_empty() { data.to_vec() } else { out })
+    if data.is_empty() {
+        data = file.to_vec();
+    }
+    Ok(Marked { data, tracks })
+}
+
+/// Whether a track was read through to its mark: the event before the mark ends where the mark was
+/// put, and the mark is read from there.
+fn whole(data: &[u8], (start, mark): (usize, usize), track: &[(&[u8], TrackEvent)]) -> bool {
+    let at = |bytes: &[u8]| bytes.as_ptr() as usize - data.as_ptr() as usize;
+    let Some((&(last, _), before)) = track.split_last() else {
+        return false;
+    };
+    let ended = before
+        .last()
+        .map_or(start, |&(bytes, _)| at(bytes) + bytes.len());
+    ended == mark && last == MARK_EVENT && at(last) == mark + 1
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,26 +216,25 @@ impl MidiFile {
     /// rather than beats, or if it has no notes.
     pub fn parse(data: &[u8]) -> Result<Self, String> {
         let unreadable = |why: &dyn std::fmt::Display| format!("cannot read this MIDI file: {why}");
-        let data = marked(data).map_err(|e| unreadable(&e))?;
-        let smf = Smf::parse(&data).map_err(|e| unreadable(&e))?;
+        let Marked { data, tracks } = marked(data).map_err(|e| unreadable(&e))?;
+        let smf = SmfBytemap::parse(&data).map_err(|e| unreadable(&e))?;
+        if smf.tracks.len() != tracks.len() {
+            return Err(unreadable(&DAMAGED));
+        }
         let Timing::Metrical(ticks) = smf.header.timing else {
             return Err("this MIDI file times its notes in frames, not beats".into());
         };
         let mut parts = Vec::new();
         let mut tempos = Vec::new();
         for (index, track) in smf.tracks.iter().enumerate() {
-            let whole = matches!(
-                track.last().map(|e| e.kind),
-                Some(TrackEventKind::Meta(MetaMessage::SequencerSpecific(MARK)))
-            );
-            if !whole {
+            if !whole(&data, tracks[index], track) {
                 return Err(unreadable(&format!("track {} is damaged", index + 1)));
             }
             let mut name = format!("Track {}", index + 1);
             let mut now = 0u64;
             let mut held = BTreeMap::<(u8, u8), u64>::new();
             let mut notes = BTreeMap::<u8, Vec<Note>>::new();
-            for event in track {
+            for (_, event) in track {
                 now += u64::from(event.delta.as_int());
                 match event.kind {
                     TrackEventKind::Meta(MetaMessage::TrackName(text)) => {
@@ -360,7 +405,7 @@ impl MidiFile {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use midly::{Format, Header, TrackEvent};
+    use midly::{Format, Header, Smf};
 
     const BEAT: u32 = 96;
 
@@ -567,6 +612,58 @@ pub mod tests {
         for length in 14..good.len() {
             assert!(MidiFile::parse(&good[..length]).is_err(), "{length}");
         }
+    }
+
+    /// A file of one track holding `events`, which are written as they are.
+    fn raw(events: &[u8]) -> Vec<u8> {
+        let mut data = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk".to_vec();
+        data.extend_from_slice(&u32::try_from(events.len()).unwrap().to_be_bytes());
+        data.extend_from_slice(events);
+        data
+    }
+
+    #[test]
+    fn damage_is_not_mistaken_for_the_mark() {
+        // A note, then what is wrong with what follows it.
+        let note = [0x00, 0x90, 60, 90, 0x60, 0x80, 60, 0];
+        let after = |tail: &[u8]| MidiFile::parse(&raw(&[&note[..], tail].concat()));
+        assert!(after(&[]).is_ok());
+        for (what, tail) in [
+            // Half a delta time, which would swallow the mark's, giving it another or none.
+            ("a delta of 128", &[0x81][..]),
+            ("a delta of nothing", &[0x80]),
+            // An event of the mark's kind already there, then a byte that cannot be read.
+            (
+                "a mark of the file's own",
+                b"\x00\xFF\x7F\x06ERENCE\x00\xF4\x00\x90\x3E\x5A",
+            ),
+            // A length that takes in the mark.
+            ("an event too long", &[0x00, 0xFF, 0x01, 0x40, b'x']),
+            ("an event cut off", &[0x00, 0x90, 62]),
+        ] {
+            assert!(after(tail).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_riff_wrapper_is_read_by_its_chunks() {
+        let midi = file(DEFAULT_TEMPO, &[&[(0, 96, 0, 60)]]);
+        let chunk = |id: &[u8], body: &[u8]| {
+            let mut out = id.to_vec();
+            out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            out.extend_from_slice(body);
+            out.resize(out.len() + body.len() % 2, 0);
+            out
+        };
+        // A comment before the data that reads like the start of a MIDI file.
+        let inside = [
+            b"RMID".to_vec(),
+            chunk(b"ICMT", b"MThd is not here!"),
+            chunk(b"data", &midi),
+        ]
+        .concat();
+        let parsed = MidiFile::parse(&chunk(b"RIFF", &inside)).unwrap();
+        assert_eq!(parsed.parts.len(), 1);
     }
 
     #[test]
