@@ -3,11 +3,12 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, WidgetRef, Wrap};
 use ratatui::Frame;
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
 use crate::app::{App, Field, MidiPick, Tab};
+use crate::browse::Browser;
 
 const GUTTER: usize = 6;
 const CELL_W: usize = 12;
@@ -42,6 +43,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         Tab::Song => draw_song(f, body, app),
     }
     draw_status(f, status, app);
+    if let Some(browser) = &app.browser {
+        draw_browser(f, body, browser);
+    }
     if let Some(pick) = &app.midi {
         draw_midi(f, body, pick);
     }
@@ -100,6 +104,24 @@ fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
     ));
     f.render_widget(Clear, area);
     f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_browser(f: &mut Frame, area: Rect, browser: &Browser) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(
+            " {}: {} ",
+            browser.kind.label(),
+            browser.explorer.cwd().display()
+        ))
+        .title_bottom(browser.error.as_ref().map_or_else(
+            || " Enter open  Left up  Tab or / type a path  . hidden  Esc cancel ".to_string(),
+            |e| format!(" {e} "),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    browser.explorer.widget().render_ref(inner, f.buffer_mut());
 }
 
 fn draw_title(f: &mut Frame, area: Rect, app: &App) {
@@ -545,6 +567,18 @@ mod tests {
         for keys in ["^R import MIDI", "^Q quit", "F8 on the", "chip"] {
             assert!(s.contains(keys), "{keys}: {s}");
         }
+    }
+
+    #[test]
+    fn the_file_browser_is_drawn_over_the_pattern() {
+        let mut a = app();
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        a.browser = Some(Browser::new(crate::app::PromptKind::Open, here).unwrap());
+        let s = screen(&a, 100, 24);
+        for text in ["Open: ", "src/", "Tab or / type a path"] {
+            assert!(s.contains(text), "{text}: {s}");
+        }
+        let _ = screen(&a, 1, 1);
     }
 
     #[test]
