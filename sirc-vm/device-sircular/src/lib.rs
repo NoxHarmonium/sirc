@@ -9,7 +9,8 @@
 //!
 //! The device is lazy (`sirc-vm/design/lazy-synchronisation.md`): it is polled while it is
 //! addressed, and on the cycles where a character finishes crossing a serial line or the far end of
-//! one is to be asked for the next.
+//! one is to be asked for the next. `IRQ2` is held while a condition that a channel's mask enables
+//! holds (Interrupts).
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(
@@ -30,7 +31,7 @@ pub mod serial;
 
 use std::any::Any;
 
-use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device};
+use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device, InterruptLine};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
 use ports::{PortDevice, Ports};
 pub use serial::TXRDY;
@@ -110,6 +111,18 @@ impl SircularDevice {
         b.step(now, self.clki_hz, has_pins);
     }
 
+    /// The interrupt line, as the device holds it now: open drain and level-sensitive.
+    fn interrupt(&self) -> BusAssertions {
+        BusAssertions {
+            interrupt_assertion: if self.pending() == 0 {
+                0
+            } else {
+                InterruptLine::Irq2.pin()
+            },
+            ..BusAssertions::default()
+        }
+    }
+
     /// `STATUS`: bit 0 channel A, bit 1 channel B, set while a condition that the channel's mask
     /// enables holds.
     fn pending(&self) -> u8 {
@@ -183,7 +196,7 @@ impl Device for SircularDevice {
         // Letting go of BAS clears the wait-state counter.
         if !(selected && bus.bus_access_strobe) {
             self.waiting = false;
-            return BusAssertions::default();
+            return self.interrupt();
         }
 
         let mut out = BusAssertions {
@@ -204,6 +217,8 @@ impl Device for SircularDevice {
         } else {
             self.waiting = true;
         }
+        // After the access, so that the line drops with the access that clears the condition.
+        out.interrupt_assertion = self.interrupt().interrupt_assertion;
         out
     }
 
@@ -234,6 +249,10 @@ impl Device for SircularDevice {
             .filter_map(Channel::next_event)
             .min()
             .map(|at| Cycle(at.max(now.0 + 1)))
+    }
+
+    fn held_outputs(&self) -> BusAssertions {
+        self.interrupt()
     }
 
     fn as_any(&mut self) -> &mut dyn Any {
