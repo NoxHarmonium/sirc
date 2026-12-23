@@ -1,5 +1,7 @@
 //! The controller port registers (SIRCULAR manual, Controller Port Registers).
 
+const CLKI_HZ: u32 = 10_738_635;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -31,7 +33,7 @@ impl PortDevice for Probe {
 }
 
 fn device_with_probes() -> (SircularDevice, [Levels; 2]) {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     let probes = [Probe::default(), Probe::default()];
     let levels = [probes[0].levels.clone(), probes[1].levels.clone()];
     for (port, probe) in probes.into_iter().enumerate() {
@@ -74,7 +76,7 @@ fn a_set_bit_pulls_its_line_low() {
 
 #[test]
 fn port_in_reads_both_data_lines_and_ctsa() {
-    let mut device = new_sircular_device();
+    let mut device = new_sircular_device(CLKI_HZ);
     assert_eq!(device.read_address(reg::PORT_IN), 0b111);
     device.connect(1, Box::new(Probe::default()));
     assert_eq!(device.read_address(reg::PORT_IN), 0b111);

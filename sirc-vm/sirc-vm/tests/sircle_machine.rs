@@ -4,6 +4,7 @@
 use device_debug::new_debug_device;
 use device_ram::new_ram_device_with_latency;
 use device_sircular::{new_sircular_device, ID_VALUE};
+use peripheral_bus::clock::Region;
 use peripheral_bus::{
     device::BusAssertions, new_bus_peripheral, timing::WORKING_MEMORY_CYCLES, BusPeripheral,
 };
@@ -578,7 +579,7 @@ fn the_audio_segment_is_at_0x0080_0000_and_answers_every_word_of_its_offset_and_
 fn sircular_answers_in_region_5() {
     let mut bus = machine_bus(Sircle {
         cartridge: Some(booting_cartridge()),
-        sircular: Some(Box::new(new_sircular_device())),
+        sircular: Some(Box::new(new_sircular_device(Region::Ntsc.clki_hz()))),
         ..Sircle::default()
     });
     assert_eq!(bus.read_address(SIRCULAR_ADDRESS), u16::from(ID_VALUE));
@@ -601,7 +602,12 @@ fn an_access_to_sircular_from_working_memory_takes_nine_cycles() {
         true,
         Box::new(new_ram_device_with_latency(WORKING_MEMORY_CYCLES)),
     );
-    bus.map_region("SIRCULAR", 5, true, Box::new(new_sircular_device()));
+    bus.map_region(
+        "SIRCULAR",
+        5,
+        true,
+        Box::new(new_sircular_device(Region::Ntsc.clki_hz())),
+    );
     // The reset vector, then two stores to PORT_OUT through `a`.
     let stores: Vec<u8> = [
         store(RegisterName::R1, 16, AddressRegisterName::Address),
