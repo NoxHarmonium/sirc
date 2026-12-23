@@ -5,7 +5,7 @@
 //! takes a moment for a long one, so the report comes in two parts, and an edit made in the
 //! meantime abandons the check for one of the song as it now is.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
 use sirc_umf::compile::{self, describe_usage};
 use sirc_umf::song::{Song, CHANNELS};
@@ -65,9 +65,14 @@ fn work(songs: &Receiver<(u64, Song)>, reports: &Sender<(u64, Report)>) {
         if !compiled {
             continue;
         }
-        report.missed_tick = play_through(&song, &mut || {
-            waiting = songs.try_recv().ok();
-            waiting.is_some()
+        // A newer song makes this check stale, and the editor going away makes it pointless.
+        report.missed_tick = play_through(&song, &mut || match songs.try_recv() {
+            Ok(newer) => {
+                waiting = Some(newer);
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => true,
         });
         if report.missed_tick.is_some() && reports.send((revision, report)).is_err() {
             return;
@@ -157,6 +162,22 @@ mod tests {
             fine: None,
         };
         song
+    }
+
+    #[test]
+    fn a_check_under_way_is_given_up_when_the_editor_goes() {
+        let (songs, song_queue) = channel();
+        let (report_queue, reports) = channel();
+        let thread = std::thread::spawn(move || work(&song_queue, &report_queue));
+        // Minutes of music, so that it cannot have been played through before the drop.
+        let mut song = one_note();
+        song.rows = vec![song.rows[0]; 1024];
+        songs.send((1, song)).unwrap();
+        let (_, first) = reports.recv().unwrap();
+        assert_eq!(first.missed_tick, None);
+        drop(songs);
+        thread.join().unwrap();
+        assert!(reports.recv().is_err(), "no report of the rest");
     }
 
     #[test]
