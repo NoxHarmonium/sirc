@@ -24,9 +24,11 @@ use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail,
 
 use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
-use device_sircular::new_sircular_device;
+use device_sircular::{controller::new_standard_pad, new_sircular_device};
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
-use frontend::{wav::LazyWav, AudioSink, SharedSink, Tee};
+#[cfg(feature = "video")]
+use frontend::pad::PadBridge;
+use frontend::{pad::SharedPad, wav::LazyWav, AudioSink, SharedSink, Tee};
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::{
@@ -241,6 +243,7 @@ fn main() {
             "device_sircular",
             "device_terminal",
             "device_video",
+            "frontend_window",
             "peripheral_bus",
             "peripheral_cpu",
         ])
@@ -429,8 +432,6 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
         cartridge: args.cartridge.as_ref().map(read_image),
-        // SIRCULAR is the console's own glue, so it is always there.
-        sircular: Some(Box::new(new_sircular_device())),
         ..Sircle::default()
     };
     if args.dev_devices {
@@ -449,6 +450,14 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
             writable: segment.writeable,
         });
     }
+    // Each port has a pad whose switches the host sets; an unset one is an empty port.
+    let pads: [SharedPad; 2] = Default::default();
+    let mut sircular = new_sircular_device();
+    for (port, pad) in pads.iter().enumerate() {
+        sircular.connect(port, Box::new(new_standard_pad(pad.clone())));
+    }
+    machine.sircular = Some(Box::new(sircular));
+
     #[cfg(feature = "video")]
     if args.enable_video {
         let window = frontend_window::WindowFrontend::open(
@@ -457,7 +466,8 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
             HEIGHT_PIXELS as usize,
         )
         .expect("the window could not be opened");
-        machine.video = Some(Box::new(new_video_device(region, Box::new(window))));
+        let host = PadBridge::new(Box::new(window), pads);
+        machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
     }
 
     // Check the file options against the RAM there will be, before anything is mapped.
