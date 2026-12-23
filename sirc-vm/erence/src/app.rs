@@ -1613,6 +1613,34 @@ mod tests {
         assert!(a.status.starts_with("Playing"), "{}", a.status);
     }
 
+    /// The frames of a WAV file as ERENCE writes it, read here and not by `sirc_umf`, which mixes the
+    /// channels down: 16-bit stereo at the chip's rate, left first.
+    fn stereo_frames(path: &Path) -> Vec<(i16, i16)> {
+        let file = std::fs::read(path).unwrap();
+        assert_eq!((&file[..4], &file[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+        let half = |at: usize| u16::from_le_bytes([file[at], file[at + 1]]);
+        let word = |at: usize| u32::from(half(at)) | u32::from(half(at + 2)) << 16;
+        assert_eq!(
+            (half(20), half(22), half(34)),
+            (1, 2, 16),
+            "16-bit stereo PCM"
+        );
+        assert_eq!(word(24), 31_960, "the rate");
+        assert_eq!(&file[36..40], b"data");
+        assert_eq!(word(40) as usize, file.len() - 44);
+        file[44..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|f| {
+                (
+                    i16::from_le_bytes([f[0], f[1]]),
+                    i16::from_le_bytes([f[2], f[3]]),
+                )
+            })
+            .collect()
+    }
+
     fn enter(a: &mut App) {
         a.handle_key(key(KeyCode::Enter));
     }
@@ -1661,16 +1689,19 @@ mod tests {
         );
         assert!(!image.words.is_empty() && asm.contains(&first), "{asm}");
         assert_eq!(asm, compile::export_asm(&b.song, &image));
+        // Off centre, so that the two channels differ.
+        b.song.channels[0].pan = 32;
         b.handle_key(ctrl('w'));
         enter(&mut b);
-        let heard = sirc_umf::wav::read_wav(&dir.join("tune.wav")).unwrap();
+        let heard = stereo_frames(&dir.join("tune.wav"));
         let want = compile::render(&b.song, &RenderOpts::default(), false).unwrap();
-        assert_eq!(heard.samples.len(), want.frames.len(), "{}", b.status);
-        for (got, (l, r)) in heard.samples.iter().zip(&want.frames) {
-            let mixed = (f32::from(*l) / 32768.0 + f32::from(*r) / 32768.0) / 2.0;
-            assert_eq!(*got, mixed);
-        }
-        assert!(heard.samples.iter().any(|v| v.abs() > 0.05), "silent");
+        assert!(
+            heard.iter().any(|(l, _)| l.unsigned_abs() > 1500),
+            "silent: {}",
+            b.status
+        );
+        assert!(heard.iter().any(|(l, r)| l != r), "the channels are alike");
+        assert_eq!(heard, want.frames);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

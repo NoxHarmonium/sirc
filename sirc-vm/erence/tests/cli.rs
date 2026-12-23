@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use sirc_umf::compile::{compile, export_asm, render, RenderOpts};
 use sirc_umf::song::{Cell, Song, CHANNELS};
-use sirc_umf::wav::read_wav;
 
 const DEMO: &str = include_str!("../../../examples/erence/demo.erence");
 
@@ -64,6 +63,34 @@ fn image_words(asm: &str) -> Vec<u16> {
     words.take(count).collect()
 }
 
+/// The frames of a WAV file as ERENCE writes it, read here and not by `sirc_umf`, which mixes the
+/// channels down: 16-bit stereo at the chip's rate, left first.
+fn stereo_frames(path: &Path) -> Vec<(i16, i16)> {
+    let file = std::fs::read(path).unwrap();
+    assert_eq!((&file[..4], &file[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+    let half = |at: usize| u16::from_le_bytes([file[at], file[at + 1]]);
+    let word = |at: usize| u32::from(half(at)) | u32::from(half(at + 2)) << 16;
+    assert_eq!(
+        (half(20), half(22), half(34)),
+        (1, 2, 16),
+        "16-bit stereo PCM"
+    );
+    assert_eq!(word(24), 31_960, "the rate");
+    assert_eq!(&file[36..40], b"data");
+    assert_eq!(word(40) as usize, file.len() - 44);
+    file[44..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|f| {
+            (
+                i16::from_le_bytes([f[0], f[1]]),
+                i16::from_le_bytes([f[2], f[3]]),
+            )
+        })
+        .collect()
+}
+
 /// The export is the song's: its memory image, which is not empty, and everything with it.
 fn assert_exports(asm: &str, song: &Song) {
     let image = compile(song, [false; CHANNELS]).unwrap();
@@ -118,21 +145,17 @@ fn the_demo_song_exports_and_renders() {
     let wav = dir.join("demo.wav");
     let out = erence(&["--render", wav.to_str().unwrap(), song.to_str().unwrap()]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    let heard = read_wav(&wav).unwrap();
+    let heard = stereo_frames(&wav);
     let want = render(&read_song(&song), &RenderOpts::default(), false).unwrap();
-    // 3.5 s at 31,960 Hz, and the reader mixes the two channels down.
+    // 3.5 s at 31,960 Hz
     assert!(
-        (110_000..114_000).contains(&heard.samples.len()),
+        (110_000..114_000).contains(&heard.len()),
         "{} frames",
-        heard.samples.len()
+        heard.len()
     );
-    assert!(heard.samples.iter().any(|v| v.abs() > 0.1), "silent");
-    let mixed: Vec<f32> = want
-        .frames
-        .iter()
-        .map(|(l, r)| (f32::from(*l) / 32768.0 + f32::from(*r) / 32768.0) / 2.0)
-        .collect();
-    assert_eq!(heard.samples, mixed);
+    assert!(heard.iter().any(|(l, _)| l.unsigned_abs() > 3000), "silent");
+    assert!(heard.iter().any(|(l, r)| l != r), "the demo is not mono");
+    assert_eq!(heard, want.frames);
 }
 
 #[test]
