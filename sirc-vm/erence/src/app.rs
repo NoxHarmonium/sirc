@@ -1612,4 +1612,96 @@ mod tests {
         a.handle_key(key(KeyCode::F(5)));
         assert!(a.status.starts_with("Playing"), "{}", a.status);
     }
+
+    /// The frames of a WAV file as ERENCE writes it, read here and not by `sirc_umf`, which mixes the
+    /// channels down: 16-bit stereo at the chip's rate, left first.
+    fn stereo_frames(path: &Path) -> Vec<(i16, i16)> {
+        let file = std::fs::read(path).unwrap();
+        assert_eq!((&file[..4], &file[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+        let half = |at: usize| u16::from_le_bytes([file[at], file[at + 1]]);
+        let word = |at: usize| u32::from(half(at)) | u32::from(half(at + 2)) << 16;
+        assert_eq!(
+            (half(20), half(22), half(34)),
+            (1, 2, 16),
+            "16-bit stereo PCM"
+        );
+        assert_eq!(word(24), 31_960, "the rate");
+        assert_eq!(&file[36..40], b"data");
+        assert_eq!(word(40) as usize, file.len() - 44);
+        file[44..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|f| {
+                (
+                    i16::from_le_bytes([f[0], f[1]]),
+                    i16::from_le_bytes([f[2], f[3]]),
+                )
+            })
+            .collect()
+    }
+
+    fn enter(a: &mut App) {
+        a.handle_key(key(KeyCode::Enter));
+    }
+
+    #[test]
+    fn a_tune_played_on_the_keys_is_saved_reopened_exported_and_rendered() {
+        let dir = empty_dir("session");
+        let tune = dir.join("tune.erence");
+        let mut a = App::new(
+            Song::default(),
+            Some(tune.clone()),
+            Box::new(NullAudio::default()),
+        );
+        // A phrase on the piano keys: C, E, G, an octave up, then a note off
+        type_keys(&mut a, "zcb]z1");
+        assert_eq!(a.cur_row, 5);
+        assert!(a.dirty);
+
+        a.handle_key(ctrl('s'));
+        assert!(!a.dirty, "{}", a.status);
+        let saved = std::fs::read_to_string(&tune).unwrap();
+        assert!(saved.starts_with("ERENCE 1"), "{saved}");
+
+        // A second editor opens the file through the prompt and has the same song
+        let mut b = app();
+        b.handle_key(ctrl('o'));
+        type_keys(&mut b, tune.to_str().unwrap());
+        enter(&mut b);
+        assert_eq!(b.song.to_text(), a.song.to_text(), "{}", b.status);
+        assert_eq!(b.path.as_deref(), Some(tune.as_path()));
+        // C, E and G in the fourth octave, the C above, and the note off
+        let phrase: Vec<NoteCell> = b.song.rows[..5].iter().map(|r| r[0].note).collect();
+        let on = |n| NoteCell::On(n);
+        assert_eq!(phrase, [on(39), on(43), on(46), on(51), NoteCell::Off]);
+
+        // Export the assembly and render the audio under the names the prompts offer
+        b.handle_key(ctrl('e'));
+        enter(&mut b);
+        let asm = std::fs::read_to_string(dir.join("tune.sasm")).unwrap();
+        let image = compile::compile(&b.song, [false; CHANNELS]).unwrap();
+        // The count of the image's words comes first, and the exporter writes all of them.
+        let first = format!(
+            ":erence_image\n.DQ #0x{:04X}{:04X}\n",
+            image.words.len(),
+            image.words[0]
+        );
+        assert!(!image.words.is_empty() && asm.contains(&first), "{asm}");
+        assert_eq!(asm, compile::export_asm(&b.song, &image));
+        // Off centre, so that the two channels differ.
+        b.song.channels[0].pan = 32;
+        b.handle_key(ctrl('w'));
+        enter(&mut b);
+        let heard = stereo_frames(&dir.join("tune.wav"));
+        let want = compile::render(&b.song, &RenderOpts::default(), false).unwrap();
+        assert!(
+            heard.iter().any(|(l, _)| l.unsigned_abs() > 1500),
+            "silent: {}",
+            b.status
+        );
+        assert!(heard.iter().any(|(l, r)| l != r), "the channels are alike");
+        assert_eq!(heard, want.frames);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
