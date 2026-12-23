@@ -1,7 +1,10 @@
-//! Audio output. A [`Source`] makes the chip's samples as the sound card asks for them, and a
-//! [`PlaybackBuffer`] resamples them from the chip's rate to the card's.
+//! Audio output. A thread of its own has a [`SampleSource`] make the chip's samples a little ahead
+//! of the sound card, and a [`PlaybackBuffer`] resamples them from the chip's rate to the card's.
+//! The card's callback only takes what is there: it has too little time to run the chip in.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
@@ -41,46 +44,59 @@ impl Audio for NullAudio {
     }
 }
 
-/// Samples made at a time, and the most of the card's buffer filled between two top-ups: small
-/// enough that a slow card, which takes more of the chip's samples for each of its own, is not
-/// left waiting.
+/// Samples made at a time.
 const STRETCH: usize = 256;
+/// How many times the buffer's starting level is kept queued: enough for a card that takes a lot
+/// at once, and for the feeding thread to be late.
+const AHEAD: usize = 2;
+/// How long the feeding thread sleeps when the buffer is full.
+const NAP: Duration = Duration::from_millis(5);
 
-/// What the sound card's thread works from.
-struct Player {
+/// What the sound card's callback, the feeding thread and the editor all see.
+struct Shared {
     device_hz: u32,
     buffer: PlaybackBuffer,
-    source: Option<Box<dyn SampleSource>>,
+    /// Counts the plays and stops, so that samples of an earlier source are not queued.
+    number: u64,
+    playing: bool,
     /// Samples of the source put in the buffer.
     made: u64,
     /// Set once the source has no more: the silence after it has been queued.
     ended: bool,
+    overrun: bool,
 }
 
-impl Player {
+impl Shared {
     fn new(device_hz: u32) -> Self {
         Self {
             device_hz,
             buffer: PlaybackBuffer::new(chip_hz(), device_hz),
-            source: None,
+            number: 0,
+            playing: false,
             made: 0,
             ended: false,
+            overrun: false,
         }
     }
 
-    fn play(&mut self, source: Box<dyn SampleSource>) {
+    /// Empties the buffer for another source, and returns the number to feed it under.
+    fn start(&mut self) -> u64 {
+        self.stop();
+        self.playing = true;
+        self.number
+    }
+
+    fn stop(&mut self) {
         *self = Self {
-            source: Some(source),
+            number: self.number + 1,
             ..Self::new(self.device_hz)
         };
     }
 
-    fn stop(&mut self) {
-        *self = Self::new(self.device_hz);
-    }
-
     fn position(&self) -> Option<u64> {
-        self.source.as_ref()?;
+        if !self.playing {
+            return None;
+        }
         let waiting = self.buffer.queued() as u64;
         // Once the source has ended, the queue also holds the silence that follows it.
         let silence = if self.ended {
@@ -91,37 +107,83 @@ impl Player {
         let heard = (self.made + silence).saturating_sub(waiting);
         (!self.ended || heard < self.made).then_some(heard)
     }
+}
 
-    /// Makes enough to keep the buffer at its starting level, which is also more than one
-    /// stretch of the card's takes.
-    fn top_up(&mut self) {
-        let Some(source) = self.source.as_mut() else {
-            return;
+fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A source to feed from, and the number it was started under.
+type Start = (u64, Box<dyn SampleSource>);
+
+/// The feeding thread's side.
+#[derive(Default)]
+struct Feeder {
+    source: Option<Start>,
+}
+
+impl Feeder {
+    /// Makes one stretch and queues it, if more is wanted. The lock is not held while the chip
+    /// runs. Returns whether anything was queued.
+    fn step(&mut self, shared: &Mutex<Shared>) -> bool {
+        let Some((number, source)) = self.source.as_mut() else {
+            return false;
         };
-        let mut frames = Vec::with_capacity(STRETCH);
-        while !self.ended && self.buffer.queued() < self.buffer.wanted() {
-            frames.clear();
-            source.generate(&mut frames, STRETCH);
-            self.made += frames.len() as u64;
-            let samples: Vec<_> = frames
-                .iter()
-                .map(|&(left, right)| StereoSample { left, right })
-                .collect();
-            self.buffer.push(&samples);
-            if frames.len() < STRETCH {
-                // Silence after the end, so that the last of it is played.
-                self.ended = true;
-                let silence = vec![StereoSample { left: 0, right: 0 }; self.buffer.wanted()];
-                self.buffer.push(&silence);
+        {
+            let state = lock(shared);
+            if state.number != *number {
+                drop(state);
+                self.source = None;
+                return false;
+            }
+            if state.buffer.queued() >= AHEAD * state.buffer.wanted() {
+                return false;
             }
         }
+        let mut frames = Vec::with_capacity(STRETCH);
+        source.generate(&mut frames, STRETCH);
+        let samples: Vec<_> = frames
+            .iter()
+            .map(|&(left, right)| StereoSample { left, right })
+            .collect();
+        let ended = samples.len() < STRETCH;
+        let mut state = lock(shared);
+        if state.number == *number {
+            state.made += samples.len() as u64;
+            state.overrun = source.overrun();
+            state.buffer.push(&samples);
+            if ended {
+                // Silence after the end, so that the last of it is played.
+                state.ended = true;
+                let silence = vec![StereoSample { left: 0, right: 0 }; state.buffer.wanted()];
+                state.buffer.push(&silence);
+            }
+        }
+        drop(state);
+        if ended {
+            self.source = None;
+        }
+        true
     }
 
-    fn fill<T>(&mut self, out: &mut [T], channels: usize, value: impl Fn(f32) -> T + Copy) {
-        // A card may ask for more at once than the buffer is kept at.
-        for part in out.chunks_mut(STRETCH * channels) {
-            self.top_up();
-            self.buffer.fill(part, channels, value);
+    /// Feeds whatever was last started, until the editor's end of `starts` is dropped.
+    fn run(mut self, starts: &Receiver<Start>, shared: &Mutex<Shared>) {
+        loop {
+            let next = if self.step(shared) {
+                starts.try_recv().ok()
+            } else if self.source.is_some() {
+                match starts.recv_timeout(NAP) {
+                    Ok(start) => Some(start),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            } else {
+                let Ok(start) = starts.recv() else { return };
+                Some(start)
+            };
+            if next.is_some() {
+                self.source = next;
+            }
         }
     }
 }
@@ -131,7 +193,8 @@ fn chip_hz() -> u32 {
 }
 
 pub struct CpalAudio {
-    player: Arc<Mutex<Player>>,
+    shared: Arc<Mutex<Shared>>,
+    starts: Sender<Start>,
     _stream: cpal::Stream,
 }
 
@@ -151,7 +214,7 @@ impl CpalAudio {
         let format = config.sample_format();
         let stream_config: cpal::StreamConfig = config.into();
         let channels = usize::from(stream_config.channels);
-        let shared = Arc::new(Mutex::new(Player::new(stream_config.sample_rate)));
+        let shared = Arc::new(Mutex::new(Shared::new(stream_config.sample_rate)));
         let stream = match format {
             cpal::SampleFormat::F32 => build::<f32>(&device, stream_config, &shared, channels),
             cpal::SampleFormat::I16 => build::<i16>(&device, stream_config, &shared, channels),
@@ -161,8 +224,12 @@ impl CpalAudio {
         }
         .map_err(|e| format!("audio stream: {e}"))?;
         stream.play().map_err(|e| format!("audio start: {e}"))?;
+        let (starts, queue) = channel();
+        let fed = Arc::clone(&shared);
+        std::thread::spawn(move || Feeder::default().run(&queue, &fed));
         Ok(Self {
-            player: shared,
+            shared,
+            starts,
             _stream: stream,
         })
     }
@@ -171,48 +238,40 @@ impl CpalAudio {
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    player: &Arc<Mutex<Player>>,
+    shared: &Arc<Mutex<Shared>>,
     channels: usize,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
 {
-    let player = Arc::clone(player);
+    let shared = Arc::clone(shared);
     device.build_output_stream(
         config,
         move |data: &mut [T], _| {
-            player.lock().unwrap_or_else(PoisonError::into_inner).fill(
-                data,
-                channels,
-                T::from_sample,
-            );
+            lock(&shared).buffer.fill(data, channels, T::from_sample);
         },
         |e| eprintln!("audio error: {e}"),
         None,
     )
 }
 
-impl CpalAudio {
-    fn player(&self) -> std::sync::MutexGuard<'_, Player> {
-        self.player.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 impl Audio for CpalAudio {
     fn play(&mut self, source: Box<dyn SampleSource>) {
-        self.player().play(source);
+        let number = lock(&self.shared).start();
+        // Sending fails only if the thread has gone, and then there is silence.
+        let _ = self.starts.send((number, source));
     }
 
     fn stop(&mut self) {
-        self.player().stop();
+        lock(&self.shared).stop();
     }
 
     fn position(&self) -> Option<u64> {
-        self.player().position()
+        lock(&self.shared).position()
     }
 
     fn overrun(&self) -> bool {
-        self.player().source.as_ref().is_some_and(|s| s.overrun())
+        lock(&self.shared).overrun
     }
 }
 
@@ -236,64 +295,129 @@ mod tests {
         }
     }
 
-    /// The left channel of the next `frames` of the card, as the chip's sample values.
-    fn hear(player: &mut Player, frames: usize) -> Vec<i32> {
-        let mut out = vec![0.0_f32; frames * 2];
-        player.fill(&mut out, 2, |level| level);
-        out.chunks(2).map(|f| (f[0] * 32768.0) as i32).collect()
+    /// The card and the feeding thread, taking turns.
+    struct Rig {
+        shared: Mutex<Shared>,
+        feeder: Feeder,
+    }
+
+    impl Rig {
+        fn new(device_hz: u32) -> Self {
+            Self {
+                shared: Mutex::new(Shared::new(device_hz)),
+                feeder: Feeder::default(),
+            }
+        }
+
+        fn play(&mut self, next: i16, left: usize) {
+            let number = lock(&self.shared).start();
+            self.feeder.source = Some((number, Box::new(Ramp { next, left })));
+        }
+
+        fn feed(&mut self) {
+            while self.feeder.step(&self.shared) {}
+        }
+
+        /// What the callback takes: only what has been queued.
+        fn take(&self, frames: usize) -> Vec<i32> {
+            let mut out = vec![0.0_f32; frames * 2];
+            lock(&self.shared).buffer.fill(&mut out, 2, |level| level);
+            out.chunks(2).map(|f| (f[0] * 32768.0) as i32).collect()
+        }
+
+        /// The left channel of the next `frames` of the card, as the chip's sample values, with
+        /// the feeding thread keeping up.
+        fn hear(&mut self, frames: usize) -> Vec<i32> {
+            let mut heard = Vec::new();
+            while heard.len() < frames {
+                self.feed();
+                heard.extend(self.take(STRETCH.min(frames - heard.len())));
+            }
+            heard
+        }
+
+        fn position(&self) -> Option<u64> {
+            lock(&self.shared).position()
+        }
     }
 
     #[test]
     fn samples_are_heard_in_order_and_the_position_counts_them() {
-        let mut player = Player::new(chip_hz());
-        assert_eq!(player.position(), None);
-        player.play(Box::new(Ramp {
-            next: 0,
-            left: 30_000,
-        }));
-        assert_eq!(player.position(), Some(0));
-        // Far more at once than the buffer is kept at.
-        let heard = hear(&mut player, 20_000);
-        assert_eq!(heard, (0..20_000).collect::<Vec<_>>());
-        assert_eq!(player.position(), Some(20_000));
+        let mut rig = Rig::new(chip_hz());
+        assert_eq!(rig.position(), None);
+        rig.play(0, 30_000);
+        assert_eq!(rig.position(), Some(0));
+        assert_eq!(rig.hear(20_000), (0..20_000).collect::<Vec<_>>());
+        assert_eq!(rig.position(), Some(20_000));
+    }
+
+    #[test]
+    fn the_card_gets_silence_until_samples_are_ready_and_then_takes_a_big_bite() {
+        let mut rig = Rig::new(chip_hz());
+        rig.play(1, 30_000);
+        assert!(rig.take(64).iter().all(|&v| v == 0));
+        rig.feed();
+        // A tenth of a second in one go, without the feeding thread getting a turn.
+        assert_eq!(rig.take(3196), (1..=3196).collect::<Vec<_>>());
     }
 
     #[test]
     fn a_source_that_ends_is_heard_to_its_last_sample_and_then_stops() {
-        let mut player = Player::new(chip_hz());
-        player.play(Box::new(Ramp { next: 1, left: 100 }));
-        let heard = hear(&mut player, 300);
+        let mut rig = Rig::new(chip_hz());
+        rig.play(1, 100);
+        let heard = rig.hear(300);
         assert_eq!(heard[..100], (1..=100).collect::<Vec<_>>());
         assert!(heard[100..].iter().all(|&v| v == 0));
-        assert_eq!(player.position(), None);
+        assert_eq!(rig.position(), None);
     }
 
     #[test]
     fn a_slow_card_is_not_left_with_gaps() {
-        let mut player = Player::new(8_000);
-        player.play(Box::new(Ramp {
-            next: 0,
-            left: 30_000,
-        }));
-        hear(&mut player, 4000);
-        assert_eq!(player.buffer.gaps(), 0);
+        let mut rig = Rig::new(8_000);
+        rig.play(0, 30_000);
+        rig.hear(4000);
+        assert_eq!(lock(&rig.shared).buffer.gaps(), 0);
     }
 
     #[test]
-    fn stopping_and_playing_again_starts_from_the_beginning() {
-        let mut player = Player::new(48_000);
-        player.play(Box::new(Ramp {
-            next: 5,
-            left: 10_000,
-        }));
-        hear(&mut player, 1000);
-        player.stop();
-        assert_eq!(player.position(), None);
-        assert!(hear(&mut player, 100).iter().all(|&v| v == 0));
-        player.play(Box::new(Ramp {
-            next: 7,
-            left: 10_000,
-        }));
-        assert_eq!(hear(&mut player, 1)[0], 7);
+    fn stopping_drops_the_source_and_playing_again_starts_from_its_beginning() {
+        let mut rig = Rig::new(48_000);
+        rig.play(5, 10_000);
+        rig.hear(1000);
+        lock(&rig.shared).stop();
+        assert_eq!(rig.position(), None);
+        rig.feed();
+        assert!(rig.feeder.source.is_none());
+        assert!(rig.take(100).iter().all(|&v| v == 0));
+        rig.play(7, 10_000);
+        assert_eq!(rig.hear(1)[0], 7);
+    }
+
+    #[test]
+    fn the_feeding_thread_fills_ahead_and_ends_with_the_editor() {
+        let shared = Arc::new(Mutex::new(Shared::new(chip_hz())));
+        let (starts, queue) = channel::<Start>();
+        let fed = Arc::clone(&shared);
+        let thread = std::thread::spawn(move || Feeder::default().run(&queue, &fed));
+        let number = lock(&shared).start();
+        starts
+            .send((
+                number,
+                Box::new(Ramp {
+                    next: 0,
+                    left: 30_000,
+                }),
+            ))
+            .unwrap();
+        let full = |s: &Shared| s.buffer.queued() >= AHEAD * s.buffer.wanted();
+        for _ in 0..2000 {
+            if full(&lock(&shared)) {
+                break;
+            }
+            std::thread::sleep(NAP);
+        }
+        assert!(full(&lock(&shared)));
+        drop(starts);
+        thread.join().unwrap();
     }
 }
