@@ -496,6 +496,40 @@ mod tests {
     }
 
     #[test]
+    fn the_midi_picker_lists_parts_and_their_channels() {
+        let mut a = app();
+        let data = crate::midi::tests::file(500_000, &[&[(0, 96, 0, 60)], &[(0, 96, 0, 72)]]);
+        a.midi = Some(MidiPick {
+            file: crate::midi::MidiFile::parse(&data).unwrap(),
+            selected: 1,
+            assign: [Some(1), None, Some(0), None, None, None],
+            max_rows: 512,
+        });
+        let s = screen(&a, 100, 24);
+        assert!(s.contains("..3...  Track 1"), "{s}");
+        assert!(s.contains("1.....  Track 2"), "{s}");
+        assert!(s.contains("limit: 512 rows"), "{s}");
+        let _ = screen(&a, 1, 1);
+    }
+
+    #[test]
+    fn the_check_line_shows_memory_or_the_error() {
+        let mut a = app();
+        assert!(screen(&a, 100, 24).contains("checking..."));
+        // No instrument has this number.
+        a.song.rows[0][0].inst = Some(200);
+        for _ in 0..2000 {
+            a.refresh();
+            if a.checker.report().is_some_and(|(_, current)| current) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let s = screen(&a, 100, 24);
+        assert!(s.contains("error: "), "{s}");
+    }
+
+    #[test]
     fn tiny_terminal_does_not_panic() {
         let a = app();
         let _ = screen(&a, 20, 5);
