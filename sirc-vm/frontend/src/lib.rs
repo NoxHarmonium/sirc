@@ -15,7 +15,10 @@ use std::fmt;
 use std::rc::Rc;
 
 pub mod pacing;
+mod playback;
 pub mod wav;
+
+pub use playback::PlaybackBuffer;
 
 /// A finished picture: `width * height` pixels, a row after the row above it, each `0x00RRGGBB`.
 ///
