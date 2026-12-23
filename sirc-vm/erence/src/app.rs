@@ -14,6 +14,7 @@ use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::audio::Audio;
 use crate::check::Checker;
+use crate::midi::MidiFile;
 use crate::preview::{ChipPlayback, Preview, RowClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,7 @@ pub enum PromptKind {
     InstName,
     Title,
     Open,
+    ImportMidi,
 }
 
 impl PromptKind {
@@ -52,9 +54,23 @@ impl PromptKind {
             Self::InstName => "Instrument name",
             Self::Title => "Song title",
             Self::Open => "Open",
+            Self::ImportMidi => "Import MIDI file",
         }
     }
 }
+
+/// Choosing which parts of a MIDI file go into which channels.
+pub struct MidiPick {
+    pub file: MidiFile,
+    pub selected: usize,
+    /// The part each channel takes.
+    pub assign: [Option<usize>; CHANNELS],
+    pub max_rows: usize,
+}
+
+/// The length limit offered for an import, and the step Left and Right change it by.
+const IMPORT_ROWS: usize = 512;
+const IMPORT_ROWS_STEP: usize = 64;
 
 pub struct Prompt {
     pub kind: PromptKind,
@@ -77,6 +93,7 @@ pub struct App {
     pub mute: [bool; CHANNELS],
     pub solo: Option<usize>,
     pub prompt: Option<Prompt>,
+    pub midi: Option<MidiPick>,
     pub status: String,
     pub status_err: bool,
     pub quit: bool,
@@ -153,6 +170,7 @@ impl App {
             mute: [false; CHANNELS],
             solo: None,
             prompt: None,
+            midi: None,
             status: "F1 pattern  F2 instruments  F3 song  Space play  Ctrl-S save  Ctrl-Q quit"
                 .into(),
             status_err: false,
@@ -424,7 +442,77 @@ impl App {
                 }
             }
             PromptKind::ImportSample => self.import_sample(&text),
+            PromptKind::ImportMidi => self.open_midi(Path::new(&text)),
         }
+    }
+
+    fn open_midi(&mut self, path: &Path) {
+        let file = std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(|data| MidiFile::parse(&data));
+        match file {
+            Ok(file) => {
+                let parts = file.parts.len();
+                self.midi = Some(MidiPick {
+                    file,
+                    selected: 0,
+                    assign: std::array::from_fn(|c| (c < parts).then_some(c)),
+                    max_rows: IMPORT_ROWS,
+                });
+            }
+            Err(e) => self.fail(format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn midi_key(&mut self, key: KeyEvent) {
+        let Some(pick) = &mut self.midi else { return };
+        match key.code {
+            KeyCode::Up => pick.selected = pick.selected.saturating_sub(1),
+            KeyCode::Down => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
+            KeyCode::Left => {
+                pick.max_rows = pick
+                    .max_rows
+                    .saturating_sub(IMPORT_ROWS_STEP)
+                    .max(IMPORT_ROWS_STEP);
+            }
+            KeyCode::Right => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
+            KeyCode::Char(c @ '1'..='6') => {
+                let channel = c as usize - '1' as usize;
+                let part = Some(pick.selected);
+                pick.assign[channel] = if pick.assign[channel] == part {
+                    None
+                } else {
+                    part
+                };
+            }
+            KeyCode::Enter => self.import_midi(),
+            KeyCode::Esc => {
+                self.midi = None;
+                self.info("Cancelled");
+            }
+            _ => {}
+        }
+    }
+
+    /// Replaces the pattern with the chosen parts.
+    fn import_midi(&mut self) {
+        let Some(pick) = &self.midi else { return };
+        if pick.assign.iter().all(Option::is_none) {
+            self.fail("Give a part to a channel first, with 1 to 6");
+            return;
+        }
+        let imported = pick
+            .file
+            .import(pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
+        let summary = imported.summary();
+        self.midi = None;
+        self.stop_playback();
+        self.song.rows = imported.rows;
+        self.song.tick = imported.tick;
+        self.song.loop_row = None;
+        self.cur_row = 0;
+        self.touch();
+        self.info(summary);
     }
 
     fn import_sample(&mut self, path: &str) {
@@ -481,6 +569,10 @@ impl App {
             self.prompt_key(key);
             return;
         }
+        if self.midi.is_some() {
+            self.midi_key(key);
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // The answer is a different key from the question, so a held key cannot give it. Another
         // Ctrl key takes the question back and does what it always does.
@@ -490,6 +582,8 @@ impl App {
                     self.info("Cancelled");
                 } else if action == 'q' {
                     self.quit = true;
+                } else if action == 'r' {
+                    self.open_prompt(PromptKind::ImportMidi, String::new());
                 } else {
                     self.open_prompt(PromptKind::Open, String::new());
                 }
@@ -523,6 +617,15 @@ impl App {
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
                     self.open_prompt(PromptKind::Open, String::new());
+                }
+                return;
+            }
+            (KeyCode::Char('r'), true) => {
+                if self.dirty {
+                    self.armed = Some('r');
+                    self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
+                } else {
+                    self.open_prompt(PromptKind::ImportMidi, String::new());
                 }
                 return;
             }
@@ -1558,6 +1661,62 @@ mod tests {
         a.refresh();
         assert!(a.status_err, "{}", a.status);
         assert!(a.status.contains("missed a tick"), "{}", a.status);
+    }
+
+    #[test]
+    fn a_midi_file_is_picked_from_and_replaces_the_pattern() {
+        let dir = empty_dir("midi");
+        let path = dir.join("tune.mid");
+        let data = crate::midi::tests::file(
+            500_000,
+            &[&[(0, 96, 0, 60)], &[(0, 96, 0, 72), (96, 96, 0, 74)]],
+        );
+        std::fs::write(&path, data).unwrap();
+        let mut a = app();
+        type_keys(&mut a, "z");
+        a.handle_key(ctrl('r'));
+        type_keys(&mut a, "y");
+        type_keys(&mut a, path.to_str().unwrap());
+        a.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            a.midi.as_ref().unwrap().assign[..3],
+            [Some(0), Some(1), None]
+        );
+        // Take the first part off channel 1, and put the second on channel 4.
+        type_keys(&mut a, "1");
+        a.handle_key(key(KeyCode::Down));
+        type_keys(&mut a, "4");
+        a.handle_key(key(KeyCode::Enter));
+        assert!(a.midi.is_none(), "{}", a.status);
+        assert!(a.dirty);
+        assert_eq!(a.song.loop_row, None);
+        assert_eq!(a.song.rows[0][0].note, NoteCell::None);
+        assert_eq!(a.song.rows[0][1].note, NoteCell::On(51));
+        assert_eq!(a.song.rows[4][3].note, NoteCell::On(53));
+        assert!(a.status.starts_with("Imported 4 notes"), "{}", a.status);
+        compile::compile(&a.song, [false; CHANNELS]).unwrap();
+    }
+
+    #[test]
+    fn a_midi_import_can_be_cancelled_and_needs_a_part() {
+        let dir = empty_dir("midi-cancel");
+        let path = dir.join("tune.mid");
+        std::fs::write(
+            &path,
+            crate::midi::tests::file(500_000, &[&[(0, 96, 0, 60)]]),
+        )
+        .unwrap();
+        let mut a = app();
+        let before = a.song.clone();
+        a.handle_key(ctrl('r'));
+        type_keys(&mut a, path.to_str().unwrap());
+        a.handle_key(key(KeyCode::Enter));
+        type_keys(&mut a, "1");
+        a.handle_key(key(KeyCode::Enter));
+        assert!(a.status_err && a.midi.is_some(), "{}", a.status);
+        a.handle_key(key(KeyCode::Esc));
+        assert!(a.midi.is_none());
+        assert_eq!(a.song, before);
     }
 
     #[test]

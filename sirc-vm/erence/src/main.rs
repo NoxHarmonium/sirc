@@ -6,6 +6,7 @@
 mod app;
 mod audio;
 mod check;
+mod midi;
 mod preview;
 mod ui;
 
