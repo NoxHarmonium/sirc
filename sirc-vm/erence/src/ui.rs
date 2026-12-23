@@ -80,7 +80,7 @@ fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
         .map(|(index, part)| {
             let channels: String = (0..CHANNELS)
                 .map(|c| {
-                    if pick.assign[c] == Some(index) {
+                    if pick.assign[c].contains(&index) {
                         char::from(b'1' + c as u8)
                     } else {
                         '.'
@@ -99,7 +99,7 @@ fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
         })
         .collect();
     let block = Block::default().borders(Borders::ALL).title(format!(
-        " 1-6 give channel  Left/Right limit: {} rows  Enter replace pattern  Esc cancel ",
+        " 1-6 add/remove  0 none  Left/Right limit: {} rows  Enter import  Esc cancel ",
         pick.max_rows
     ));
     f.render_widget(Clear, area);
@@ -534,13 +534,15 @@ mod tests {
         a.midi = Some(MidiPick {
             file: crate::midi::MidiFile::parse(&data).unwrap(),
             selected: 1,
-            assign: [Some(1), None, Some(0), None, None, None],
+            assign: [&[1][..], &[], &[0, 1], &[], &[], &[]].map(|p| p.iter().copied().collect()),
             max_rows: 512,
         });
         let s = screen(&a, 100, 24);
         assert!(s.contains("..3...  Track 1"), "{s}");
-        assert!(s.contains("1.....  Track 2"), "{s}");
+        assert!(s.contains("1.3...  Track 2"), "{s}");
         assert!(s.contains("limit: 512 rows"), "{s}");
+        // The whole of the key hint fits an ordinary terminal.
+        assert!(screen(&a, 80, 24).contains("Esc cancel"));
         let _ = screen(&a, 1, 1);
     }
 

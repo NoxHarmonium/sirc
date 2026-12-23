@@ -1,10 +1,10 @@
 //! Notes from a Standard MIDI File, to have something to play with in the tracker.
 //!
 //! A file is read into parts, one for each track and MIDI channel that has notes. Up to six of them
-//! are put into ERENCE's channels, snapped to rows, four to a beat. Only the notes and the first
+//! are put into ERENCE's channels, one or several to a channel, snapped to rows, four to a beat. Only the notes and the first
 //! tempo are taken: instruments, velocity and controllers are left to the song.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
 use sirc_umf::song::{note_name, Cell, NoteCell, CHANNELS, MAX_NOTE, MAX_ROWS};
@@ -85,7 +85,7 @@ impl Imported {
             self.rows.len()
         );
         for (count, what) in [
-            (self.chord, "dropped from chords"),
+            (self.chord, "dropped where notes start together"),
             (self.out_of_range, "out of range"),
             (self.past_limit, "past the length limit"),
             (self.held_past_limit, "held past the length limit"),
@@ -197,13 +197,13 @@ impl MidiFile {
         )
     }
 
-    /// Puts the parts `assign` names, by channel, into a pattern of at most `max_rows` rows, on
+    /// Puts the parts `assign` lists for each channel, merged, into a pattern of at most `max_rows` rows, on
     /// `instrument`, for a song of `speed` ticks to a row, which is raised if the tempo is too
     /// slow for it.
     #[must_use]
     pub fn import(
         &self,
-        assign: [Option<usize>; CHANNELS],
+        assign: &[BTreeSet<usize>; CHANNELS],
         max_rows: usize,
         instrument: u8,
         speed: u16,
@@ -233,13 +233,11 @@ impl MidiFile {
             tempo_changes: self.tempo_changes,
         };
         let mut length = 0;
-        for (channel, part) in assign.iter().enumerate() {
-            let Some(part) = part.and_then(|p| self.parts.get(p)) else {
-                continue;
-            };
+        for (channel, parts) in assign.iter().enumerate() {
             // A channel plays one note at a time: of those starting on a row, the highest.
             let mut by_row = BTreeMap::<usize, (u8, usize, bool)>::new();
-            for note in &part.notes {
+            let merged = parts.iter().filter_map(|&p| self.parts.get(p));
+            for note in merged.flat_map(|part| &part.notes) {
                 let Some(pitch) = note.key.checked_sub(LOWEST_KEY).filter(|&n| n <= MAX_NOTE)
                 else {
                     out.out_of_range += 1;
@@ -344,9 +342,9 @@ pub mod tests {
         out
     }
 
-    fn one(channel: usize, part: usize) -> [Option<usize>; CHANNELS] {
-        let mut assign = [None; CHANNELS];
-        assign[channel] = Some(part);
+    fn one(channel: usize, part: usize) -> [BTreeSet<usize>; CHANNELS] {
+        let mut assign: [BTreeSet<usize>; CHANNELS] = Default::default();
+        assign[channel].insert(part);
         assign
     }
 
@@ -381,7 +379,9 @@ pub mod tests {
     fn notes_land_on_rows_with_their_ends_and_the_tempo_sets_the_tick() {
         // Middle C for a beat, a gap of a beat, then the C above for half a beat.
         let data = file(600_000, &[&[(0, 96, 0, 60), (192, 48, 0, 72)]]);
-        let imported = MidiFile::parse(&data).unwrap().import(one(2, 0), 512, 3, 6);
+        let imported = MidiFile::parse(&data)
+            .unwrap()
+            .import(&one(2, 0), 512, 3, 6);
         assert_eq!(
             notes(&imported, 2),
             [
@@ -400,6 +400,36 @@ pub mod tests {
     }
 
     #[test]
+    fn parts_that_share_a_channel_are_merged_in_time_order() {
+        let data = file(
+            DEFAULT_TEMPO,
+            &[
+                // Takes turns with the second part, then starts a note with it.
+                &[(0, 96, 0, 60), (192, 96, 0, 62), (384, 96, 0, 64)],
+                &[(96, 96, 0, 72), (384, 96, 0, 76)],
+            ],
+        );
+        let midi = MidiFile::parse(&data).unwrap();
+        let mut assign = one(0, 0);
+        assign[0].insert(1);
+        let imported = midi.import(&assign, 512, 0, 6);
+        assert_eq!(
+            notes(&imported, 0),
+            [
+                (0, NoteCell::On(39)),
+                (4, NoteCell::On(51)),
+                (8, NoteCell::On(41)),
+                (12, NoteCell::Off),
+                (16, NoteCell::On(55)),
+                (20, NoteCell::Off)
+            ]
+        );
+        // One instrument change for the channel, not one for each part.
+        assert_eq!(imported.rows[4][0].inst, None);
+        assert_eq!((imported.notes, imported.chord), (4, 1));
+    }
+
+    #[test]
     fn what_a_channel_cannot_hold_is_counted() {
         let data = file(
             DEFAULT_TEMPO,
@@ -413,7 +443,7 @@ pub mod tests {
                 (96 * 100, 96, 0, 60),
             ]],
         );
-        let imported = MidiFile::parse(&data).unwrap().import(one(0, 0), 32, 0, 6);
+        let imported = MidiFile::parse(&data).unwrap().import(&one(0, 0), 32, 0, 6);
         assert_eq!(
             notes(&imported, 0),
             [
@@ -438,7 +468,9 @@ pub mod tests {
     fn a_long_note_makes_the_pattern_as_long_as_it_is_held() {
         let import = |beats: u32| {
             let data = file(DEFAULT_TEMPO, &[&[(0, 96 * beats, 0, 60)]]);
-            MidiFile::parse(&data).unwrap().import(one(0, 0), 512, 0, 6)
+            MidiFile::parse(&data)
+                .unwrap()
+                .import(&one(0, 0), 512, 0, 6)
         };
         // Ending inside the limit, exactly on it, and past it.
         for (beats, rows, held) in [(100, 416, 0), (128, 512, 0), (256, 512, 1)] {
@@ -472,7 +504,7 @@ pub mod tests {
             let data = file(tempo, &[&[(0, 96, 0, 60)]]);
             MidiFile::parse(&data)
                 .unwrap()
-                .import(one(0, 0), 512, 0, speed)
+                .import(&one(0, 0), 512, 0, speed)
         };
         // The slowest a file can ask for: 134,052 samples to a row.
         let slow = import(0x00FF_FFFF, 1);
