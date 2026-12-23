@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
-use crate::app::{App, Field, Tab};
+use crate::app::{App, Field, MidiPick, Tab};
 
 const GUTTER: usize = 6;
 const CELL_W: usize = 12;
@@ -37,6 +37,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         Tab::Song => draw_song(f, body, app),
     }
     draw_status(f, status, app);
+    if let Some(pick) = &app.midi {
+        draw_midi(f, body, pick);
+    }
     if let Some(p) = &app.prompt {
         let w = area.width.saturating_sub(8).clamp(20, 80);
         let r = Rect::new(
@@ -52,6 +55,46 @@ pub fn draw(f: &mut Frame, app: &App) {
         let text = format!("{}_", p.buf);
         f.render_widget(Paragraph::new(text).block(block), r);
     }
+}
+
+/// The parts of a MIDI file, and the channels they are to go into.
+fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
+    let shown = usize::from(area.height.saturating_sub(2));
+    let first = (pick.selected + 1).saturating_sub(shown);
+    let lines: Vec<Line> = pick
+        .file
+        .parts
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(shown)
+        .map(|(index, part)| {
+            let channels: String = (0..CHANNELS)
+                .map(|c| {
+                    if pick.assign[c] == Some(index) {
+                        char::from(b'1' + c as u8)
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            let style = if index == pick.selected {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            Line::from(Span::styled(
+                format!("{channels}  {}", part.describe()),
+                style,
+            ))
+        })
+        .collect();
+    let block = Block::default().borders(Borders::ALL).title(format!(
+        " 1-6 give channel  Left/Right limit: {} rows  Enter replace pattern  Esc cancel ",
+        pick.max_rows
+    ));
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn draw_title(f: &mut Frame, area: Rect, app: &App) {
@@ -97,7 +140,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip  ^R import MIDI"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition"
@@ -450,6 +493,40 @@ mod tests {
         let s = screen(&a, 100, 24);
         assert!(s.contains("Save as"), "{s}");
         assert!(s.contains("tune.erence_"));
+    }
+
+    #[test]
+    fn the_midi_picker_lists_parts_and_their_channels() {
+        let mut a = app();
+        let data = crate::midi::tests::file(500_000, &[&[(0, 96, 0, 60)], &[(0, 96, 0, 72)]]);
+        a.midi = Some(MidiPick {
+            file: crate::midi::MidiFile::parse(&data).unwrap(),
+            selected: 1,
+            assign: [Some(1), None, Some(0), None, None, None],
+            max_rows: 512,
+        });
+        let s = screen(&a, 100, 24);
+        assert!(s.contains("..3...  Track 1"), "{s}");
+        assert!(s.contains("1.....  Track 2"), "{s}");
+        assert!(s.contains("limit: 512 rows"), "{s}");
+        let _ = screen(&a, 1, 1);
+    }
+
+    #[test]
+    fn the_check_line_shows_memory_or_the_error() {
+        let mut a = app();
+        assert!(screen(&a, 100, 24).contains("checking..."));
+        // No instrument has this number.
+        a.song.rows[0][0].inst = Some(200);
+        for _ in 0..2000 {
+            a.refresh();
+            if a.checker.report().is_some_and(|(_, current)| current) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let s = screen(&a, 100, 24);
+        assert!(s.contains("error: "), "{s}");
     }
 
     #[test]

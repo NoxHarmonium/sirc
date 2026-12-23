@@ -28,6 +28,7 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | `\` and `/` | Mute / solo the channel |
 | Space, F5, F6, F7 or Esc | Play, play from the top, play from the cursor, stop |
 | F8 | Play on the chip's sequencers, from the top |
+| Ctrl-R | Import notes from a MIDI file |
 
 F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
 file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. F3 holds the song settings: tick
@@ -47,6 +48,19 @@ reach each note. Listen with F8 before you export: it also shows a tick too shor
 
 While you edit, the song is compiled in the background, and the line under the status shows the memory it takes or why
 it does not compile. It is then played through the chip's sequencers, and says so if they miss a tick.
+
+## Importing MIDI
+
+Ctrl-R reads a Standard MIDI File and lists its parts, one for each track and MIDI channel with notes. Give up to six of
+them to channels with 1 to 6, set the length limit with Left and Right (512 rows to start with) and press Enter. The
+pattern is replaced, the tick (and for a very slow file the ticks a row) is set from the file's first tempo, and the
+instruments are left as they are: each channel starts on the instrument selected in the pattern.
+
+Notes are snapped to rows, four to a beat. A channel plays one note at a time, so of notes that start together the
+highest is kept. The status line says what was lost.
+
+A damaged file may be imported only in part, with no warning, because `midly` stops reading a track at the first thing
+it cannot make out. It does the same for one valid thing: a SMPTE offset on frame 29 at 29.97 frames a second.
 
 ## How a song becomes SIRCAS code
 
@@ -88,7 +102,7 @@ stored as paths relative to the song file. See `examples/erence/demo.erence`.
 
 * `sirc-umf`: `song` (model and file format), `compile` (rows to sequences, audio memory image, render, assembly
   export), `wav` (sample import), plus the SIRCAS model itself.
-* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `preview` (the two ways of playing), `check` (the background compile), `audio` (cpal playback).
+* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `preview` (the two ways of playing), `check` (the background compile), `midi` (import, using `midly`), `audio` (cpal playback).
 
 ## Limits
 
