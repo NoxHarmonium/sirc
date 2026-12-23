@@ -13,8 +13,8 @@ use frontend::{PlaybackBuffer, StereoSample};
 use sirc_umf::song::{Song, CHANNELS};
 use sirc_umf::OUTPUT_RATE_HZ;
 
-use crate::preview::RowMove;
 use crate::preview::SampleSource;
+use crate::preview::{kept, RowMove};
 
 /// What the application needs from an audio back end.
 pub trait Audio {
@@ -123,9 +123,7 @@ impl Shared {
     /// Keeps the rows waiting to be heard on the same music.
     fn move_rows(&mut self, moves: &[RowMove]) {
         for (_, row) in &mut self.rows {
-            for m in moves {
-                *row = m.moved(*row + 1).saturating_sub(1);
-            }
+            *row = kept(*row, moves);
         }
     }
 
@@ -203,10 +201,17 @@ impl Feeder {
         true
     }
 
-    fn obey(&mut self, command: Command) {
+    /// Called between stretches, so every row the source has started is in the queue.
+    fn obey(&mut self, command: Command, shared: &Mutex<Shared>) {
         match command {
             Command::Play(start) => self.source = Some(start),
             Command::Update(number, song, mute, moves) => {
+                // The source may have ended with rows still to be heard.
+                let mut state = lock(shared);
+                if state.number == number {
+                    state.move_rows(&moves);
+                }
+                drop(state);
                 if let Some((_, source)) = self.source.as_mut().filter(|s| s.0 == number) {
                     source.update(&song, mute, &moves);
                 }
@@ -230,7 +235,7 @@ impl Feeder {
                 Some(command)
             };
             if let Some(command) = next {
-                self.obey(command);
+                self.obey(command, shared);
             }
         }
     }
@@ -323,11 +328,7 @@ impl Audio for CpalAudio {
     }
 
     fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
-        let number = {
-            let mut shared = lock(&self.shared);
-            shared.move_rows(moves);
-            shared.number
-        };
+        let number = lock(&self.shared).number;
         let update = Command::Update(number, Box::new(song.clone()), mute, moves.to_vec());
         let _ = self.commands.send(update);
     }
@@ -467,6 +468,32 @@ mod tests {
         // 150 samples have been heard, though row 5 has been made.
         assert_eq!(shared.row(), Some(4));
         assert_eq!(shared.rows.len(), 2);
+    }
+
+    /// A source that starts one row, at the top of its first stretch.
+    struct OneRow(Option<usize>);
+
+    impl SampleSource for OneRow {
+        fn generate(&mut self, out: &mut Vec<(i16, i16)>, frames: usize) {
+            out.resize(out.len() + frames, (0, 0));
+        }
+        fn take_rows(&mut self) -> Vec<(u64, usize)> {
+            self.0.take().map(|row| (0, row)).into_iter().collect()
+        }
+    }
+
+    #[test]
+    fn rows_already_queued_move_with_an_edit_even_after_the_source_ends() {
+        let mut rig = Rig::new(chip_hz());
+        let number = lock(&rig.shared).start();
+        rig.feeder.source = Some((number, Box::new(OneRow(Some(0)))));
+        rig.feeder.step(&rig.shared);
+        rig.feeder.source = None;
+        let moves = vec![RowMove::Inserted(0)];
+        let song = Box::new(Song::default());
+        let update = Command::Update(number, song, [false; CHANNELS], moves);
+        rig.feeder.obey(update, &rig.shared);
+        assert_eq!(lock(&rig.shared).row(), Some(1));
     }
 
     #[test]

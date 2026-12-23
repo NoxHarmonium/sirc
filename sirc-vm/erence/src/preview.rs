@@ -32,6 +32,18 @@ impl RowMove {
             Self::Deleted(at) => next - usize::from(at < next),
         }
     }
+
+    /// Where `row` is after this change, or the row before it if it was the one taken out.
+    #[must_use]
+    pub fn kept(self, row: usize) -> usize {
+        self.moved(row + 1).saturating_sub(1)
+    }
+}
+
+/// Where a row is after all of `moves`.
+#[must_use]
+pub fn kept(row: usize, moves: &[RowMove]) -> usize {
+    moves.iter().fold(row, |row, m| m.kept(row))
 }
 
 /// Something that makes the chip's samples, a stretch at a time.
@@ -286,7 +298,9 @@ impl Preview {
         // Rows may have been added since the end was set.
         self.chip.end = None;
         self.upcoming = row + 1;
-        self.started.push((self.chip.made, row));
+        // Marked where it is in the editor, which may be ahead of the song being played.
+        let shown = kept(row, &self.unfollowed);
+        self.started.push((self.chip.made, shown));
         let cells = self.song.rows[row].iter().zip(&self.voices[row]);
         for (c, (cell, &(inst, fine))) in cells.enumerate() {
             let core = &mut self.chip.core;
@@ -352,6 +366,10 @@ impl SampleSource for Preview {
 
     fn update(&mut self, song: &Song, mute: [bool; CHANNELS], moves: &[RowMove]) {
         self.unfollowed.extend_from_slice(moves);
+        // Markers already taken are the caller's to move.
+        for (_, row) in &mut self.started {
+            *row = kept(*row, moves);
+        }
         // A song that does not compile is left alone: the editor says why.
         let Ok(loaded) = Loaded::new(song, mute) else {
             return;
@@ -645,6 +663,22 @@ mod tests {
         // Put in just before the next row, it is played.
         song.rows.insert(4, empty);
         source.update(&song, [false; CHANNELS], &[RowMove::Inserted(4)]);
+        assert_eq!(rows_in(&mut source, 1000), [4]);
+    }
+
+    #[test]
+    fn markers_follow_rows_put_in_while_the_song_does_not_compile() {
+        let empty = [sirc_umf::song::Cell::default(); CHANNELS];
+        let mut song = held_note();
+        song.rows = vec![empty; 8];
+        let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
+        song.rows.insert(0, empty);
+        song.loop_row = Some(99);
+        source.update(&song, [false; CHANNELS], &[RowMove::Inserted(0)]);
+        // The old song goes on, and its rows are marked where they are now.
+        assert_eq!(rows_in(&mut source, 3000), [1, 1, 2, 3]);
+        song.loop_row = Some(0);
+        source.update(&song, [false; CHANNELS], &[]);
         assert_eq!(rows_in(&mut source, 1000), [4]);
     }
 
