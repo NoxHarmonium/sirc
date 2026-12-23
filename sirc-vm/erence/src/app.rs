@@ -366,7 +366,7 @@ impl App {
             Chosen::File(path) => {
                 self.browser = None;
                 self.last_dir = path.parent().map(Path::to_path_buf);
-                self.submit(kind, &path.display().to_string());
+                self.submit_file(kind, &path);
             }
         }
     }
@@ -482,7 +482,9 @@ impl App {
             PromptKind::Save => self.save_to(Path::new(text)),
             PromptKind::ExportAsm => self.export_asm(Path::new(text)),
             PromptKind::ExportWav => self.export_wav(Path::new(text)),
-            PromptKind::Open => self.open_song(Path::new(text)),
+            PromptKind::Open | PromptKind::ImportSample | PromptKind::ImportMidi => {
+                self.submit_file(kind, Path::new(text));
+            }
             PromptKind::Title => {
                 self.song.title = text.to_string();
                 self.touch();
@@ -493,8 +495,17 @@ impl App {
                     self.touch();
                 }
             }
-            PromptKind::ImportSample => self.import_sample(text),
-            PromptKind::ImportMidi => self.open_midi(Path::new(text)),
+        }
+    }
+
+    /// Reads an existing file. A chosen path is passed on as it is: it need not be UTF-8, and
+    /// writing it out as text could name another file.
+    fn submit_file(&mut self, kind: PromptKind, path: &Path) {
+        match kind {
+            PromptKind::Open => self.open_song(path),
+            PromptKind::ImportSample => self.import_sample(path),
+            PromptKind::ImportMidi => self.open_midi(path),
+            _ => {}
         }
     }
 
@@ -568,8 +579,8 @@ impl App {
         self.info(summary);
     }
 
-    fn import_sample(&mut self, path: &str) {
-        let name = Path::new(path)
+    fn import_sample(&mut self, typed: &Path) {
+        let name = typed
             .file_stem()
             .map_or_else(|| "Sample".to_string(), |s| s.to_string_lossy().to_string());
         // A new instrument, or replace the sample of the selected one.
@@ -579,13 +590,20 @@ impl App {
             .get(self.inst_sel)
             .is_some_and(|i| matches!(i.source, Source::Sample { .. }));
         // A relative path is looked for from the working directory, then beside the song.
-        let typed = Path::new(path);
         let full = match self.base_dir() {
             Some(base) if typed.is_relative() && !typed.exists() => base.join(typed),
             _ => typed.to_path_buf(),
         };
-        let full = resolve(&full).display().to_string();
-        let attempt = Instrument::load_sample(&name, &full, None, 39, 4);
+        let full = resolve(&full);
+        // The song file is text, so it can only name a sample by a path that is UTF-8.
+        let Some(full) = full.to_str() else {
+            self.fail(format!(
+                "{}: rename it, its path is not UTF-8",
+                full.display()
+            ));
+            return;
+        };
+        let attempt = Instrument::load_sample(&name, full, None, 39, 4);
         match attempt {
             Ok(inst) => {
                 if existing {
@@ -1836,6 +1854,22 @@ mod tests {
         assert!(a.browser.is_none() && a.prompt.is_none());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_path_that_is_not_utf8_does_not_become_another_file() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = empty_dir("browse-bytes");
+        // The names the chosen ones would turn into, written out as text.
+        std::fs::write(dir.join("a\u{FFFD}.erence"), app().song.to_text()).unwrap();
+        std::fs::write(dir.join("a\u{FFFD}.wav"), "").unwrap();
+        let chosen = |name: &[u8]| dir.join(std::ffi::OsStr::from_bytes(name));
+        let mut a = app();
+        a.submit_file(PromptKind::Open, &chosen(b"a\xFF.erence"));
+        assert!(a.status_err && a.path.is_none(), "{}", a.status);
+        a.submit_file(PromptKind::ImportSample, &chosen(b"a\xFF.wav"));
+        assert!(a.status.contains("not UTF-8"), "{}", a.status);
+    }
+
     #[test]
     fn a_path_can_still_be_typed_from_the_browser() {
         let dir = empty_dir("browse-type");
@@ -1914,7 +1948,7 @@ mod tests {
         // Typed from the working directory, into a song that already has a directory.
         let mut a = app();
         a.path = Some(songs.join("song.erence"));
-        a.import_sample(&from_here(&wav));
+        a.import_sample(Path::new(&from_here(&wav)));
         assert!(!a.status_err, "{}", a.status);
         a.save_to(&songs.join("song.erence"));
         assert_eq!(sample_path(&reopen(&songs.join("song.erence"))), "kick.wav");
@@ -1928,7 +1962,7 @@ mod tests {
 
         // Into a song with no file yet.
         let mut a = app();
-        a.import_sample(&from_here(&wav));
+        a.import_sample(Path::new(&from_here(&wav)));
         a.save_to(&elsewhere);
         assert_eq!(sample_path(&reopen(&elsewhere)), "songs/kick.wav");
         std::fs::remove_dir_all(dir).unwrap();
