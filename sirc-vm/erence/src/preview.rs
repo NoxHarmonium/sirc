@@ -5,6 +5,10 @@
 //! [`ChipPlayback`] loads the compiled song and lets the chip's sequencers play it, which is what a
 //! program hears, to the sample. The first is for working on a song, the second for checking it
 //! before it is exported.
+//!
+//! The preview also takes edits while it plays. Notes, rows, tempo and the loop are read as each
+//! row comes round. A change to what the chip holds (levels, pans, the filter, instruments) is made
+//! with the output faded out for a moment, so that it does not click.
 
 use sirc_umf::compile::{self, NOTE_LATENCY};
 use sirc_umf::core::{reg, Policy, Sircas};
@@ -18,6 +22,12 @@ pub trait SampleSource: Send {
     /// Whether the chip has missed a deadline, which a program would hear.
     fn overrun(&self) -> bool {
         false
+    }
+    /// Takes the song as it now is, if this source can change while it plays.
+    fn update(&mut self, _song: &Song, _mute: [bool; CHANNELS]) {}
+    /// The rows started since this was last asked, each with the sample it started at.
+    fn take_rows(&mut self) -> Vec<(u64, usize)> {
+        Vec::new()
     }
 }
 
@@ -82,43 +92,131 @@ impl Chip {
         Self { core, made: 0, end }
     }
 
-    /// Runs sample periods until `frames` more samples are out or the end is reached. `on_period`
-    /// is called once at the start of each, after the chip has done its boundary work, with the
-    /// number of the period.
-    fn run(
-        &mut self,
-        out: &mut Vec<(i16, i16)>,
-        frames: usize,
-        mut on_period: impl FnMut(&mut Sircas, u64),
-    ) {
-        let wanted = out.len() + frames;
-        while out.len() < wanted && self.end.is_none_or(|end| self.made < end) {
-            let period = self.core.clk() / u64::from(CLKI_PER_FRAME);
+    fn ended(&self) -> bool {
+        self.end.is_some_and(|end| self.made >= end)
+    }
+
+    /// A chip as it comes, going on from the same count of samples.
+    fn restart(&mut self) {
+        let (made, end) = (self.made, self.end);
+        *self = Self {
+            made,
+            ..Self::new(end)
+        };
+    }
+
+    /// The first clock of a sample period, in which the chip does its boundary work.
+    fn begin_period(&mut self) {
+        self.core.clock();
+    }
+
+    /// The rest of the period, and the sample it made: the first period of all makes none.
+    fn end_period(&mut self, out: &mut Vec<(i16, i16)>) {
+        for _ in 1..CLKI_PER_FRAME {
             self.core.clock();
-            on_period(&mut self.core, period);
-            for _ in 1..CLKI_PER_FRAME {
-                self.core.clock();
-            }
-            // The first period of all makes no sample.
-            for frame in self.core.drain_output() {
-                out.push(frame);
-                self.made += 1;
-            }
+        }
+        for frame in self.core.drain_output() {
+            out.push(frame);
+            self.made += 1;
         }
     }
+}
+
+/// Samples taken to fade the output out, and again to fade it in: 3 ms.
+const FADE: u16 = 96;
+
+/// What a song puts on the chip for the preview.
+#[derive(PartialEq, Eq)]
+struct Loaded {
+    words: Vec<u16>,
+    /// Where the sequences start. The preview does not play them, so only the words before this
+    /// (the instruments, pitch tables and samples) matter to it.
+    data: usize,
+    /// Everything the compiled song sets up, except what starts the chip's own sequencers.
+    regs: Vec<(u16, u16)>,
+}
+
+impl Loaded {
+    fn new(song: &Song, mute: [bool; CHANNELS]) -> Result<Self, String> {
+        let image = compile::compile(song, mute)?;
+        let data = image
+            .seq_pc
+            .iter()
+            .flatten()
+            .map(|&pc| usize::from(pc - image.instr_base))
+            .min()
+            .unwrap_or(image.words.len());
+        let regs = image
+            .regs
+            .iter()
+            .filter(|&&(register, _)| {
+                register != reg::SEQ_PERIOD
+                    && (0..CHANNELS).all(|c| register != reg::ch(c, reg::CH_SEQ_PC))
+            })
+            .map(|&(register, value)| {
+                let control = (0..CHANNELS).any(|c| register == reg::ch(c, reg::CH_CONTROL));
+                let off = if control { reg::CONTROL_SEQ_EN } else { 0 };
+                (register, value & !off)
+            })
+            .collect();
+        Ok(Self {
+            words: image.words,
+            data,
+            regs,
+        })
+    }
+
+    fn same_data(&self, other: &Self) -> bool {
+        self.words[..self.data] == other.words[..other.data]
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.same_data(other) && self.regs == other.regs
+    }
+
+    fn load_into(&self, core: &mut Sircas) {
+        for (i, w) in self.words.iter().enumerate() {
+            core.set_ram_word(i, *w);
+        }
+        for &(register, value) in &self.regs {
+            core.reg_write(register, value);
+        }
+    }
+}
+
+/// The instrument and fine pitch in effect at each row, carried down from the cells above as the
+/// compiler carries them.
+fn voices(song: &Song) -> Vec<[(u8, i16); CHANNELS]> {
+    let mut now = [(0u8, 0i16); CHANNELS];
+    song.rows
+        .iter()
+        .map(|row| {
+            for (voice, cell) in now.iter_mut().zip(row) {
+                voice.0 = cell.inst.unwrap_or(voice.0);
+                voice.1 = cell.fine.map_or(voice.1, |f| f.clamp(FINE_MIN, FINE_MAX));
+            }
+            now
+        })
+        .collect()
 }
 
 /// ERENCE's sequencer: notes written to the voices as each row comes round.
 pub struct Preview {
     chip: Chip,
     song: Song,
-    clock: RowClock,
-    /// The instrument and fine pitch in effect at each row, carried down from the cells above as
-    /// the compiler carries them.
     voices: Vec<[(u8, i16); CHANNELS]>,
-    /// Rows started, and the period the next one starts at.
-    count: u64,
+    /// What is on the chip, and what is to replace it once the output has faded out.
+    loaded: Loaded,
+    pending: Option<Loaded>,
+    /// How far the output is faded in, out of [`FADE`].
+    gain: u16,
+    start: usize,
+    /// The row last started.
+    row: Option<usize>,
+    /// Sample periods run, and the one the next row starts at.
+    period: u64,
     next: u64,
+    started: Vec<(u64, usize)>,
 }
 
 impl Preview {
@@ -127,91 +225,131 @@ impl Preview {
     /// # Errors
     /// Returns the compile error if the song cannot be compiled.
     pub fn new(song: Song, start: usize, mute: [bool; CHANNELS]) -> Result<Self, String> {
-        let image = compile::compile(&song, mute)?;
-        let clock = RowClock::new(&song, start);
-        let tail = compile::RenderOpts::default().tail_seconds * OUTPUT_RATE_HZ;
-        let end = clock
-            .loop_row
-            .is_none()
-            .then(|| clock.rows_end() + tail as u64);
-        let mut chip = Chip::new(end);
-        for (i, w) in image.words.iter().enumerate() {
-            chip.core.set_ram_word(i, *w);
-        }
-        // Everything the compiled song sets up, except what starts the chip's own sequencers.
-        for &(register, value) in &image.regs {
-            let starts = register == reg::SEQ_PERIOD
-                || (0..CHANNELS).any(|c| register == reg::ch(c, reg::CH_SEQ_PC));
-            let control = (0..CHANNELS).any(|c| register == reg::ch(c, reg::CH_CONTROL));
-            if !starts {
-                let value = if control {
-                    value & !reg::CONTROL_SEQ_EN
-                } else {
-                    value
-                };
-                chip.core.reg_write(register, value);
-            }
-        }
-        let mut now = [(0u8, 0i16); CHANNELS];
-        let voices = song
-            .rows
-            .iter()
-            .map(|row| {
-                for (voice, cell) in now.iter_mut().zip(row) {
-                    voice.0 = cell.inst.unwrap_or(voice.0);
-                    voice.1 = cell.fine.map_or(voice.1, |f| f.clamp(FINE_MIN, FINE_MAX));
-                }
-                now
-            })
-            .collect();
+        let loaded = Loaded::new(&song, mute)?;
+        let mut chip = Chip::new(None);
+        loaded.load_into(&mut chip.core);
         Ok(Self {
             chip,
-            next: clock.lead,
-            clock,
-            voices,
+            next: u64::from(song.tick),
+            voices: voices(&song),
             song,
-            count: 0,
+            loaded,
+            pending: None,
+            gain: FADE,
+            start,
+            row: None,
+            period: 0,
+            // Until the first row starts, it is the one to show.
+            started: vec![(0, start)],
         })
+    }
+
+    /// The row to start after the last one, in the song as it is now.
+    fn next_row(&self) -> Option<usize> {
+        let next = self.row.map_or(self.start, |row| row + 1);
+        if next < self.song.rows.len() {
+            return Some(next);
+        }
+        self.song.loop_row.filter(|&l| l < self.song.rows.len())
+    }
+
+    /// Starts the row that is due, or sets the end if the song has no more.
+    fn start_row(&mut self) {
+        self.next += u64::from(self.song.speed) * u64::from(self.song.tick);
+        let Some(row) = self.next_row() else {
+            let tail = compile::RenderOpts::default().tail_seconds * OUTPUT_RATE_HZ;
+            let end = self.period + NOTE_LATENCY + tail as u64;
+            self.chip.end.get_or_insert(end);
+            return;
+        };
+        // Rows may have been added since the end was set.
+        self.chip.end = None;
+        self.row = Some(row);
+        self.started.push((self.period, row));
+        let cells = self.song.rows[row].iter().zip(&self.voices[row]);
+        for (c, (cell, &(inst, fine))) in cells.enumerate() {
+            let core = &mut self.chip.core;
+            match cell.note {
+                NoteCell::None => {}
+                NoteCell::Off => core.reg_write(reg::ch(c, reg::CH_COMMAND), 0),
+                NoteCell::On(note) => {
+                    core.reg_write(reg::ch(c, reg::CH_INSTR), u16::from(inst));
+                    core.reg_write(reg::ch(c, reg::CH_FINE), fine as u16 & 0x1FFF);
+                    core.reg_write(reg::ch(c, reg::CH_COMMAND), 0x8000 | u16::from(note));
+                }
+            }
+        }
+    }
+
+    /// Puts the pending change on the chip. New instruments or samples need a chip that is not in
+    /// the middle of playing the old ones, so notes being held are dropped.
+    fn apply(&mut self) {
+        let Some(new) = self.pending.take() else {
+            return;
+        };
+        if new.same_data(&self.loaded) {
+            for write in &new.regs {
+                if !self.loaded.regs.contains(write) {
+                    self.chip.core.reg_write(write.0, write.1);
+                }
+            }
+        } else {
+            self.chip.restart();
+            new.load_into(&mut self.chip.core);
+        }
+        self.loaded = new;
     }
 }
 
 impl SampleSource for Preview {
     fn generate(&mut self, out: &mut Vec<(i16, i16)>, frames: usize) {
-        let Self {
-            chip,
-            song,
-            clock,
-            voices,
-            count,
-            next,
-        } = self;
-        chip.run(out, frames, |core, period| {
-            if period != *next {
-                return;
+        let wanted = out.len() + frames;
+        while out.len() < wanted && !self.chip.ended() {
+            let (period, due) = (self.period, self.next);
+            let before = out.len();
+            // A row is started just after the chip's work at the start of its period.
+            self.chip.begin_period();
+            if period >= due {
+                self.start_row();
             }
-            let Some(row) = clock.nth(*count) else {
-                return;
-            };
-            *count += 1;
-            *next += clock.row_frames;
-            for (c, (cell, &(inst, fine))) in song.rows[row].iter().zip(&voices[row]).enumerate() {
-                match cell.note {
-                    NoteCell::None => {}
-                    NoteCell::Off => core.reg_write(reg::ch(c, reg::CH_COMMAND), 0),
-                    NoteCell::On(note) => {
-                        core.reg_write(reg::ch(c, reg::CH_INSTR), u16::from(inst));
-                        core.reg_write(reg::ch(c, reg::CH_FINE), fine as u16 & 0x1FFF);
-                        core.reg_write(reg::ch(c, reg::CH_COMMAND), 0x8000 | u16::from(note));
-                    }
+            self.chip.end_period(out);
+            self.period += 1;
+            for frame in &mut out[before..] {
+                if self.pending.is_some() {
+                    self.gain = self.gain.saturating_sub(1);
+                } else {
+                    self.gain = (self.gain + 1).min(FADE);
                 }
+                let level = |v: i16| (i32::from(v) * i32::from(self.gain) / i32::from(FADE)) as i16;
+                *frame = (level(frame.0), level(frame.1));
             }
-        });
+            if self.gain == 0 {
+                self.apply();
+            }
+        }
+    }
+
+    fn update(&mut self, song: &Song, mute: [bool; CHANNELS]) {
+        // A song that does not compile is left alone: the editor says why.
+        let Ok(loaded) = Loaded::new(song, mute) else {
+            return;
+        };
+        self.pending = (!loaded.same(&self.loaded)).then_some(loaded);
+        self.voices = voices(song);
+        self.song = song.clone();
+    }
+
+    fn take_rows(&mut self) -> Vec<(u64, usize)> {
+        std::mem::take(&mut self.started)
     }
 }
 
 /// The compiled song, played by the chip's sequencers.
 pub struct ChipPlayback {
     chip: Chip,
+    clock: RowClock,
+    row: Option<usize>,
+    started: Vec<(u64, usize)>,
 }
 
 impl ChipPlayback {
@@ -222,23 +360,42 @@ impl ChipPlayback {
     /// Returns the compile error if the song cannot be compiled.
     pub fn new(song: &Song, mute: [bool; CHANNELS], tail_seconds: f64) -> Result<Self, String> {
         let image = compile::compile(song, mute)?;
+        let clock = RowClock::new(song, 0);
         let end = song
             .loop_row
             .is_none()
-            .then(|| RowClock::new(song, 0).rows_end() + (tail_seconds * OUTPUT_RATE_HZ) as u64);
+            .then(|| clock.rows_end() + (tail_seconds * OUTPUT_RATE_HZ) as u64);
         let mut chip = Chip::new(end);
         image.load_into(&mut chip.core);
-        Ok(Self { chip })
+        Ok(Self {
+            chip,
+            clock,
+            row: None,
+            started: Vec::new(),
+        })
     }
 }
 
 impl SampleSource for ChipPlayback {
     fn generate(&mut self, out: &mut Vec<(i16, i16)>, frames: usize) {
-        self.chip.run(out, frames, |_, _| {});
+        let wanted = out.len() + frames;
+        while out.len() < wanted && !self.chip.ended() {
+            let row = self.clock.row_at(self.chip.made);
+            if row.is_some() && row != self.row {
+                self.row = row;
+                self.started.extend(row.map(|r| (self.chip.made, r)));
+            }
+            self.chip.begin_period();
+            self.chip.end_period(out);
+        }
     }
 
     fn overrun(&self) -> bool {
         self.chip.core.reg_read(reg::STATUS) & reg::STATUS_MEM_OVERRUN != 0
+    }
+
+    fn take_rows(&mut self) -> Vec<(u64, usize)> {
+        std::mem::take(&mut self.started)
     }
 }
 
@@ -328,6 +485,111 @@ mod tests {
         assert_eq!(source.voices[8][0].0, 1);
         let got = drain(&mut source, 2000);
         assert!(got.iter().any(|f| f.0.unsigned_abs() > 1000));
+    }
+
+    /// Four rows of 1,000 samples, looping, with a note held from the first.
+    fn held_note() -> Song {
+        let mut song = Song::default();
+        song.rows = vec![[sirc_umf::song::Cell::default(); CHANNELS]; 4];
+        song.tick = 500;
+        song.speed = 2;
+        song.loop_row = Some(0);
+        song.rows[0][0].note = NoteCell::On(39);
+        song.rows[0][0].inst = Some(0);
+        song
+    }
+
+    fn play(source: &mut Preview, frames: usize) -> Vec<(i16, i16)> {
+        let mut out = Vec::new();
+        source.generate(&mut out, frames);
+        out
+    }
+
+    fn peak(samples: &[(i16, i16)]) -> u16 {
+        samples
+            .iter()
+            .map(|f| f.0.unsigned_abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The biggest step from one sample to the next, which is what a click is.
+    fn step(samples: &[(i16, i16)]) -> i32 {
+        samples
+            .windows(2)
+            .map(|w| (i32::from(w[1].0) - i32::from(w[0].0)).abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_note_added_while_playing_is_heard_when_its_row_comes_round() {
+        let mut song = held_note();
+        song.rows[0][0].note = NoteCell::None;
+        let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
+        assert_eq!(peak(&play(&mut source, 1500)), 0);
+        song.rows[3][0].note = NoteCell::On(39);
+        source.update(&song, [false; CHANNELS]);
+        assert!(source.pending.is_none(), "nothing on the chip changes");
+        assert_eq!(peak(&play(&mut source, 1900)), 0, "not before row 3");
+        assert!(peak(&play(&mut source, 1000)) > 1000);
+    }
+
+    #[test]
+    fn muting_while_playing_fades_without_a_click_and_keeps_the_note_held() {
+        let song = held_note();
+        let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
+        let before = play(&mut source, 2000);
+        let mut mute = [false; CHANNELS];
+        mute[0] = true;
+        source.update(&song, mute);
+        let muted = play(&mut source, 700);
+        assert!(peak(&muted[400..]) < peak(&before) / 20);
+        source.update(&song, [false; CHANNELS]);
+        let back = play(&mut source, 700);
+        assert!(peak(&back[400..]) > peak(&before) / 2, "still held");
+        let all = [before.clone(), muted, back].concat();
+        // No step is much bigger than the waveform's own.
+        assert!(step(&all) <= step(&before[1000..]) * 2, "{}", step(&all));
+    }
+
+    #[test]
+    fn a_changed_instrument_is_loaded_while_the_output_is_faded_out() {
+        let mut song = held_note();
+        let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
+        let before = play(&mut source, 2000);
+        song.instruments[0].adsr[2] = 3;
+        source.update(&song, [false; CHANNELS]);
+        let fade = play(&mut source, usize::from(FADE));
+        assert_eq!(fade.last(), Some(&(0, 0)));
+        assert!(source.pending.is_none(), "it is on the chip");
+        // The held note was dropped; it sounds again when its row comes round.
+        let after = play(&mut source, 4000);
+        assert!(peak(&after) > 100);
+        assert!(step(&[before.clone(), fade, after].concat()) <= step(&before[1000..]) * 2);
+    }
+
+    #[test]
+    fn rows_length_tempo_and_loop_are_followed_while_playing() {
+        let mut song = held_note();
+        song.loop_row = None;
+        let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
+        play(&mut source, 3600);
+        // On the last row: add two, and halve their length.
+        song.rows
+            .extend([[sirc_umf::song::Cell::default(); CHANNELS]; 2]);
+        song.tick = 250;
+        source.update(&song, [false; CHANNELS]);
+        play(&mut source, 1500);
+        let rows: Vec<_> = source.take_rows().into_iter().map(|(_, r)| r).collect();
+        assert_eq!(rows, [0, 0, 1, 2, 3, 4, 5]);
+        // Then make it loop, before it has ended.
+        song.loop_row = Some(4);
+        source.update(&song, [false; CHANNELS]);
+        play(&mut source, 3000);
+        let rows: Vec<_> = source.take_rows().into_iter().map(|(_, r)| r).collect();
+        assert!(rows.len() >= 5 && rows.iter().all(|&r| r >= 4), "{rows:?}");
+        assert!(!source.chip.ended());
     }
 
     #[test]
