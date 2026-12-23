@@ -100,3 +100,24 @@ impl AudioSink for LiveAudio {
             .push(samples);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::Sample;
+
+    #[test]
+    fn a_card_that_takes_integers_gets_them_scaled() {
+        let mut buffer = PlaybackBuffer::new(8_000, 8_000);
+        // More than the buffer waits for before it starts.
+        buffer.push(
+            &[StereoSample {
+                left: 16384,
+                right: -16384,
+            }; 1_000],
+        );
+        let mut out = [0_i16; 2];
+        buffer.fill(&mut out, 2, i16::from_sample);
+        assert_eq!(out, [16384, -16384]);
+    }
+}
