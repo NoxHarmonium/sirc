@@ -53,11 +53,14 @@ it does not compile. It is then played through the chip's sequencers, and says s
 
 Ctrl-R reads a Standard MIDI File and lists its parts, one for each track and MIDI channel with notes. Give up to six of
 them to channels with 1 to 6, set the length limit with Left and Right (512 rows to start with) and press Enter. The
-pattern is replaced, the tick (and for a very slow file the ticks a row) is set from the file's first tempo, and the instruments are left as they are: each channel
-starts on the instrument selected in the pattern.
+pattern is replaced, the tick (and for a very slow file the ticks a row) is set from the file's first tempo, and the
+instruments are left as they are: each channel starts on the instrument selected in the pattern.
 
 Notes are snapped to rows, four to a beat. A channel plays one note at a time, so of notes that start together the
-highest is kept. The status line says what was lost. A file that is cut short or has a track that cannot be read is refused rather than read in part.
+highest is kept. The status line says what was lost.
+
+A damaged file may be imported only in part, with no warning, because `midly` stops reading a track at the first thing
+it cannot make out. It does the same for one valid thing: a SMPTE offset on frame 29 at 29.97 frames a second.
 
 ## How a song becomes SIRCAS code
 
