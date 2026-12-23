@@ -8,9 +8,8 @@
 //! Nothing here changes with time, so the device is lazy
 //! (`sirc-vm/design/lazy-synchronisation.md`): it is polled only while it is addressed.
 //!
-//! The serial channels hold no characters yet: a channel's transmit buffer is always empty, so its
-//! status reads as after reset, and writes to data and control are accepted and dropped. The
-//! controller ports are in `ports`.
+//! The serial channels are in `serial`, and the controller ports are in `ports`. Nothing moves on the
+//! serial lines yet: a character written stays in the transmit buffer and none arrives.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(
@@ -27,12 +26,15 @@
 
 pub mod controller;
 pub mod ports;
+pub mod serial;
 
 use std::any::Any;
 
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
 use ports::{PortDevice, Ports};
+use serial::Channel;
+pub use serial::TXRDY;
 
 /// The address lines that choose a register: A0 to A7.
 pub const ADDRESS_MASK: u32 = 0xFF;
@@ -56,17 +58,12 @@ pub mod reg {
 
 /// What `ID` reads: the first revision.
 pub const ID_VALUE: u8 = 0x01;
-/// The transmit buffer has room (`A_STATUS` and `B_STATUS` bit 1).
-pub const TXRDY: u8 = 0x02;
-/// The bits a channel's interrupt mask has: `RXINT` and `TXINT`. They line up with the status bits
-/// `RXRDY` and `TXRDY` that they enable.
-const IMASK_BITS: u8 = 0x03;
 
 /// The system controller, as seen on the bus.
 #[derive(Debug, Default)]
 pub struct SircularDevice {
-    /// The interrupt masks of channel A and channel B.
-    imask: [u8; 2],
+    /// Channel A and channel B.
+    channels: [Channel; 2],
     ports: Ports,
     /// An access has had its first cycle and is answered on the next.
     waiting: bool,
@@ -86,31 +83,30 @@ impl SircularDevice {
         self.ports.connect(port, device);
     }
 
-    /// A channel's status register. No characters arrive or are sent, so it keeps its reset value.
-    const fn channel_status() -> u8 {
-        TXRDY
-    }
-
     /// `STATUS`: bit 0 channel A, bit 1 channel B, set while a condition that the channel's mask
     /// enables holds.
     fn pending(&self) -> u8 {
         let mut pending = 0;
-        for (channel, mask) in self.imask.iter().enumerate() {
-            if Self::channel_status() & mask != 0 {
-                pending |= 1 << channel;
+        for (number, channel) in self.channels.iter().enumerate() {
+            if channel.pending() {
+                pending |= 1 << number;
             }
         }
         pending
     }
 
-    /// The byte at a register offset. A reserved offset and a write-only register read as zero.
+    /// The byte at a register offset. A reserved offset and a write-only register read as zero. This
+    /// changes nothing: what a program's read does besides is in `read_register`.
     fn register(&self, offset: u32) -> u8 {
         match offset & ADDRESS_MASK {
             reg::ID => ID_VALUE,
             reg::STATUS => self.pending(),
-            reg::A_STATUS | reg::B_STATUS => Self::channel_status(),
-            reg::A_IMASK => self.imask[0],
-            reg::B_IMASK => self.imask[1],
+            reg::A_DATA => self.channels[0].data(),
+            reg::B_DATA => self.channels[1].data(),
+            reg::A_STATUS => self.channels[0].status(),
+            reg::B_STATUS => self.channels[1].status(),
+            reg::A_IMASK => self.channels[0].imask(),
+            reg::B_IMASK => self.channels[1].imask(),
             reg::PORT_OUT => self.ports.out(),
             reg::PORT_IN => self.ports.read_in(),
             reg::PORT_MODE => self.ports.mode(),
@@ -118,11 +114,27 @@ impl SircularDevice {
         }
     }
 
+    /// A program's read of a register: reading data takes the character, and reading a channel's
+    /// status clears its error bits.
+    fn read_register(&mut self, offset: u32) -> u8 {
+        match offset & ADDRESS_MASK {
+            reg::A_DATA => self.channels[0].read_data(),
+            reg::B_DATA => self.channels[1].read_data(),
+            reg::A_STATUS => self.channels[0].read_status(),
+            reg::B_STATUS => self.channels[1].read_status(),
+            _ => self.register(offset),
+        }
+    }
+
     /// Writes a register. A write to a read-only or reserved offset changes nothing.
     fn set_register(&mut self, offset: u32, value: u8) {
         match offset & ADDRESS_MASK {
-            reg::A_IMASK => self.imask[0] = value & IMASK_BITS,
-            reg::B_IMASK => self.imask[1] = value & IMASK_BITS,
+            reg::A_DATA => self.channels[0].write_data(value),
+            reg::B_DATA => self.channels[1].write_data(value),
+            reg::A_CTRL => self.channels[0].write_control(value),
+            reg::B_CTRL => self.channels[1].write_control(value),
+            reg::A_IMASK => self.channels[0].write_imask(value),
+            reg::B_IMASK => self.channels[1].write_imask(value),
             reg::PORT_OUT => self.ports.set_out(value),
             reg::PORT_MODE => self.ports.set_mode(value),
             _ => {}
@@ -152,7 +164,7 @@ impl Device for SircularDevice {
             self.waiting = false;
             out.bus_acknowledge = true;
             match bus.op {
-                BusOperation::Read => out.data = u16::from(self.register(bus.address)),
+                BusOperation::Read => out.data = u16::from(self.read_register(bus.address)),
                 #[allow(clippy::cast_possible_truncation)] // Only D0 to D7 are wired.
                 BusOperation::Write => self.set_register(bus.address, bus.data as u8),
             }
@@ -163,7 +175,7 @@ impl Device for SircularDevice {
     }
 
     fn reset(&mut self) {
-        self.imask = [0; 2];
+        self.channels = Default::default();
         self.waiting = false;
         self.ports.reset();
     }
