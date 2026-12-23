@@ -13,6 +13,7 @@ use sirc_umf::song::{
 use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::audio::Audio;
+use crate::check::Checker;
 use crate::preview::{ChipPlayback, Preview, RowClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub struct App {
     armed: Option<char>,
     audio: Box<dyn Audio>,
     play: Option<RowClock>,
+    pub checker: Checker,
 }
 
 /// Semitone offset above C of the octave for a piano-layout key.
@@ -158,6 +160,7 @@ impl App {
             armed: None,
             audio,
             play: None,
+            checker: Checker::new(),
         }
     }
 
@@ -243,6 +246,7 @@ impl App {
 
     /// Called between key presses, to report what has happened since.
     pub fn refresh(&mut self) {
+        self.checker.update(&self.song);
         if self.playing() && self.audio.overrun() {
             self.fail("The sequencer missed a tick: lengthen the tick");
         }

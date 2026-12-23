@@ -5,7 +5,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
-use sirc_umf::compile::{compile, describe_usage};
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
 use crate::app::{App, Field, Tab};
@@ -105,16 +104,31 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
         }
         Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
     };
-    let usage = compile(&app.song, [false; CHANNELS])
-        .map_or_else(|e| format!("error: {e}"), |i| describe_usage(&i.usage));
+    let (check, check_color) = check_summary(app);
     let lines = vec![
         Line::from(Span::styled(app.status.clone(), style)),
-        Line::from(Span::styled(
-            format!("{help}  |  memory {usage}"),
-            Style::default().fg(FG_DIM),
-        )),
+        Line::from(vec![
+            Span::styled(check, Style::default().fg(check_color)),
+            Span::styled(format!("  |  {help}"), Style::default().fg(FG_DIM)),
+        ]),
     ];
     f.render_widget(Paragraph::new(lines), area);
+}
+
+/// What the background check has found, ahead of the key help so that it is not cut off.
+fn check_summary(app: &App) -> (String, Color) {
+    let Some((report, current)) = app.checker.report() else {
+        return ("checking...".to_string(), FG_DIM);
+    };
+    let pending = if current { "" } else { " (checking...)" };
+    match &report.memory {
+        Err(e) => (format!("error: {e}{pending}"), Color::LightRed),
+        Ok(memory) if report.missed_tick == Some(true) => (
+            format!("MISSES TICKS, lengthen the tick{pending}  |  memory {memory}"),
+            Color::LightRed,
+        ),
+        Ok(memory) => (format!("memory {memory}{pending}"), Color::Gray),
+    }
 }
 
 /// Spans for one cell, with the field under the cursor highlighted.

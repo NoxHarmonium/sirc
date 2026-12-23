@@ -45,6 +45,9 @@ F8 compiles the song and lets the chip's sequencers play it, which is what a pro
 for sample. The preview is the same music but not the same samples, because the sequencer takes a few memory reads to
 reach each note. Listen with F8 before you export: it also shows a tick too short for the sequencers to keep up.
 
+While you edit, the song is compiled in the background, and the line under the status shows the memory it takes or why
+it does not compile. It is then played through the chip's sequencers, and says so if they miss a tick.
+
 ## How a song becomes SIRCAS code
 
 A row lasts `speed` sequencer ticks, and a tick is `tick` output samples. Each channel column compiles to one
@@ -85,7 +88,7 @@ stored as paths relative to the song file. See `examples/erence/demo.erence`.
 
 * `sirc-umf`: `song` (model and file format), `compile` (rows to sequences, audio memory image, render, assembly
   export), `wav` (sample import), plus the SIRCAS model itself.
-* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `preview` (the two ways of playing), `audio` (cpal playback).
+* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `preview` (the two ways of playing), `check` (the background compile), `audio` (cpal playback).
 
 ## Limits
 
