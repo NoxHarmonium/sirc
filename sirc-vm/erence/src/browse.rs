@@ -80,8 +80,9 @@ impl Browser {
             KeyCode::Esc => return Chosen::Cancelled,
             KeyCode::Char('/') => return Chosen::Type("/".to_string()),
             KeyCode::Tab => {
-                let mut here = self.explorer.cwd().display().to_string();
-                if !here.ends_with('/') {
+                // As in the editor's defaults, a path that is not UTF-8 is left to be typed.
+                let mut here = self.explorer.cwd().to_str().unwrap_or_default().to_string();
+                if !here.is_empty() && !here.ends_with('/') {
                     here.push('/');
                 }
                 return Chosen::Type(here);

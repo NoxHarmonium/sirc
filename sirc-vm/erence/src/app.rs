@@ -321,7 +321,12 @@ impl App {
 
     fn default_name(&self, ext: &str) -> String {
         match &self.path {
-            Some(p) => p.with_extension(ext).display().to_string(),
+            // A path that is not UTF-8 is not offered: as text it would name another file.
+            Some(p) => p
+                .with_extension(ext)
+                .to_str()
+                .unwrap_or_default()
+                .to_string(),
             None => format!("song.{ext}"),
         }
     }
@@ -372,8 +377,9 @@ impl App {
     }
 
     /// The song with its sample paths written for a file saved at `path`: relative to its
-    /// directory for samples under it, and absolute for the rest.
-    fn rebased(&self, path: &Path) -> Song {
+    /// directory for samples under it, and absolute for the rest. Fails if one of those paths is
+    /// not UTF-8, which the song file cannot hold.
+    fn rebased(&self, path: &Path) -> Result<Song, String> {
         let old = self.base_dir().unwrap_or_default();
         // The directory is the same whether or not the file is there yet.
         let dir_of = |p: &Path| {
@@ -391,14 +397,21 @@ impl App {
                 }
                 let full = resolve(&old.join(p.as_str()));
                 let kept = new.as_ref().and_then(|d| full.strip_prefix(d).ok());
-                *p = kept.unwrap_or(&full).display().to_string();
+                let kept = kept.unwrap_or(&full);
+                *p = kept
+                    .to_str()
+                    .ok_or_else(|| format!("{}: rename it, its path is not UTF-8", kept.display()))?
+                    .to_string();
             }
         }
-        song
+        Ok(song)
     }
 
     fn save_to(&mut self, path: &Path) {
-        let song = self.rebased(path);
+        let song = match self.rebased(path) {
+            Ok(song) => song,
+            Err(e) => return self.fail(e),
+        };
         match std::fs::write(path, song.to_text()) {
             Ok(()) => {
                 self.song = song;
@@ -1868,6 +1881,36 @@ mod tests {
         assert!(a.status_err && a.path.is_none(), "{}", a.status);
         a.submit_file(PromptKind::ImportSample, &chosen(b"a\xFF.wav"));
         assert!(a.status.contains("not UTF-8"), "{}", a.status);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_is_neither_offered_nor_written_as_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = empty_dir("default-bytes");
+        let mut a = app();
+        a.path = Some(dir.join(std::ffi::OsStr::from_bytes(b"a\xFF.erence")));
+        for c in ['e', 'w'] {
+            a.handle_key(ctrl(c));
+            assert_eq!(a.prompt.take().unwrap().buf, "", "Ctrl-{c}");
+        }
+        // Saving elsewhere would have to write out where this sample is.
+        a.song.instruments[0].source = Source::Sample {
+            path: "kick.wav".to_string(),
+            root: 39,
+            decimate: 1,
+            data: vec![0; 4],
+            rate: 8000.0,
+        };
+        let saved = dir.join("copy").join("b.erence");
+        std::fs::create_dir(dir.join("copy")).unwrap();
+        a.path = Some(
+            dir.join(std::ffi::OsStr::from_bytes(b"\xFF"))
+                .join("a.erence"),
+        );
+        a.save_to(&saved);
+        assert!(a.status.contains("not UTF-8"), "{}", a.status);
+        assert!(!saved.exists());
     }
 
     #[test]
