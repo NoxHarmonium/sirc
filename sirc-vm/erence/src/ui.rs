@@ -148,7 +148,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
             "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
         }
         Tab::Instruments => {
-            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition"
+            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition (not x c n)"
         }
         Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
     };
