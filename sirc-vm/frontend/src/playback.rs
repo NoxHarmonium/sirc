@@ -56,6 +56,12 @@ impl PlaybackBuffer {
         }
     }
 
+    /// How many samples are wanted before playback starts.
+    #[must_use]
+    pub const fn wanted(&self) -> usize {
+        self.prefill
+    }
+
     /// Adds samples made by the simulation. If there are more than the buffer keeps, the oldest go.
     pub fn push(&mut self, samples: &[StereoSample]) {
         self.queue.extend(samples);

@@ -27,6 +27,7 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | `l` | Loop the song back to this row (press again to remove the loop) |
 | `\` and `/` | Mute / solo the channel |
 | Space, F5, F6, F7 or Esc | Play, play from the top, play from the cursor, stop |
+| F8 | Play on the chip's sequencers, from the top |
 
 F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
 file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. F3 holds the song settings: tick
@@ -36,9 +37,13 @@ Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-
 first: press `y` to go ahead. An imported sample is saved relative to the song when it is in the song's directory or below, and as an
 absolute path otherwise.
 
-Playback renders the song through the model first (about 35 times faster than real time), then plays the result, so
-there is a short pause before the sound starts and a looping song repeats from the loop row without a gap. Edits made
-while it plays are heard the next time you press play.
+Space, F5 and F6 play with ERENCE's own sequencer: it writes each row's notes to the voices as the row comes round, so
+playing starts at once from any row and a looping song goes round for as long as you like. Edits made while it plays are
+heard the next time you press play.
+
+F8 compiles the song and lets the chip's sequencers play it, which is what a program that loads the export hears, sample
+for sample. The preview is the same music but not the same samples, because the sequencer takes a few memory reads to
+reach each note. Listen with F8 before you export: it also shows a tick too short for the sequencers to keep up.
 
 ## How a song becomes SIRCAS code
 
@@ -80,7 +85,7 @@ stored as paths relative to the song file. See `examples/erence/demo.erence`.
 
 * `sirc-umf`: `song` (model and file format), `compile` (rows to sequences, audio memory image, render, assembly
   export), `wav` (sample import), plus the SIRCAS model itself.
-* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `audio` (cpal playback).
+* `erence`: `app` (state and keys, testable without a terminal), `ui` (ratatui drawing), `preview` (the two ways of playing), `audio` (cpal playback).
 
 ## Limits
 

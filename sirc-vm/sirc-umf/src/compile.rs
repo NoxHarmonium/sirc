@@ -13,7 +13,7 @@ use crate::{CLKI_PER_FRAME, ENVELOPE_PERIOD, OUTPUT_RATE_HZ, RAM_WINDOW, RAM_WOR
 /// Frames rendered past the last row, so that a note on it is heard even with no tail. A note
 /// reaches the output two frames after its tick, and one with a slow attack only starts to rise
 /// at its channel's next envelope update.
-const NOTE_LATENCY: u64 = ENVELOPE_PERIOD as u64 + 2;
+pub const NOTE_LATENCY: u64 = ENVELOPE_PERIOD as u64 + 2;
 
 /// Longest `WAIT` the sequencer takes.
 const MAX_WAIT: u32 = 8191;

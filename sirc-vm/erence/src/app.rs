@@ -13,6 +13,7 @@ use sirc_umf::song::{
 use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::audio::Audio;
+use crate::preview::{ChipPlayback, Preview, RowClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -59,17 +60,6 @@ pub struct Prompt {
     pub buf: String,
 }
 
-/// What is playing, for the position marker.
-#[derive(Clone, Copy, Debug)]
-pub struct PlayInfo {
-    /// Rows before the first row that was rendered.
-    pub row_offset: usize,
-    pub rows: usize,
-    pub loop_row: Option<usize>,
-    pub row_frames: u64,
-    pub first_pass: u64,
-}
-
 pub struct App {
     pub song: Song,
     pub path: Option<PathBuf>,
@@ -92,7 +82,7 @@ pub struct App {
     /// The Ctrl key that is waiting for `y`, because it would discard unsaved changes.
     armed: Option<char>,
     audio: Box<dyn Audio>,
-    play: Option<PlayInfo>,
+    play: Option<RowClock>,
 }
 
 /// Semitone offset above C of the octave for a piano-layout key.
@@ -199,16 +189,7 @@ impl App {
     /// Row being played, from the audio position.
     #[must_use]
     pub fn play_row(&self) -> Option<usize> {
-        let info = self.play?;
-        let pos = self.audio.position()? as u64;
-        let row = if pos < info.first_pass || info.loop_row.is_none() {
-            pos / info.row_frames
-        } else {
-            let l = info.loop_row? as u64;
-            let n = (info.rows as u64).saturating_sub(l).max(1);
-            l + ((pos - info.first_pass) / info.row_frames) % n
-        };
-        Some(info.row_offset + row as usize)
+        self.play?.row_at(self.audio.position()?)
     }
 
     #[must_use]
@@ -234,45 +215,36 @@ impl App {
         (inst, fine)
     }
 
+    /// Play with ERENCE's own sequencer, which starts at once from any row.
     fn start_playback(&mut self, from_row: usize) {
-        let mut song = self.song.clone();
-        if from_row > 0 {
-            let carried: Vec<(u8, i16)> =
-                (0..CHANNELS).map(|c| self.state_at(from_row, c)).collect();
-            song.rows = song.rows[from_row..].to_vec();
-            for (c, (inst, fine)) in carried.into_iter().enumerate() {
-                let cell = &mut song.rows[0][c];
-                cell.inst = cell.inst.or(Some(inst));
-                cell.fine = cell.fine.or(Some(fine));
-            }
-            song.loop_row = song.loop_row.and_then(|l| l.checked_sub(from_row));
-        }
-        let opts = RenderOpts {
-            mute: self.effective_mute(),
-            ..RenderOpts::default()
-        };
-        let started = std::time::Instant::now();
-        match compile::render(&song, &opts, true) {
-            Ok(r) => {
-                let secs = r.frames.len() as f64 / OUTPUT_RATE_HZ;
-                let took = started.elapsed().as_secs_f64();
-                let row_frames = u64::from(song.speed) * u64::from(song.tick);
-                self.play = Some(PlayInfo {
-                    row_offset: from_row,
-                    rows: song.rows.len(),
-                    loop_row: song.loop_row,
-                    row_frames,
-                    first_pass: song.pass_frames(),
-                });
-                let overrun = r.overrun;
-                self.audio.play(r.frames, r.wrap);
-                if overrun {
-                    self.fail("Playing, but the sequencer missed a tick: lengthen the tick");
-                } else {
-                    self.info(format!("Playing {secs:.1} s (rendered in {took:.2} s)"));
-                }
+        let start = from_row.min(self.song.rows.len().saturating_sub(1));
+        match Preview::new(self.song.clone(), start, self.effective_mute()) {
+            Ok(source) => {
+                self.play = Some(RowClock::new(&self.song, start));
+                self.audio.play(Box::new(source));
+                self.info("Playing (preview)");
             }
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// Play the compiled song on the chip's sequencers, to hear what a program will.
+    fn start_chip_playback(&mut self) {
+        let tail = RenderOpts::default().tail_seconds;
+        match ChipPlayback::new(&self.song, self.effective_mute(), tail) {
+            Ok(source) => {
+                self.play = Some(RowClock::new(&self.song, 0));
+                self.audio.play(Box::new(source));
+                self.info("Playing on the chip's sequencers, as a program will hear it");
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// Called between key presses, to report what has happened since.
+    pub fn refresh(&mut self) {
+        if self.playing() && self.audio.overrun() {
+            self.fail("The sequencer missed a tick: lengthen the tick");
         }
     }
 
@@ -304,14 +276,10 @@ impl App {
             fine: None,
         };
         song.rows[10][0].note = NoteCell::Off;
-        let opts = RenderOpts {
-            tail_seconds: 0.5,
-            ..RenderOpts::default()
-        };
-        match compile::render(&song, &opts, false) {
-            Ok(r) => {
+        match ChipPlayback::new(&song, [false; CHANNELS], 0.5) {
+            Ok(source) => {
                 self.play = None;
-                self.audio.play(r.frames, None);
+                self.audio.play(Box::new(source));
             }
             Err(e) => self.fail(e),
         }
@@ -582,6 +550,10 @@ impl App {
             }
             (KeyCode::F(6), _) => {
                 self.start_playback(self.cur_row);
+                return;
+            }
+            (KeyCode::F(8), _) => {
+                self.start_chip_playback();
                 return;
             }
             (KeyCode::F(7) | KeyCode::Esc, _) => {
@@ -1250,6 +1222,7 @@ pub fn dest_name(dest: u8) -> &'static str {
 mod tests {
     use super::*;
     use crate::audio::NullAudio;
+    use crate::preview::SampleSource;
     use crossterm::event::{KeyEventKind, KeyEventState};
 
     fn key(c: KeyCode) -> KeyEvent {
@@ -1474,11 +1447,11 @@ mod tests {
     struct Playing(std::rc::Rc<std::cell::Cell<usize>>);
 
     impl Audio for Playing {
-        fn play(&mut self, _frames: Vec<(i16, i16)>, _wrap: Option<(usize, usize)>) {
+        fn play(&mut self, _source: Box<dyn SampleSource>) {
             self.0.set(self.0.get() + 1);
         }
         fn stop(&mut self) {}
-        fn position(&self) -> Option<usize> {
+        fn position(&self) -> Option<u64> {
             (self.0.get() > 0).then_some(0)
         }
     }
@@ -1494,6 +1467,93 @@ mod tests {
         a.handle_key(key(KeyCode::F(5)));
         type_keys(&mut a, "cv");
         assert_eq!(plays.get(), 3);
+    }
+
+    /// Keeps what it is given to play, and says it has heard as far as the test likes.
+    #[derive(Clone, Default)]
+    struct Recording(std::rc::Rc<std::cell::RefCell<Heard>>);
+
+    #[derive(Default)]
+    struct Heard {
+        source: Option<Box<dyn SampleSource>>,
+        position: u64,
+        overrun: bool,
+    }
+
+    impl Audio for Recording {
+        fn play(&mut self, source: Box<dyn SampleSource>) {
+            self.0.borrow_mut().source = Some(source);
+        }
+        fn stop(&mut self) {
+            self.0.borrow_mut().source = None;
+        }
+        fn position(&self) -> Option<u64> {
+            let heard = self.0.borrow();
+            heard.source.as_ref().map(|_| heard.position)
+        }
+        fn overrun(&self) -> bool {
+            self.0.borrow().overrun
+        }
+    }
+
+    impl Recording {
+        fn samples(&self) -> Vec<(i16, i16)> {
+            let mut out = Vec::new();
+            let mut heard = self.0.borrow_mut();
+            heard.source.as_mut().unwrap().generate(&mut out, 500_000);
+            out
+        }
+    }
+
+    /// One note on the first row and another on row 4, with nothing looping.
+    fn two_notes() -> (App, Recording) {
+        let audio = Recording::default();
+        let mut a = app();
+        a.audio = Box::new(audio.clone());
+        a.song.rows.truncate(8);
+        a.song.loop_row = None;
+        a.song.rows[0][0] = Cell {
+            note: NoteCell::On(39),
+            inst: Some(0),
+            fine: None,
+        };
+        a.song.rows[4][0].note = NoteCell::On(51);
+        (a, audio)
+    }
+
+    #[test]
+    fn playing_follows_what_is_heard_from_the_row_it_started_at() {
+        let (mut a, audio) = two_notes();
+        a.cur_row = 4;
+        a.handle_key(key(KeyCode::F(6)));
+        let row = u64::from(a.song.speed) * u64::from(a.song.tick);
+        assert_eq!(a.play_row(), Some(4));
+        audio.0.borrow_mut().position = u64::from(a.song.tick) + row * 2;
+        assert_eq!(a.play_row(), Some(6));
+        a.handle_key(key(KeyCode::F(7)));
+        assert_eq!(a.play_row(), None);
+    }
+
+    #[test]
+    fn f8_plays_what_a_program_would_hear_from_the_top() {
+        let (mut a, audio) = two_notes();
+        a.cur_row = 4;
+        a.handle_key(key(KeyCode::F(8)));
+        assert_eq!(a.play_row(), Some(0));
+        let want = compile::render(&a.song, &RenderOpts::default(), false).unwrap();
+        assert_eq!(audio.samples(), want.frames);
+    }
+
+    #[test]
+    fn a_missed_tick_is_reported_while_the_chip_plays() {
+        let (mut a, audio) = two_notes();
+        a.handle_key(key(KeyCode::F(8)));
+        a.refresh();
+        assert!(!a.status_err, "{}", a.status);
+        audio.0.borrow_mut().overrun = true;
+        a.refresh();
+        assert!(a.status_err, "{}", a.status);
+        assert!(a.status.contains("missed a tick"), "{}", a.status);
     }
 
     #[test]
