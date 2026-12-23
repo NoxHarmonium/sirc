@@ -49,6 +49,12 @@ reach each note. Listen with F8 before you export: it also shows a tick too shor
 While you edit, the song is compiled in the background, and the line under the status shows the memory it takes or why
 it does not compile. It is then played through the chip's sequencers, and says so if they miss a tick.
 
+## Choosing files
+
+Ctrl-O (open), Ctrl-R (import MIDI) and `i` on the instruments tab (import WAV) list the files of the right kind, starting
+where the last one was chosen. Enter opens a directory or chooses a file, Left goes up, and `.` shows hidden files. To
+type or paste a path, press `/` for one from the root or Tab for one that starts in the directory shown.
+
 ## Importing MIDI
 
 Ctrl-R reads a Standard MIDI File and lists its parts, one for each track and MIDI channel with notes. Give up to six of

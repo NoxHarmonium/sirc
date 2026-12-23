@@ -13,6 +13,7 @@ use sirc_umf::song::{
 use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::audio::Audio;
+use crate::browse::{Browser, Chosen};
 use crate::check::Checker;
 use crate::midi::MidiFile;
 use crate::preview::{ChipPlayback, Preview, RowClock};
@@ -94,6 +95,9 @@ pub struct App {
     pub solo: Option<usize>,
     pub prompt: Option<Prompt>,
     pub midi: Option<MidiPick>,
+    pub browser: Option<Browser>,
+    /// Where a file was last chosen from.
+    last_dir: Option<PathBuf>,
     pub status: String,
     pub status_err: bool,
     pub quit: bool,
@@ -171,6 +175,8 @@ impl App {
             solo: None,
             prompt: None,
             midi: None,
+            browser: None,
+            last_dir: None,
             status: "F1 pattern  F2 instruments  F3 song  Space play  Ctrl-S save  Ctrl-Q quit"
                 .into(),
             status_err: false,
@@ -324,6 +330,47 @@ impl App {
         self.prompt = Some(Prompt { kind, buf: initial });
     }
 
+    /// Looks for an existing file: from where the last one was, or the song's directory, or the
+    /// working directory. If that cannot be listed, the path is typed instead.
+    fn browse(&mut self, kind: PromptKind) {
+        let start = self
+            .last_dir
+            .clone()
+            .or_else(|| self.base_dir())
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| PathBuf::from("."));
+        match std::path::absolute(&start).and_then(|d| Browser::new(kind, &d)) {
+            Ok(browser) => self.browser = Some(browser),
+            Err(e) => {
+                self.fail(format!("{}: {e}", start.display()));
+                self.open_prompt(kind, String::new());
+            }
+        }
+    }
+
+    fn browser_key(&mut self, key: KeyEvent) {
+        let Some(browser) = &mut self.browser else {
+            return;
+        };
+        let kind = browser.kind;
+        match browser.key(key.code) {
+            Chosen::Nothing => {}
+            Chosen::Cancelled => {
+                self.browser = None;
+                self.info("Cancelled");
+            }
+            Chosen::Type(start) => {
+                self.browser = None;
+                self.open_prompt(kind, start);
+            }
+            Chosen::File(path) => {
+                self.browser = None;
+                self.last_dir = path.parent().map(Path::to_path_buf);
+                self.submit(kind, &path.display().to_string());
+            }
+        }
+    }
+
     /// The song with its sample paths written for a file saved at `path`: relative to its
     /// directory for samples under it, and absolute for the rest.
     fn rebased(&self, path: &Path) -> Song {
@@ -426,23 +473,28 @@ impl App {
         if text.is_empty() {
             return;
         }
-        match p.kind {
-            PromptKind::Save => self.save_to(Path::new(&text)),
-            PromptKind::ExportAsm => self.export_asm(Path::new(&text)),
-            PromptKind::ExportWav => self.export_wav(Path::new(&text)),
-            PromptKind::Open => self.open_song(Path::new(&text)),
+        self.submit(p.kind, &text);
+    }
+
+    /// Does what a path or a name was asked for.
+    fn submit(&mut self, kind: PromptKind, text: &str) {
+        match kind {
+            PromptKind::Save => self.save_to(Path::new(text)),
+            PromptKind::ExportAsm => self.export_asm(Path::new(text)),
+            PromptKind::ExportWav => self.export_wav(Path::new(text)),
+            PromptKind::Open => self.open_song(Path::new(text)),
             PromptKind::Title => {
-                self.song.title = text;
+                self.song.title = text.to_string();
                 self.touch();
             }
             PromptKind::InstName => {
                 if let Some(i) = self.song.instruments.get_mut(self.inst_sel) {
-                    i.name = text;
+                    i.name = text.to_string();
                     self.touch();
                 }
             }
-            PromptKind::ImportSample => self.import_sample(&text),
-            PromptKind::ImportMidi => self.open_midi(Path::new(&text)),
+            PromptKind::ImportSample => self.import_sample(text),
+            PromptKind::ImportMidi => self.open_midi(Path::new(text)),
         }
     }
 
@@ -570,6 +622,10 @@ impl App {
             self.prompt_key(key);
             return;
         }
+        if self.browser.is_some() {
+            self.browser_key(key);
+            return;
+        }
         if self.midi.is_some() {
             self.midi_key(key);
             return;
@@ -584,9 +640,9 @@ impl App {
                 } else if action == 'q' {
                     self.quit = true;
                 } else if action == 'r' {
-                    self.open_prompt(PromptKind::ImportMidi, String::new());
+                    self.browse(PromptKind::ImportMidi);
                 } else {
-                    self.open_prompt(PromptKind::Open, String::new());
+                    self.browse(PromptKind::Open);
                 }
                 return;
             }
@@ -617,7 +673,7 @@ impl App {
                     self.armed = Some('o');
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
-                    self.open_prompt(PromptKind::Open, String::new());
+                    self.browse(PromptKind::Open);
                 }
                 return;
             }
@@ -626,7 +682,7 @@ impl App {
                     self.armed = Some('r');
                     self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
                 } else {
-                    self.open_prompt(PromptKind::ImportMidi, String::new());
+                    self.browse(PromptKind::ImportMidi);
                 }
                 return;
             }
@@ -973,7 +1029,7 @@ impl App {
                         let name = self.song.instruments[self.inst_sel].name.clone();
                         self.open_prompt(PromptKind::InstName, name);
                     }
-                    "File" => self.open_prompt(PromptKind::ImportSample, String::new()),
+                    "File" => self.browse(PromptKind::ImportSample),
                     _ => {}
                 }
             }
@@ -996,7 +1052,7 @@ impl App {
                     self.touch();
                 }
             }
-            KeyCode::Char('i') => self.open_prompt(PromptKind::ImportSample, String::new()),
+            KeyCode::Char('i') => self.browse(PromptKind::ImportSample),
             KeyCode::Char('x') | KeyCode::Delete => self.delete_instrument(),
             KeyCode::Char(c) => {
                 if let Some(semi) = piano_key(c) {
@@ -1062,7 +1118,7 @@ impl App {
                         ..Instrument::wave("", WaveKind::Sine)
                     };
                 } else {
-                    self.open_prompt(PromptKind::ImportSample, String::new());
+                    self.browse(PromptKind::ImportSample);
                     return;
                 }
             }
@@ -1732,7 +1788,90 @@ mod tests {
         assert!(a.prompt.is_none(), "the question was taken back");
         a.handle_key(ctrl('o'));
         a.handle_key(key(KeyCode::Char('y')));
-        assert!(a.prompt.is_some());
+        assert!(a.browser.is_some());
+    }
+
+    fn listed(a: &App) -> Vec<String> {
+        let explorer = &a.browser.as_ref().unwrap().explorer;
+        explorer.files().iter().map(|f| f.name.clone()).collect()
+    }
+
+    fn select(a: &mut App, name: &str) {
+        let at = listed(a).iter().position(|n| n == name).unwrap();
+        a.handle_key(key(KeyCode::Home));
+        for _ in 0..at {
+            a.handle_key(key(KeyCode::Down));
+        }
+    }
+
+    #[test]
+    fn a_midi_file_can_be_found_by_browsing() {
+        let dir = empty_dir("browse");
+        let inner = dir.join("tunes");
+        std::fs::create_dir(&inner).unwrap();
+        let data = crate::midi::tests::file(500_000, &[&[(0, 96, 0, 60)]]);
+        std::fs::write(inner.join("Tune.MID"), data).unwrap();
+        std::fs::write(inner.join("notes.txt"), "no").unwrap();
+        std::fs::write(dir.join("song.erence"), "no").unwrap();
+        let mut a = app();
+        a.path = Some(dir.join("song.erence"));
+        a.handle_key(ctrl('r'));
+        // Directories and files of the right kind only.
+        assert_eq!(listed(&a), ["../", "tunes/"]);
+        select(&mut a, "tunes/");
+        a.handle_key(key(KeyCode::Enter));
+        assert_eq!(listed(&a), ["../", "Tune.MID"]);
+        a.handle_key(key(KeyCode::Left));
+        assert_eq!(listed(&a), ["../", "tunes/"]);
+        select(&mut a, "tunes/");
+        a.handle_key(key(KeyCode::Right));
+        select(&mut a, "Tune.MID");
+        a.handle_key(key(KeyCode::Enter));
+        assert!(a.browser.is_none() && a.midi.is_some(), "{}", a.status);
+        // The next one starts where that one was.
+        a.handle_key(key(KeyCode::Esc));
+        a.handle_key(ctrl('r'));
+        assert_eq!(a.browser.as_ref().unwrap().explorer.cwd(), &inner);
+        a.handle_key(key(KeyCode::Esc));
+        assert!(a.browser.is_none() && a.prompt.is_none());
+    }
+
+    #[test]
+    fn a_path_can_still_be_typed_from_the_browser() {
+        let dir = empty_dir("browse-type");
+        let mut a = app();
+        a.path = Some(dir.join("song.erence"));
+        a.handle_key(ctrl('o'));
+        a.handle_key(key(KeyCode::Tab));
+        let prompt = a.prompt.as_ref().unwrap();
+        assert_eq!(prompt.buf, format!("{}/", dir.display()));
+        assert!(a.browser.is_none());
+        a.handle_key(key(KeyCode::Esc));
+        a.handle_key(ctrl('o'));
+        a.handle_key(key(KeyCode::Char('/')));
+        assert_eq!(a.prompt.as_ref().unwrap().buf, "/");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_read_leaves_the_list_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = empty_dir("browse-locked");
+        let locked = dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Permissions do not stop the root user.
+        let stopped = std::fs::read_dir(&locked).is_err();
+        let mut a = app();
+        a.path = Some(dir.join("song.erence"));
+        a.handle_key(ctrl('o'));
+        select(&mut a, "locked/");
+        a.handle_key(key(KeyCode::Enter));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if stopped {
+            assert_eq!(listed(&a), ["../", "locked/"]);
+            assert!(a.browser.as_ref().unwrap().error.is_some());
+        }
     }
 
     /// An empty directory for one test.
