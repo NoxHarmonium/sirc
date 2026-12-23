@@ -9,8 +9,8 @@
 //! (`sirc-vm/design/lazy-synchronisation.md`): it is polled only while it is addressed.
 //!
 //! The serial channels hold no characters yet: a channel's transmit buffer is always empty, so its
-//! status reads as after reset, and writes to data and control are accepted and dropped. The port
-//! registers (offsets 16 to 18) read as reserved.
+//! status reads as after reset, and writes to data and control are accepted and dropped. The
+//! controller ports are in `ports`.
 
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![allow(
@@ -25,10 +25,13 @@
 )]
 #![deny(warnings)]
 
+pub mod ports;
+
 use std::any::Any;
 
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};
+use ports::{PortDevice, Ports};
 
 /// The address lines that choose a register: A0 to A7.
 pub const ADDRESS_MASK: u32 = 0xFF;
@@ -45,6 +48,9 @@ pub mod reg {
     pub const B_STATUS: u32 = 13;
     pub const B_CTRL: u32 = 14;
     pub const B_IMASK: u32 = 15;
+    pub const PORT_OUT: u32 = 16;
+    pub const PORT_IN: u32 = 17;
+    pub const PORT_MODE: u32 = 18;
 }
 
 /// What `ID` reads: the first revision.
@@ -60,6 +66,7 @@ const IMASK_BITS: u8 = 0x03;
 pub struct SircularDevice {
     /// The interrupt masks of channel A and channel B.
     imask: [u8; 2],
+    ports: Ports,
     /// An access has had its first cycle and is answered on the next.
     waiting: bool,
 }
@@ -70,6 +77,14 @@ pub fn new_sircular_device() -> SircularDevice {
 }
 
 impl SircularDevice {
+    /// Plugs `device` into controller port `port` (0 is port 1).
+    ///
+    /// # Panics
+    /// Panics if there is no such port.
+    pub fn connect(&mut self, port: usize, device: Box<dyn PortDevice>) {
+        self.ports.connect(port, device);
+    }
+
     /// A channel's status register. No characters arrive or are sent, so it keeps its reset value.
     const fn channel_status() -> u8 {
         TXRDY
@@ -95,6 +110,9 @@ impl SircularDevice {
             reg::A_STATUS | reg::B_STATUS => Self::channel_status(),
             reg::A_IMASK => self.imask[0],
             reg::B_IMASK => self.imask[1],
+            reg::PORT_OUT => self.ports.out(),
+            reg::PORT_IN => self.ports.read_in(),
+            reg::PORT_MODE => self.ports.mode(),
             _ => 0,
         }
     }
@@ -104,6 +122,8 @@ impl SircularDevice {
         match offset & ADDRESS_MASK {
             reg::A_IMASK => self.imask[0] = value & IMASK_BITS,
             reg::B_IMASK => self.imask[1] = value & IMASK_BITS,
+            reg::PORT_OUT => self.ports.set_out(value),
+            reg::PORT_MODE => self.ports.set_mode(value),
             _ => {}
         }
     }
@@ -142,7 +162,9 @@ impl Device for SircularDevice {
     }
 
     fn reset(&mut self) {
-        *self = Self::default();
+        self.imask = [0; 2];
+        self.waiting = false;
+        self.ports.reset();
     }
 
     fn lazy_polling(&self) -> bool {
