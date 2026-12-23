@@ -13,7 +13,7 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
 | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
-| `device-sircular` | lib | SIRCULAR's registers in region 5 (the decoder, wait states and boot overlay are in the bus). Lazy |
+| `device-sircular` | lib | SIRCULAR's registers in region 5 and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
 | `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
 | `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |

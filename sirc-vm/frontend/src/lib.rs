@@ -15,6 +15,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub mod pacing;
+pub mod pad;
 mod playback;
 pub mod wav;
 

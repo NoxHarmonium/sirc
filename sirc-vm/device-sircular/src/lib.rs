@@ -25,6 +25,7 @@
 )]
 #![deny(warnings)]
 
+pub mod controller;
 pub mod ports;
 
 use std::any::Any;
