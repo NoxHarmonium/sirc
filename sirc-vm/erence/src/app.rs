@@ -1,6 +1,7 @@
 //! ERENCE application state and key handling. Nothing here touches the terminal, so the whole
 //! editor can be driven from tests.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -64,8 +65,8 @@ impl PromptKind {
 pub struct MidiPick {
     pub file: MidiFile,
     pub selected: usize,
-    /// The part each channel takes.
-    pub assign: [Option<usize>; CHANNELS],
+    /// The parts each channel takes.
+    pub assign: [BTreeSet<usize>; CHANNELS],
     pub max_rows: usize,
 }
 
@@ -532,7 +533,7 @@ impl App {
                 self.midi = Some(MidiPick {
                     file,
                     selected: 0,
-                    assign: std::array::from_fn(|c| (c < parts).then_some(c)),
+                    assign: std::array::from_fn(|c| (c < parts).then_some(c).into_iter().collect()),
                     max_rows: IMPORT_ROWS,
                 });
             }
@@ -552,14 +553,17 @@ impl App {
                     .max(IMPORT_ROWS_STEP);
             }
             KeyCode::Right => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
+            // Adds the selected part to a channel, or takes it off again.
             KeyCode::Char(c @ '1'..='6') => {
-                let channel = c as usize - '1' as usize;
-                let part = Some(pick.selected);
-                pick.assign[channel] = if pick.assign[channel] == part {
-                    None
-                } else {
-                    part
-                };
+                let channel = &mut pick.assign[c as usize - '1' as usize];
+                if !channel.remove(&pick.selected) {
+                    channel.insert(pick.selected);
+                }
+            }
+            KeyCode::Char('0') => {
+                for channel in &mut pick.assign {
+                    channel.remove(&pick.selected);
+                }
             }
             KeyCode::Enter => self.import_midi(),
             KeyCode::Esc => {
@@ -573,13 +577,13 @@ impl App {
     /// Replaces the pattern with the chosen parts.
     fn import_midi(&mut self) {
         let Some(pick) = &self.midi else { return };
-        if pick.assign.iter().all(Option::is_none) {
+        if pick.assign.iter().all(BTreeSet::is_empty) {
             self.fail("Give a part to a channel first, with 1 to 6");
             return;
         }
-        let imported = pick
-            .file
-            .import(pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
+        let imported =
+            pick.file
+                .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
         let summary = imported.summary();
         self.midi = None;
         self.stop_playback();
@@ -1782,14 +1786,19 @@ mod tests {
         type_keys(&mut a, "y");
         type_keys(&mut a, path.to_str().unwrap());
         a.handle_key(key(KeyCode::Enter));
-        assert_eq!(
-            a.midi.as_ref().unwrap().assign[..3],
-            [Some(0), Some(1), None]
-        );
-        // Take the first part off channel 1, and put the second on channel 4.
+        let assigned = |a: &App| {
+            let pick = a.midi.as_ref().unwrap();
+            pick.assign
+                .clone()
+                .map(|c| c.into_iter().collect::<Vec<_>>())
+        };
+        assert_eq!(assigned(&a)[..3], [vec![0], vec![1], vec![]]);
+        // Take the first part off channel 1, and put the second on channel 4 only.
         type_keys(&mut a, "1");
         a.handle_key(key(KeyCode::Down));
-        type_keys(&mut a, "4");
+        type_keys(&mut a, "560");
+        assert_eq!(assigned(&a), <[Vec<usize>; CHANNELS]>::default());
+        type_keys(&mut a, "24");
         a.handle_key(key(KeyCode::Enter));
         assert!(a.midi.is_none(), "{}", a.status);
         assert!(a.dirty);
