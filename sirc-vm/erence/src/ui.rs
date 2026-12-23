@@ -3,7 +3,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
@@ -22,12 +22,17 @@ const FG_INST: Color = Color::Rgb(120, 200, 255);
 const FG_FINE: Color = Color::Rgb(255, 190, 110);
 const FG_OFF: Color = Color::Rgb(255, 120, 120);
 
+/// The message, the background check, the keys that work anywhere, and the tab's own keys, which
+/// wrap onto a second line.
+const STATUS_LINES: u16 = 5;
+const FILE_KEYS: &str = "^R import MIDI  ^S save  ^O open  ^E export  ^W WAV  ^Q quit";
+
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
     let [title, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(2),
+        Constraint::Length(STATUS_LINES),
     ])
     .areas(area);
     draw_title(f, title, app);
@@ -140,7 +145,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip  ^R import MIDI"
+            "keys: z-m/q-p notes  1 off  Del clear  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition"
@@ -150,12 +155,17 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     let (check, check_color) = check_summary(app);
     let lines = vec![
         Line::from(Span::styled(app.status.clone(), style)),
-        Line::from(vec![
-            Span::styled(check, Style::default().fg(check_color)),
-            Span::styled(format!("  |  {help}"), Style::default().fg(FG_DIM)),
-        ]),
+        Line::from(Span::styled(check, Style::default().fg(check_color))),
+        Line::from(Span::styled(FILE_KEYS, Style::default().fg(Color::Gray))),
     ];
-    f.render_widget(Paragraph::new(lines), area);
+    let [top, keys] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
+    f.render_widget(Paragraph::new(lines), top);
+    f.render_widget(
+        Paragraph::new(help)
+            .style(Style::default().fg(FG_DIM))
+            .wrap(Wrap { trim: true }),
+        keys,
+    );
 }
 
 /// What the background check has found, ahead of the key help so that it is not cut off.
@@ -527,6 +537,14 @@ mod tests {
         }
         let s = screen(&a, 100, 24);
         assert!(s.contains("error: "), "{s}");
+    }
+
+    #[test]
+    fn the_keys_are_all_visible_in_an_ordinary_terminal() {
+        let s = screen(&app(), 80, 24);
+        for keys in ["^R import MIDI", "^Q quit", "F8 on the", "chip"] {
+            assert!(s.contains(keys), "{keys}: {s}");
+        }
     }
 
     #[test]
