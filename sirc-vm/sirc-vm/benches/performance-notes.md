@@ -91,6 +91,20 @@ through the bus on every clock. The benchmark's program ends before the first fr
 every device up to date when the program exits. Without that a lazy device draws nothing at all, and the saving looks
 about twice as large. The picture is left off, as it is at reset, so this is the cost of drawing blank lines.
 
+## Removing the lazy opt-in (E3.9, #584)
+
+Taken on 24 December 2026, `benches/full_system.rs`, four alternating runs of each build; the table gives their mean.
+
+| Devices on the bus | With the opt-in | Without | Change |
+| --- | --- | --- | --- |
+| Program RAM, work RAM, debug device | 3.12 ms | 3.25 ms | about +4% |
+| The above plus video | 3.89 ms | 4.12 ms | about +6% |
+
+The bus does the same work per clock as before, since every device on it had already opted in. A second measurement
+with a separate timing harness, six alternating runs of the same workload, did not reproduce the slowdown: 3.03 ms to
+2.97 ms without video and 3.98 ms to 3.95 ms with it. The cause of the difference in the benchmark is not known. How
+the loop compiles is one possibility, not checked; putting the old condition order or loop shape back did not recover it.
+
 ## Where the time goes (E3.4, #579)
 
 Measured on 20 December 2026, on the byte-sieve program (96,103 clocks), with RAM, work RAM and the debug device on the

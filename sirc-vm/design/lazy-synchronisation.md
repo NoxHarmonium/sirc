@@ -66,13 +66,9 @@ alternative is exact but adds nothing.
 
 ### Device interface
 
-Four methods are added to `Device`, with defaults that reproduce today's behaviour exactly:
+These methods are added to `Device`, with defaults that poll a device on every clock:
 
 ```rust
-/// Whether this device takes part in lazy polling at all. Asked once, when the device is mapped.
-/// The default, `false`, means "poll me every clock" and the bus does no scheduling for it.
-fn lazy_polling(&self) -> bool { false }
-
 /// Brings the device up to date with `now`, assuming nothing happened to it since it was last
 /// synchronised except the passing of time. Only called for cycles the device was not polled on.
 fn catch_up_to(&mut self, now: Cycle) {}
@@ -83,16 +79,17 @@ fn catch_up_to(&mut self, now: Cycle) {}
 fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> { Some(now + 1) }
 ```
 
-The default for `lazy_polling` is what makes the migration safe. Nothing is lazy until a device opts in, and a device
-that has not been converted keeps its per-clock behaviour with no change to the device or its tests. The opt-in is a
-separate flag, and not just the default `next_event_cycle` of `Some(now + 1)`, because of what E3.3 measured: asking every
-device for its schedule after every poll cost 36% to 64% on the eager path (two extra virtual calls per device per clock),
-and skipping that bookkeeping for devices that did not opt in brought the cost to between nothing and about 4%.
+The default, `Some(now + 1)`, is what makes a new device safe: it is polled on every clock until it says when it needs
+to be. While the devices were being converted there was also an opt-in flag, because asking every unconverted device for
+its schedule after every poll cost 36% to 64% (E3.3). E3.9 (#584) removed it once every device was converted. A device
+that does want every clock now pays for those two calls, which only test doubles do.
+
+`mapped_at(now)` tells a device which cycle it was put on the bus, for one that counts cycles.
 
 `poll` stays as it is. It handles one cycle with the real bus state. `catch_up_to` covers the cycles in between, which by
 construction were idle for this device.
 
-A lazy device makes one promise: **in a cycle where it is not selected (addressed with the access strobe up) and not at an event, nothing on the bus can change
+A device that does not ask for every clock makes one promise: **in a cycle where it is not selected (addressed with the access strobe up) and not at an event, nothing on the bus can change
 its state, except RSTO, which the bus delivers to every device (see below).** The other broadcast pins (HALT, TRCE, SYNC,
 PROT, the address and data lines, other devices' acknowledge and error pins) are not seen by a lazy device unless it
 returns `Some(now + 1)` from `next_event_cycle` to ask for every cycle. A device that really does watch the bus, for example a
@@ -115,8 +112,7 @@ exactly the points the device is run. The default is an empty `BusAssertions`. T
 
 ### The bus loop
 
-Each segment carries `lazy: bool` (from `lazy_polling`, read at map time), `caught_up_to: Cycle` and
-`next_event_cycle: Option<Cycle>`. A segment that is not lazy is polled every cycle with none of the steps below. For cycle `t`:
+Each segment carries `caught_up_to: Cycle` and `next_event_cycle: Option<Cycle>`. For cycle `t`:
 
 1. Poll the CPU, as now. The reset-unit logic is unchanged.
 2. Decode the address once. A segment is selected only if the address is in its range and the access strobe is up: the CPU
@@ -261,7 +257,7 @@ the debug device. It is not enough for devices with real timers, which is why bo
 
 ## Migration plan
 
-The default `next_event_cycle` keeps every step small and behaviour-neutral until a device opts in.
+The default `next_event_cycle` kept every step small and behaviour-neutral until a device was converted.
 
 | Issue | Step | Behaviour change |
 | --- | --- | --- |

@@ -76,10 +76,6 @@ impl Device for Timer {
         }
     }
 
-    fn lazy_polling(&self) -> bool {
-        true
-    }
-
     fn catch_up_to(&mut self, now: Cycle) {
         // The bus only skips cycles on which nothing at all would have happened, so no match can
         // be inside the gap and the counter simply runs on.

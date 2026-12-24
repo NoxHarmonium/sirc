@@ -236,10 +236,6 @@ impl Device for SircularDevice {
         self.synced_to = now.0;
     }
 
-    fn lazy_polling(&self) -> bool {
-        true
-    }
-
     fn catch_up_to(&mut self, now: Cycle) {
         self.synced_to = now.0;
     }

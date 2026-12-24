@@ -334,15 +334,6 @@ pub trait Device {
     fn take_reset_request(&mut self) -> bool {
         false
     }
-    /// Whether this device takes part in lazy polling. The bus asks once, when the device is
-    /// mapped. A device that returns false (the default) is polled on every cycle and the bus does
-    /// no scheduling for it at all, so it costs exactly what it always did. A device that returns
-    /// true is polled only when it is addressed with the access strobe (BAS) up, when its
-    /// `next_event_cycle` is due, or on reset,
-    /// and the bus calls `catch_up_to`, `next_event_cycle` and `held_outputs` on it.
-    fn lazy_polling(&self) -> bool {
-        false
-    }
     /// Called once, when the device is put on the bus: `now` is the first cycle it can be polled
     /// on. A device that counts cycles starts from here, as the bus may already have been running.
     /// The default does nothing.
@@ -350,19 +341,19 @@ pub trait Device {
     /// Brings the device up to date with `now`, on the assumption that nothing happened to it
     /// since it was last polled or caught up except the passing of time.
     ///
-    /// Only called on a device that opts in with `lazy_polling`, for cycles on which it was not
-    /// polled. The default does nothing.
+    /// Only called for cycles on which the device was not polled. The default does nothing.
     fn catch_up_to(&mut self, _now: Cycle) {}
     /// The next cycle at which this device must be polled even if it is not selected, or `None` if
     /// it will stay quiet until it is accessed.
     ///
-    /// Only consulted for a device that opts in with `lazy_polling`. The default, `Some(now + 1)`,
-    /// means "poll me every clock".
+    /// The bus also polls the device when it is addressed with the access strobe (BAS) up, and on
+    /// reset. The default, `Some(now + 1)`, means "poll me every clock", which is right for any
+    /// device that does not say otherwise.
     fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
         Some(now + 1)
     }
-    /// The pins this device holds asserted until its next event, for devices that are not polled
-    /// on every cycle. The bus will OR these into the cycles it skips. The default is none.
+    /// The pins this device holds asserted until its next event, for the cycles it is not polled
+    /// on. The bus will OR these into the cycles it skips. The default is none.
     ///
     /// These must be the same pins that `poll` returns while the device is holding them, so that a
     /// held level looks the same on a polled cycle and on a skipped one.

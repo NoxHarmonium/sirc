@@ -333,7 +333,6 @@ fn the_script_does_raise_irq3_in_a_gap_in_some_of_the_random_runs() {
 #[test]
 fn an_idle_chip_asks_for_no_clock_and_a_busy_one_asks_for_every_cycle() {
     let mut device = new_audio_device(Policy::default());
-    assert!(device.lazy_polling());
     assert_eq!(
         device.next_event_cycle(Cycle(100)),
         None,
