@@ -357,8 +357,9 @@ impl BusPeripheral {
         size: u32,
         writable: bool,
         region: Option<usize>,
-        device: Box<dyn MemoryMappedDevice>,
+        mut device: Box<dyn MemoryMappedDevice>,
     ) {
+        device.mapped_at(self.cycle);
         let lazy = device.lazy_polling();
         debug!(
             "Map segment {} from 0x{:08x} to 0x{:08x}",
@@ -541,7 +542,11 @@ impl BusPeripheral {
     pub fn service_host(&mut self) -> bool {
         let mut exit_requested = false;
         for segment in &mut self.segments {
-            exit_requested |= segment.device.service_host();
+            if segment.device.service_host() {
+                exit_requested = true;
+                // A lazy device must run on the next cycle to say so on the bus.
+                segment.next_event_cycle = Some(self.cycle);
+            }
         }
         exit_requested
     }

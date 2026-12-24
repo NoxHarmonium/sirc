@@ -159,6 +159,10 @@ impl Device for AudioDevice {
         self.window_busy = false;
     }
 
+    fn mapped_at(&mut self, now: Cycle) {
+        self.synced_to = now.0;
+    }
+
     fn lazy_polling(&self) -> bool {
         true
     }
