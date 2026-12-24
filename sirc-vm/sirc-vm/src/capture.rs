@@ -52,7 +52,9 @@ pub struct CaptureFrontend {
 }
 
 impl CaptureFrontend {
-    fn held(&self) -> PadButtons {
+    /// The switches port 1 holds in the frame now running.
+    #[must_use]
+    pub fn held(&self) -> PadButtons {
         self.script
             .iter()
             .take_while(|(from, _)| *from <= self.frame)

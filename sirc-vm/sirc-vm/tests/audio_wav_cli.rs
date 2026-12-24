@@ -1,4 +1,4 @@
-//! `--audio-wav` on the command line.
+//! Outputs on the command line: `--audio-wav`, and what must not overwrite an input.
 
 use std::process::Command;
 
@@ -39,6 +39,36 @@ fn the_wav_file_cannot_be_the_rom_or_the_cartridge_or_a_preloaded_segment() {
         assert!(
             message.contains("also an input file"),
             "{inputs:?}: {message}"
+        );
+    }
+}
+
+#[cfg(feature = "video")]
+#[test]
+fn no_output_can_be_the_input_script() {
+    let dir = tempfile::tempdir().unwrap();
+    // Named as the first picture would be.
+    let script = dir.path().join("frame-000000.ppm");
+    let same = dir.path().join(".").join("frame-000000.ppm");
+    for (option, output) in [
+        ("--frame-dump", dir.path()),
+        ("--audio-wav", same.as_path()),
+    ] {
+        std::fs::write(&script, "0 880\n").unwrap();
+        let result = sirc_vm()
+            .args(["--enable-audio", "--headless-video", "--frames", "1"])
+            .arg("--input-script")
+            .arg(&script)
+            .arg(option)
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{option}: it was accepted");
+        assert_eq!(std::fs::read(&script).unwrap(), b"0 880\n", "{option}");
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            message.contains("also an input file"),
+            "{option}: {message}"
         );
     }
 }

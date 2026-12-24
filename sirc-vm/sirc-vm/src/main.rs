@@ -440,7 +440,7 @@ fn sample_rate_hz(region: Region) -> u32 {
 /// The answer also says whether the file was made, so that it can be removed if the VM does not start.
 fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     let path = args.audio_wav.as_ref()?;
-    refuse_to_overwrite_an_input(args, path);
+    refuse_to_overwrite_an_input(args, "--audio-wav", path);
     let rate = sample_rate_hz(args.region);
     let (writer, created) = LazyWav::new(path, rate).unwrap_or_else(|error| {
         Args::command()
@@ -453,9 +453,9 @@ fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     Some((SharedSink(Rc::new(RefCell::new(writer))), created))
 }
 
-/// Stops `--audio-wav` from naming a file the VM reads (the ROM, the cartridge or a preloaded
-/// segment): opening it for writing would empty it before it was read.
-fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
+/// Stops an output from being a file the VM reads (the ROM, the cartridge, a preloaded segment or
+/// the input script): writing it would destroy the input.
+fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::Path) {
     let Ok(output) = std::fs::canonicalize(output) else {
         return; // It does not exist yet, so it is not one of the inputs.
     };
@@ -464,13 +464,15 @@ fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
         .iter()
         .chain(args.cartridge.iter())
         .chain(args.preload_segment.iter().map(|segment| &segment.file));
+    #[cfg(feature = "video")]
+    let inputs = inputs.chain(args.input_script.iter());
     for input in inputs {
         if std::fs::canonicalize(input).is_ok_and(|input| input == output) {
             Args::command()
                 .error(
                     clap::error::ErrorKind::ValueValidation,
                     format!(
-                        "--audio-wav {} is also an input file, which it would empty",
+                        "{option} {} is also an input file, which it would overwrite",
                         output.display()
                     ),
                 )
@@ -497,12 +499,32 @@ fn capture_frontend(args: &Args) -> CaptureFrontend {
         if let Err(e) = std::fs::create_dir_all(dir) {
             fail(format!("{}: {e}", dir.display()));
         }
+        // Only a picture that is there already can be one of the inputs, by any spelling.
+        for entry in std::fs::read_dir(dir)
+            .unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())))
+            .flatten()
+        {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("frame-") && name.ends_with(".ppm") {
+                refuse_to_overwrite_an_input(args, "--frame-dump", &entry.path());
+            }
+        }
     }
     let mut capture = CaptureFrontend::default();
     capture.script = script;
     capture.frames = args.frames;
     capture.dump = args.frame_dump.clone().map(|dir| (dir, args.frame_every));
     capture
+}
+
+/// The host of `--headless-video`, with what the script holds in its first frame already in port 1:
+/// input is only polled at the end of a frame.
+#[cfg(feature = "video")]
+fn headless_host(args: &Args, pads: [SharedPad; 2]) -> PadBridge {
+    let capture = capture_frontend(args);
+    pads[0].set(Some(capture.held()));
+    PadBridge::new(Box::new(capture), pads)
 }
 
 // TODO: Consider making a generic VM setup function that isn't coupled to command line args
@@ -655,7 +677,7 @@ fn map_sircle(
     }
     #[cfg(feature = "video")]
     if args.headless_video {
-        let host = PadBridge::new(Box::new(capture_frontend(args)), pads);
+        let host = headless_host(args, pads);
         machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
     }
 
@@ -756,6 +778,23 @@ mod hardware_tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("--program-file"), "{error}");
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn port_1_holds_the_first_frames_switches_before_the_first_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("input.txt");
+        std::fs::write(&script, "0 880\n1 000\n").unwrap();
+        let args = parse(&[
+            "--headless-video",
+            "--input-script",
+            script.to_str().unwrap(),
+        ]);
+        let pads: [SharedPad; 2] = Default::default();
+        let _host = headless_host(&args, pads.clone());
+        assert_eq!(pads[0].get(), Some(PadButtons(0x880)));
+        assert_eq!(pads[1].get(), None);
     }
 
     #[test]
