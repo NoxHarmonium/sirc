@@ -251,6 +251,7 @@ Two checks, because they fail in different ways.
 1. **Whole-system trace (E3.6).** A bus option forces every device to be polled each cycle (the eager path), and a trace
    records, per cycle, the CPU's output and the merged bus state. Every example is run both ways and the traces are
    compared cycle for cycle. This catches a device that skips a cycle it should not have.
+   It is slow, so it runs after a change reaches `main` and by hand, not on pull requests, and leaves out `erence`.
 2. **Per-device property test.** For a device with a `catch_up_to`, drive a random access trace into one copy by polling idle
    cycles one at a time, and into another with `catch_up_to` for the gaps. The state and every later response must match. This
    catches a closed-form `catch_up_to` that disagrees with the per-clock logic it replaced.

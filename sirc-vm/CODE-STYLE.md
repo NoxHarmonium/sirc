@@ -38,7 +38,7 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
 - Run examples with `--no-default-features` (no video window) unless you need the window:
   `make -C examples/faults check`, or `examples/check-all.sh` for all of them.
 - `examples/check-lazy-equivalence.sh [example ...]` runs examples with every device polled every clock and again
-  normally, and compares the per-clock bus traces. They must match; CI runs it for every example except `erence` and `basic-video`, which are too long to trace twice. If one differs it
+  normally, and compares the per-clock bus traces. They must match. It is slow, so CI does not run it on pull requests: `.github/workflows/lazy-equivalence.yml` runs it for every example except `erence` when a change to `sirc-vm/` or `examples/` reaches `main`, and by hand on a branch. If one differs it
   prints the first differing clock. Use `--trace-dir` and `--trace-full` on `sirc_vm` to look at a trace yourself.
 - `sirc-tiledit` uses meson, clang-tidy and clang-format (see its README). `vscode-sirc` uses npm.
 
