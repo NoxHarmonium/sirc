@@ -308,6 +308,24 @@ fn a_dump_that_is_the_first_host_access_after_a_gap_catches_the_device_up() {
 }
 
 #[test]
+fn a_host_write_wakes_a_device_that_the_bus_was_leaving_alone() {
+    let probe = Rc::new(RefCell::new(Probe::default()));
+    let mut bus = setup(vec![idle_on(ELSEWHERE); 20], &probe);
+    let _ = run(&mut bus, 10);
+    assert_eq!(probe.borrow().polls, 1);
+
+    // The write can give the device something to hold, which the next clock must show.
+    bus.write_address(DEVICE_ADDRESS, 1);
+    probe.borrow_mut().held.interrupt_assertion = 0x2;
+    let after: Vec<u8> = run(&mut bus, 3)
+        .iter()
+        .map(|response| response.interrupt_assertion)
+        .collect();
+    assert_eq!(after, vec![0x2; 3]);
+    assert_eq!(probe.borrow().polls, 2);
+}
+
+#[test]
 fn a_device_is_not_polled_when_it_is_only_addressed() {
     // The CPU leaves the address on the bus through phases that make no access. Only a cycle with
     // the access strobe up selects the device.

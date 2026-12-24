@@ -168,6 +168,12 @@ pub struct BusPeripheral {
     /// Poll every device on every cycle, ignoring `next_event_cycle`. This is the reference
     /// behaviour that the lazy path must reproduce (see the equivalence test).
     force_eager: bool,
+    /// Until this cycle no device is due, so a clock with no access strobe and no reset can leave
+    /// the devices alone and drive `quiet_outputs` for all of them. `Cycle(0)` means not known,
+    /// which anything that can change a device's schedule must go back to.
+    quiet_until: Cycle,
+    /// What all the devices hold asserted, while `quiet_until` is in the future.
+    quiet_outputs: BusAssertions,
 }
 
 #[must_use]
@@ -180,6 +186,8 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         reset_unit: ResetUnit::new(),
         cycle: Cycle(0),
         force_eager: false,
+        quiet_until: Cycle(0),
+        quiet_outputs: BusAssertions::default(),
     }
 }
 
@@ -199,6 +207,7 @@ impl BusPeripheral {
 
     #[must_use]
     pub fn get_segment_for_label(&mut self, label: &str) -> Option<&mut Segment> {
+        self.quiet_until = Cycle(0);
         self.segments.iter_mut().find(|s| s.label == label)
     }
 
@@ -267,6 +276,7 @@ impl BusPeripheral {
 
     #[must_use]
     pub fn get_segment_for_address(&mut self, address: u32) -> Option<&mut Segment> {
+        self.quiet_until = Cycle(0);
         let region = match self.active_overlay() {
             Some(overlay) if region_of(address) == overlay.replaces => overlay.source,
             _ => Some(region_of(address)),
@@ -355,6 +365,7 @@ impl BusPeripheral {
         region: Option<usize>,
         mut device: Box<dyn MemoryMappedDevice>,
     ) {
+        self.quiet_until = Cycle(0);
         device.mapped_at(self.cycle);
         debug!(
             "Map segment {} from 0x{:08x} to 0x{:08x}",
@@ -534,6 +545,7 @@ impl BusPeripheral {
     /// the simulation to end. Every device is serviced, whatever the others say.
     #[must_use]
     pub fn service_host(&mut self) -> bool {
+        self.quiet_until = Cycle(0);
         let mut exit_requested = false;
         for segment in &mut self.segments {
             if segment.device.service_host() {
@@ -572,6 +584,15 @@ impl BusPeripheral {
                 response
             }
         };
+        // Most clocks make no access and have nothing due. The devices cannot see those, and what
+        // they hold does not change, so there is no need to visit them one by one.
+        if now < self.quiet_until
+            && !master_assertions.bus_access_strobe
+            && !master_assertions.reset_devices_on_bus
+            && !self.force_eager
+        {
+            return master_assertions | self.quiet_outputs;
+        }
         // A reset sets the overlay before the cycle's devices are selected, so the reset vector is
         // fetched through it. A write to the clearing region clears it once the cycle is over.
         if master_assertions.reset_devices_on_bus {
@@ -588,6 +609,7 @@ impl BusPeripheral {
         });
         let force_eager = self.force_eager;
         let mut out = master_assertions;
+        let mut polled = false;
         for segment in &mut self.segments {
             let selected = segment.region.map_or_else(
                 // A device mapped with `map_segment` inside the replaced region is replaced too.
@@ -612,6 +634,7 @@ impl BusPeripheral {
                 out = out | segment.held_outputs;
                 continue;
             }
+            polled = true;
             segment.catch_up(now);
             let response = if selected
                 && master_assertions.bus_access_strobe
@@ -639,6 +662,7 @@ impl BusPeripheral {
             segment.held_outputs = segment.device.held_outputs();
             out = out | response;
         }
+        self.remember_quiet(polled);
         if clears_overlay {
             if let Some(overlay) = &mut self.boot_overlay {
                 overlay.active = false;
@@ -652,6 +676,27 @@ impl BusPeripheral {
             };
         }
         out
+    }
+
+    /// Works out how long the devices can be left alone. Only after a clock that polled none of
+    /// them: after one that did, another is likely to follow, and the answer would be thrown away.
+    fn remember_quiet(&mut self, polled: bool) {
+        if polled {
+            self.quiet_until = Cycle(0);
+            return;
+        }
+        self.quiet_until = self
+            .segments
+            .iter()
+            .filter_map(|segment| segment.next_event_cycle)
+            .min()
+            .unwrap_or(Cycle(u64::MAX));
+        self.quiet_outputs = self
+            .segments
+            .iter()
+            .fold(BusAssertions::default(), |held, segment| {
+                held | segment.held_outputs
+            });
     }
 
     /// Runs the CPU for six cycles. Only to keep tests functioning at the moment. Will be removed
