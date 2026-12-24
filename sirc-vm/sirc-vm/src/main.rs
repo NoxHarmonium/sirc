@@ -54,6 +54,9 @@ use sirc_vm::machine::{ExtraRam, Sircle};
 use sirc_vm::utils::join::join_within;
 
 #[cfg(feature = "video")]
+use sirc_vm::capture::{parse_input_script, CaptureFrontend};
+
+#[cfg(feature = "video")]
 use device_video::{new_video_device, HEIGHT_PIXELS, WIDTH_PIXELS};
 
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
@@ -195,6 +198,31 @@ pub struct Args {
     #[cfg(feature = "video")]
     #[clap(short, long)]
     enable_video: bool,
+
+    /// Run the video chip with no window, for repeatable runs and pictures of them
+    #[cfg(feature = "video")]
+    #[clap(long, conflicts_with_all = ["enable_video", "pad1", "pad2"])]
+    headless_video: bool,
+
+    /// Stop after this many frames
+    #[cfg(feature = "video")]
+    #[clap(long, requires = "headless_video")]
+    frames: Option<u64>,
+
+    /// Replay controller input on port 1: lines of `FRAME SWITCHES`, the switches in hexadecimal
+    #[cfg(feature = "video")]
+    #[clap(long, value_name = "FILE", requires = "headless_video")]
+    input_script: Option<PathBuf>,
+
+    /// Save pictures (PPM files) into this directory
+    #[cfg(feature = "video")]
+    #[clap(long, value_name = "DIR", requires = "headless_video")]
+    frame_dump: Option<PathBuf>,
+
+    /// How many frames apart the pictures of `--frame-dump` are
+    #[cfg(feature = "video")]
+    #[clap(long, default_value_t = 60, requires = "frame_dump")]
+    frame_every: u64,
 
     /// Map SIRCAS, the sound chip, in region 4
     #[clap(long)]
@@ -451,6 +479,32 @@ fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
     }
 }
 
+/// The frontend `--headless-video` runs with.
+#[cfg(feature = "video")]
+fn capture_frontend(args: &Args) -> CaptureFrontend {
+    let fail = |message: String| -> ! {
+        Args::command()
+            .error(clap::error::ErrorKind::Io, message)
+            .exit()
+    };
+    let script = args.input_script.as_ref().map_or_else(Vec::new, |path| {
+        std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| parse_input_script(&text))
+            .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())))
+    });
+    if let Some(dir) = &args.frame_dump {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            fail(format!("{}: {e}", dir.display()));
+        }
+    }
+    let mut capture = CaptureFrontend::default();
+    capture.script = script;
+    capture.frames = args.frames;
+    capture.dump = args.frame_dump.clone().map(|dir| (dir, args.frame_every));
+    capture
+}
+
 // TODO: Consider making a generic VM setup function that isn't coupled to command line args
 // category=Refactoring
 // Maybe make a public version of this that isn't coupled to command line argument parsing
@@ -596,7 +650,12 @@ fn map_sircle(
             HEIGHT_PIXELS as usize,
         )
         .expect("the window could not be opened");
-        let host = PadBridge::new(Box::new(window), pads);
+        let host = PadBridge::new(Box::new(window), pads.clone());
+        machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
+    }
+    #[cfg(feature = "video")]
+    if args.headless_video {
+        let host = PadBridge::new(Box::new(capture_frontend(args)), pads);
         machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
     }
 
