@@ -16,6 +16,7 @@ use crate::preview::RowMove;
 
 mod files;
 mod instruments;
+mod keys;
 mod pattern;
 mod playback;
 mod song;

@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use sirc_umf::song::{Instrument, Source, WaveKind, MAX_INSTRUMENTS, MAX_NOTE};
 
-use super::pattern::piano_key;
+use super::keys::piano_key;
 use super::*;
 
 impl App {
