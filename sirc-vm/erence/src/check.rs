@@ -191,15 +191,34 @@ mod tests {
 
     #[test]
     fn an_edit_is_checked_again_and_an_error_is_reported() {
-        let mut checker = Checker::new();
+        // The thread is started only after the edit has been looked at, or it could answer first.
+        let (songs, song_queue) = channel();
+        let (report_queue, reports) = channel();
+        let mut checker = Checker {
+            songs,
+            reports,
+            sent: None,
+            revision: 0,
+            latest: None,
+        };
         let mut song = one_note();
-        checked(&mut checker, &song);
+        checker.update(&song);
+        let good = Report {
+            memory: Ok(String::new()),
+            missed_tick: Some(false),
+        };
+        report_queue.send((1, good)).unwrap();
+        checker.update(&song);
+        assert!(checker.report().unwrap().1);
+
         song.rows[0][0].inst = Some(200);
         checker.update(&song);
         assert!(
             !checker.report().unwrap().1,
             "the old report is out of date"
         );
+
+        std::thread::spawn(move || work(&song_queue, &report_queue));
         let report = checked(&mut checker, &song);
         assert!(report.memory.is_err(), "{report:?}");
         assert_eq!(report.missed_tick, None);
