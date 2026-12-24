@@ -563,7 +563,7 @@ impl Song {
                 }
                 let mut row = [Cell::default(); CHANNELS];
                 for (c, t) in cells.iter().enumerate() {
-                    row[c] = Cell::from_text(t).map_err(&err)?;
+                    row[c] = Cell::from_text(t).map_err(err)?;
                 }
                 song.rows.push(row);
                 continue;
@@ -588,11 +588,11 @@ impl Song {
                 "filter" => {
                     let kv = KeyValues::new(rest);
                     song.filter = FilterCfg {
-                        mode: kv.num("mode").map_err(&err)?,
-                        cutoff: kv.num("cutoff").map_err(&err)?,
-                        resonance: kv.num("res").map_err(&err)?,
-                        volume: kv.num("vol").map_err(&err)?,
-                        pan: kv.num("pan").map_err(&err)?,
+                        mode: kv.num("mode").map_err(err)?,
+                        cutoff: kv.num("cutoff").map_err(err)?,
+                        resonance: kv.num("res").map_err(err)?,
+                        volume: kv.num("vol").map_err(err)?,
+                        pan: kv.num("pan").map_err(err)?,
                     };
                 }
                 "channel" => {
@@ -619,10 +619,10 @@ impl Song {
                         }
                     };
                     song.channels[idx] = ChannelCfg {
-                        volume: kv.num("vol").map_err(&err)?,
-                        pan: kv.num("pan").map_err(&err)?,
-                        filter: kv.num::<u8>("filter").map_err(&err)? != 0,
-                        porta: kv.num("porta").map_err(&err)?,
+                        volume: kv.num("vol").map_err(err)?,
+                        pan: kv.num("pan").map_err(err)?,
+                        filter: kv.num::<u8>("filter").map_err(err)? != 0,
+                        porta: kv.num("porta").map_err(err)?,
                         modulator,
                     };
                 }
@@ -648,17 +648,17 @@ impl Song {
                         return Err(err("adsr needs four values".into()));
                     }
                     let adsr = [adsr[0], adsr[1], adsr[2], adsr[3]];
-                    let loop_en = kv.num::<u8>("loop").map_err(&err)? != 0;
-                    let loop_start = kv.num("loopstart").map_err(&err)?;
+                    let loop_en = kv.num::<u8>("loop").map_err(err)? != 0;
+                    let loop_start = kv.num("loopstart").map_err(err)?;
                     let source = match kv.get("kind") {
                         Some("wave") => Source::Wave {
                             kind: kv
                                 .get("wave")
                                 .and_then(WaveKind::from_name)
                                 .ok_or_else(|| err("bad wave".into()))?,
-                            len: kv.num("len").map_err(&err)?,
-                            amp: kv.num("amp").map_err(&err)?,
-                            duty: kv.num("duty").map_err(&err)?,
+                            len: kv.num("len").map_err(err)?,
+                            amp: kv.num("amp").map_err(err)?,
+                            duty: kv.num("duty").map_err(err)?,
                         },
                         Some("sample") => {
                             let path = rest
@@ -667,8 +667,8 @@ impl Song {
                                 .ok_or_else(|| err("missing path".into()))?;
                             Source::Sample {
                                 path,
-                                root: kv.num("root").map_err(&err)?,
-                                decimate: kv.num("decimate").map_err(&err)?,
+                                root: kv.num("root").map_err(err)?,
+                                decimate: kv.num("decimate").map_err(err)?,
                                 data: Vec::new(),
                                 rate: 8000.0,
                             }
