@@ -453,10 +453,25 @@ fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     Some((SharedSink(Rc::new(RefCell::new(writer))), created))
 }
 
+/// What tells one file from another however its path is spelled: a link, or the name in another
+/// case on a filesystem that ignores it, leads to the same one. `None` if there is no file there.
+#[cfg(unix)]
+fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|file| (file.dev(), file.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(path: &std::path::Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
 /// Stops an output from being a file the VM reads (the ROM, the cartridge, a preloaded segment or
 /// the input script): writing it would destroy the input.
 fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::Path) {
-    let Ok(output) = std::fs::canonicalize(output) else {
+    let Some(identity) = file_identity(output) else {
         return; // It does not exist yet, so it is not one of the inputs.
     };
     let inputs = args
@@ -467,7 +482,7 @@ fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::P
     #[cfg(feature = "video")]
     let inputs = inputs.chain(args.input_script.iter());
     for input in inputs {
-        if std::fs::canonicalize(input).is_ok_and(|input| input == output) {
+        if file_identity(input).as_ref() == Some(&identity) {
             Args::command()
                 .error(
                     clap::error::ErrorKind::ValueValidation,
@@ -505,8 +520,13 @@ fn capture_frontend(args: &Args) -> CaptureFrontend {
             .flatten()
         {
             let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("frame-") && name.ends_with(".ppm") {
+            // In any case of letters, as a filesystem may take them for the same name.
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            let is_picture = name.starts_with("frame-")
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|extension| extension == "ppm");
+            if is_picture {
                 refuse_to_overwrite_an_input(args, "--frame-dump", &entry.path());
             }
         }
