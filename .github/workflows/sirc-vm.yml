@@ -115,9 +115,6 @@ jobs:
             make -C "$example" clean check || failed+=("$example")
             echo "::endgroup::"
           done
-          # Lazy polling must give the same bus trace as polling every device every clock.
-          # Run here so it reuses this build and adds to the coverage.
-          ./check-lazy-equivalence.sh || failed+=("lazy equivalence")
           cargo llvm-cov --manifest-path=../sirc-vm/Cargo.toml report --codecov --output-path codecov-examples.json
           if [ "${#failed[@]}" -gt 0 ]; then
             echo "::error::Failed: ${failed[*]}"

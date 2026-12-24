@@ -1,0 +1,52 @@
+name: Lazy equivalence
+
+# Runs each example twice, with every device polled on every clock and then lazily, and compares the
+# bus traces. It is slow, so it does not run on pull requests: it runs when a change that could
+# affect it reaches main, and by hand on any branch. The unit tests that compare the two run on
+# every pull request (see sirc-vm.yml).
+on:
+  push:
+    branches: ["main"]
+    # A lazy device can be broken by the bus, the CPU or the VM as much as by its own code.
+    paths:
+      - "sirc-vm/**"
+      - "!sirc-vm/**/*.md"
+      - "examples/**"
+      - ".github/workflows/lazy-equivalence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "--deny warnings"
+
+jobs:
+  compare:
+    name: sirc-vm - Lazy equivalence
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: sirc-vm
+
+      # Live sound uses cpal, which talks to ALSA on Linux and needs its headers to build.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config
+
+      # The video example opens a window. A runner has no graphics adapter, so use the software
+      # Vulkan driver (lavapipe). winit loads libxkbcommon-x11 when it starts.
+      - name: Install a software graphics driver
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0
+
+      - name: Compare lazy and eager runs
+        run: |
+          export DISPLAY=:99
+          sudo Xvfb -ac :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &
+          ./check-lazy-equivalence.sh
+        working-directory: ./examples
