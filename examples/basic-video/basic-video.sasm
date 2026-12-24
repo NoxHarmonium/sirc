@@ -69,6 +69,11 @@
 .EQU $SHIP_TABLE                    #0x0100
 .EQU $SHIPS                         #6
 
+; Serial: SIRCULAR channel A, for waiting until the last message has left before stopping
+.EQU $SERIAL_SEGMENT                #0x00A0
+.EQU $SERIAL_STATUS                 #9
+.EQU $SERIAL_TXRDY                  #0x0002
+
 ;; Exception Vectors
 ; First vector is the reset vector
 .ORG 0x0000
@@ -105,8 +110,7 @@ STOR (a), r1
 MOVI al, $READY
 STOR (a), r1
 
-; Turn the vertical sync interrupt on first. Setup waits for the serial port with WAIT, and a frame
-; interrupt every 16 ms is what wakes it if the port's own interrupt came just before the WAIT.
+; Turn the vertical sync interrupt on first. A frame interrupt every 16 ms wakes the main loop.
 ; The NMI cannot be masked, so the handler and stack above must be ready, as they are.
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 MOVI al, $PPU_INTERRUPT_CONTROL
@@ -134,6 +138,19 @@ BRAN @wait_for_interrupt
 :finish
 
 BRSR    @print_exit
+
+; The last characters are still leaving: wait for room, which means the last one has started, and then
+; for longer than one character takes (about 11,200 cycles at 9600 baud).
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+:wait_for_last_character
+LOAD    r7, ($SERIAL_STATUS, a)
+ANDI    r7, $SERIAL_TXRDY
+BRAN|== @wait_for_last_character
+MOVI    r7, #1200
+:wait_one_character
+SUBI    r7, #1
+BRAN|!= @wait_one_character
 
 ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
 MOVI[N] ah, #0x00E1

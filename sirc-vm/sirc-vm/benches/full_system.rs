@@ -1,5 +1,5 @@
 //! Runs the byte-sieve program on the same set of devices as the `sirc_vm` binary: program RAM
-//! with its access latency, the terminal, the debug device, the video chip (headless) and a
+//! with its access latency, the debug device, the video chip (headless) and a
 //! work RAM segment. `byte_sieve.rs` only has RAM and the debug device on the bus, so it hides
 //! the cost of polling devices that have nothing to do. That cost is what lazy
 //! synchronisation (#527) is meant to remove, so this is the benchmark to compare it with.
@@ -12,7 +12,6 @@ use std::{fs, hint::black_box, path::PathBuf, time::Duration};
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, SamplingMode, Throughput};
 use device_debug::new_debug_device;
 use device_ram::{new_ram_device_standard, new_ram_device_with_latency};
-use device_terminal::new_terminal_device;
 use device_video::new_headless_video_device;
 use peripheral_bus::clock::Region;
 use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
@@ -58,13 +57,6 @@ fn setup_bus(program: &[u8], devices: DeviceSet) -> BusPeripheral {
         Box::new(new_ram_device_standard()),
     );
     if matches!(devices, DeviceSet::Everything) {
-        bus.map_segment(
-            "TERMINAL",
-            0x000A_0000,
-            0xF,
-            true,
-            Box::new(new_terminal_device(REGION.clki_hz())),
-        );
         bus.map_segment(
             "VIDEO",
             0x000C_0000,

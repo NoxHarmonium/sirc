@@ -1,6 +1,6 @@
 ===REGISTERS===
 Registers {
-    sr: 0x1e06,
+    sr: 0x1e01,
     r1: 0x0,
     r2: 0x40,
     r3: 0x130,
@@ -15,7 +15,7 @@ Registers {
     sh: 0xe2,
     sl: 0xffff,
     ph: 0x40,
-    pl: 0x23a,
+    pl: 0x24a,
     coprocessor_select_register: 0x0,
 }
 ===EXCEPTION UNIT REGISTERS===
@@ -35,7 +35,7 @@ ExceptionUnitRegisters {
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x400538,
+            return_address: 0x40054a,
             return_status_register: 0x1e00,
             saved_exception_level: 0x0,
         },
@@ -50,8 +50,8 @@ ExceptionUnitRegisters {
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {
-            return_address: 0x40053a,
-            return_status_register: 0x1e00,
+            return_address: 0x400224,
+            return_status_register: 0x1e06,
             saved_exception_level: 0x0,
         },
         ExceptionLinkRegister {

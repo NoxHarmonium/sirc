@@ -417,7 +417,6 @@ fn extra_ram_cannot_take_the_name_of_a_built_in_device_or_of_another_segment() {
         "SYSTEM_ROM",
         "WORKING_MEMORY",
         "DEBUG",
-        "TERMINAL",
         "VIDEO",
     ] {
         let error = map_with(Sircle {

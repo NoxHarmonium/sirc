@@ -4,7 +4,6 @@
     <content url="file://$MODULE_DIR$">
       <sourceFolder url="file://$MODULE_DIR$/device-debug/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/device-ram/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/device-terminal/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/device-video/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/peripheral-bus/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/peripheral-bus/tests" isTestSource="true" />
