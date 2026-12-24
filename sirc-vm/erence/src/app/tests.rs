@@ -4,7 +4,9 @@ use super::*;
 use crate::audio::NullAudio;
 use crate::preview::SampleSource;
 use crossterm::event::{KeyEventKind, KeyEventState};
-use sirc_umf::song::WaveKind;
+use sirc_umf::compile::{self, RenderOpts};
+use sirc_umf::song::{Cell, NoteCell, Source, WaveKind};
+use std::path::Path;
 
 fn key(c: KeyCode) -> KeyEvent {
     KeyEvent {
