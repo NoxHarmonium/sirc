@@ -4,6 +4,7 @@ use super::*;
 use crate::audio::NullAudio;
 use crate::preview::SampleSource;
 use crossterm::event::{KeyEventKind, KeyEventState};
+use sirc_umf::song::WaveKind;
 
 fn key(c: KeyCode) -> KeyEvent {
     KeyEvent {
