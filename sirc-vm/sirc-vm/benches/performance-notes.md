@@ -76,6 +76,21 @@ What happened, and what is left:
 - Run-ahead (batching CPU phases without polling the bus) was measured at an upper bound of 3 to 4% and dropped. See
   "Where the time goes".
 
+## Lazy video (E3.10, #777)
+
+Taken on 24 December 2026, `benches/full_system.rs`, the old and new video device alternating on the same machine, two
+runs of each; the table gives their mean.
+
+| Devices on the bus | Video polled every clock | Video lazy | Change |
+| --- | --- | --- | --- |
+| Program RAM, work RAM, debug device | 3.22 ms | 3.15 ms | none (no video device) |
+| The above plus video | 4.40 ms | 3.95 ms | about -10% |
+
+The device draws the same pixels as before, in one stretch when it is next polled, so what is saved is the cost of going
+through the bus on every clock. The benchmark's program ends before the first frame does, so the benchmark now brings
+every device up to date when the program exits. Without that a lazy device draws nothing at all, and the saving looks
+about twice as large. The picture is left off, as it is at reset, so this is the cost of drawing blank lines.
+
 ## Where the time goes (E3.4, #579)
 
 Measured on 20 December 2026, on the byte-sieve program (96,103 clocks), with RAM, work RAM and the debug device on the

@@ -10,7 +10,7 @@ IFS=$'\n\t'
 # Each start writes its own numbered trace, and the traces are compared in pairs.
 #
 # Usage: ./check-lazy-equivalence.sh [example ...]
-#   (default: every example with a Makefile except erence and basic-video, which can be named)
+#   (default: every example with a Makefile except erence, which can be named)
 
 cd "$(dirname "$0")"
 
@@ -20,12 +20,10 @@ else
     EXAMPLES=()
     for MAKEFILE in */Makefile; do
         EXAMPLE="$(dirname "$MAKEFILE")"
-        # Both are too long to trace twice on every run.
-        #  - erence plays a whole song, about 49 million clocks. Lazy polling of the audio device
-        #    is still compared by audio-sequence and by device-audio's tests.
-        #  - basic-video runs about 22 million clocks. The video device is polled every clock in
-        #    both runs, so this says little about it. Put it back when the video chip is lazy.
-        if [ "$EXAMPLE" = erence ] || [ "$EXAMPLE" = basic-video ]; then
+        # erence plays a whole song, about 49 million clocks, too long to trace twice on every run.
+        # Lazy polling of the audio device is still compared by audio-sequence and by device-audio's
+        # tests.
+        if [ "$EXAMPLE" = erence ]; then
             echo "skip $EXAMPLE (too long; name it to compare it)"
             continue
         fi
