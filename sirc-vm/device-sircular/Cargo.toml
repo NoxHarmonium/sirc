@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 frontend = { path = "../frontend" }
 peripheral_bus = { path = "../peripheral-bus" }
+log = "0.4.21"

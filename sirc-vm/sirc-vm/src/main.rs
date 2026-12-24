@@ -13,7 +13,14 @@
 )]
 // #![deny(warnings)]
 
-use std::{cell::RefCell, path::PathBuf, process::exit, rc::Rc, thread, time::Duration};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    process::exit,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use clap::{CommandFactory, Parser};
 use log::{error, info, Level};
@@ -24,7 +31,12 @@ use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail,
 
 use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
-use device_sircular::{controller::new_standard_pad, new_sircular_device};
+use device_sircular::{
+    controller::new_standard_pad,
+    host::{Loopback, Stdio, Tcp, Unwritten},
+    new_sircular_device,
+    serial::Endpoint,
+};
 use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 #[cfg(feature = "video")]
 use frontend::pad::PadBridge;
@@ -87,6 +99,28 @@ fn pad_parser(s: &str) -> Result<PadButtons, String> {
         .filter(|bits| *bits <= PadButtons::SWITCHES)
         .map(PadButtons)
         .ok_or_else(|| format!("'{s}' is not switch bits in hexadecimal, 0 to fff"))
+}
+
+/// What is at the other end of a serial channel's line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SerialArg {
+    Stdio,
+    Loopback,
+    Listen(u16),
+    Connect(String),
+}
+
+fn serial_parser(s: &str) -> Result<SerialArg, String> {
+    let error = || format!("'{s}' is not stdio, loopback, tcp:PORT or tcp-connect:HOST:PORT");
+    match s.split_once(':') {
+        None if s == "stdio" => Ok(SerialArg::Stdio),
+        None if s == "loopback" => Ok(SerialArg::Loopback),
+        Some(("tcp", port)) => port.parse().map(SerialArg::Listen).map_err(|_| error()),
+        Some(("tcp-connect", address)) if address.contains(':') => {
+            Ok(SerialArg::Connect(address.to_string()))
+        }
+        _ => Err(error()),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -189,6 +223,16 @@ pub struct Args {
     #[cfg_attr(feature = "video", clap(conflicts_with = "enable_video"))]
     pad2: Option<PadButtons>,
 
+    /// What serial channel A is connected to: `stdio`, `loopback`, `tcp:PORT` (listen on this
+    /// computer only) or `tcp-connect:HOST:PORT`. With none, nothing is.
+    #[clap(long, value_parser = serial_parser, value_name = "END")]
+    serial_a: Option<SerialArg>,
+
+    /// The same for serial channel B, which has its line only while the program has port 2 in
+    /// serial mode.
+    #[clap(long, value_parser = serial_parser, value_name = "END")]
+    serial_b: Option<SerialArg>,
+
     #[clap(short, long)]
     debug: bool,
 
@@ -278,7 +322,7 @@ fn main() {
         .unwrap();
 
     let dump_file = args.register_dump_file.clone();
-    let (vm, wav) = setup_vm(&args);
+    let (vm, wav, serial_output) = setup_vm(&args);
 
     let mut debugger_join_handle = None;
     if args.debug {
@@ -312,6 +356,14 @@ fn main() {
         run_vm_traced(&vm, dump_file, &next_trace_path(trace_dir), detail);
     } else {
         run_vm(&vm, dump_file);
+    }
+
+    // The serial ends write on threads of their own, which the end of the process would cut short.
+    let deadline = Instant::now() + SERIAL_OUTPUT_WAIT;
+    for unwritten in serial_output {
+        if !unwritten.wait(deadline.saturating_duration_since(Instant::now())) {
+            log::warn!("Some serial output was not read, and is lost");
+        }
     }
 
     // The process ends without running destructors, so the file's header is filled in here, before
@@ -405,7 +457,7 @@ fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
 // category=Refactoring
 // Maybe make a public version of this that isn't coupled to command line argument parsing
 #[must_use]
-fn setup_vm(args: &Args) -> (Vm, Option<WavCapture>) {
+fn setup_vm(args: &Args) -> (Vm, Option<WavCapture>, Vec<Unwritten>) {
     let mut cpu_peripheral = args
         .cpu_config()
         .and_then(new_cpu_peripheral_with_config)
@@ -419,13 +471,14 @@ fn setup_vm(args: &Args) -> (Vm, Option<WavCapture>) {
 
     let mut bus_peripheral = new_bus_peripheral(Box::new(cpu_peripheral));
     bus_peripheral.set_force_eager(args.force_eager);
-    let wav = map_sircle(args, &mut bus_peripheral);
+    let (wav, serial_output) = map_sircle(args, &mut bus_peripheral);
 
     (
         Vm {
             bus_peripheral: RefCell::new(bus_peripheral),
         },
         wav,
+        serial_output,
     )
 }
 
@@ -449,8 +502,60 @@ fn read_image(path: &PathBuf) -> Vec<u8> {
     })
 }
 
+/// How long the run waits at its end for serial output to be read.
+const SERIAL_OUTPUT_WAIT: Duration = Duration::from_secs(2);
+
+/// The far ends for channels A and B, and what each has still to write when the run ends.
+type SerialEnds = ([Option<Box<dyn Endpoint>>; 2], Vec<Unwritten>);
+
+/// The far ends the command line asks for.
+fn open_serial(args: &Args) -> Result<SerialEnds, String> {
+    let ends = [&args.serial_a, &args.serial_b];
+    let stdio = ends
+        .iter()
+        .filter(|end| **end == &Some(SerialArg::Stdio))
+        .count();
+    if stdio > 1 {
+        return Err("only one serial channel can be on stdio".into());
+    }
+    if stdio == 1 && args.dev_devices {
+        return Err("--dev-devices has a terminal on stdio already".into());
+    }
+    let mut opened: [Option<Box<dyn Endpoint>>; 2] = Default::default();
+    let mut unwritten = Vec::new();
+    for (slot, end) in opened.iter_mut().zip(ends) {
+        let mut stdio = |stdio: Stdio| -> Box<dyn Endpoint> {
+            unwritten.push(stdio.unwritten());
+            Box::new(stdio)
+        };
+        *slot = match end {
+            None => None,
+            Some(SerialArg::Stdio) if args.preload_stdin => Some(stdio(Stdio::preloaded())),
+            Some(SerialArg::Stdio) => Some(stdio(Stdio::new())),
+            Some(SerialArg::Loopback) => Some(Box::new(Loopback)),
+            Some(SerialArg::Listen(port)) => Some(open_tcp(Tcp::listen(*port), &mut unwritten)?),
+            Some(SerialArg::Connect(address)) => {
+                Some(open_tcp(Tcp::connect(address.as_str()), &mut unwritten)?)
+            }
+        };
+    }
+    Ok((opened, unwritten))
+}
+
+fn open_tcp(
+    tcp: std::io::Result<Tcp>,
+    unwritten: &mut Vec<Unwritten>,
+) -> Result<Box<dyn Endpoint>, String> {
+    let tcp = tcp.map_err(|error| format!("could not open a serial connection: {error}"))?;
+    unwritten.push(tcp.unwritten());
+    Ok(Box::new(tcp))
+}
+
 /// SIRCLE's address map (see `sirc_vm::machine`), with what the command line asks for in it.
-fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapture> {
+fn map_sircle(
+    args: &Args,
+    bus_peripheral: &mut BusPeripheral,
+) -> (Option<WavCapture>, Vec<Unwritten>) {
     let region = args.region;
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
@@ -480,6 +585,16 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     let mut sircular = new_sircular_device(region.clki_hz());
     for (port, pad) in pads.iter().enumerate() {
         sircular.connect(port, Box::new(new_standard_pad(pad.clone())));
+    }
+    let (serial, serial_output) = open_serial(args).unwrap_or_else(|message| {
+        Args::command()
+            .error(clap::error::ErrorKind::InvalidValue, message)
+            .exit()
+    });
+    for (channel, end) in serial.into_iter().enumerate() {
+        if let Some(end) = end {
+            sircular.connect_serial(channel, end);
+        }
     }
     machine.sircular = Some(Box::new(sircular));
 
@@ -553,7 +668,7 @@ fn map_sircle(args: &Args, bus_peripheral: &mut BusPeripheral) -> Option<WavCapt
     for (file, bytes) in &preloads {
         bus_peripheral.load_binary_data_into_segment(&file.label, bytes);
     }
-    wav
+    (wav, serial_output)
 }
 
 #[cfg(test)]
@@ -651,6 +766,35 @@ mod hardware_tests {
             "--play-audio"
         ])
         .is_ok());
+    }
+
+    #[test]
+    fn a_serial_end_is_one_of_four_forms() {
+        for (text, end) in [
+            ("stdio", SerialArg::Stdio),
+            ("loopback", SerialArg::Loopback),
+            ("tcp:1234", SerialArg::Listen(1234)),
+            (
+                "tcp-connect:localhost:1234",
+                SerialArg::Connect("localhost:1234".into()),
+            ),
+        ] {
+            assert_eq!(serial_parser(text), Ok(end));
+        }
+        for bad in ["", "tcp", "tcp:", "tcp:70000", "tcp-connect:host", "pty"] {
+            assert!(serial_parser(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn standard_input_has_one_reader() {
+        for selection in [
+            &["--serial-a", "stdio", "--serial-b", "stdio"][..],
+            &["--serial-a", "stdio", "--dev-devices"][..],
+        ] {
+            assert!(open_serial(&parse(selection)).is_err(), "{selection:?}");
+        }
+        assert!(open_serial(&parse(&["--serial-a", "loopback", "--dev-devices"])).is_ok());
     }
 
     #[test]

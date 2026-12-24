@@ -5,7 +5,8 @@
 //! itself (Wait States and BACK). The decoder, the wait states of the memories and the boot overlay
 //! are SIRCULAR's too, but the bus does them (`peripheral_bus`).
 //!
-//! The serial channels are in `serial`, and the controller ports are in `ports`.
+//! The serial channels are in `serial`, what the host can connect to them is in `host`, and the
+//! controller ports are in `ports`.
 //!
 //! The device is lazy (`sirc-vm/design/lazy-synchronisation.md`): it is polled while it is
 //! addressed, and on the cycles where a character finishes crossing a serial line or the far end of
@@ -26,6 +27,7 @@
 #![deny(warnings)]
 
 pub mod controller;
+pub mod host;
 pub mod ports;
 pub mod serial;
 
