@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIRCLE</title>
+<style>
+  body { margin: 0; background: #111; color: #ccc; font: 14px system-ui, sans-serif; text-align: center; }
+  canvas { display: block; margin: 12px auto; width: min(960px, 100%, 110vh); image-rendering: pixelated; background: #000; }
+  label { margin: 0 8px; }
+  button { font: inherit; padding: 6px 20px; }
+  kbd { border: 1px solid #555; border-radius: 3px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="320" height="224"></canvas>
+<p id="pickers">
+  <label>ROM <input type="file" id="rom"></label>
+  <label>Cartridge <input type="file" id="cartridge"></label>
+</p>
+<p><button id="start" disabled>Start</button></p>
+<p id="status">Loading...</p>
+<p>Arrows move. <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> are A B C D, <kbd>A</kbd> <kbd>S</kbd> are Y X,
+  <kbd>Enter</kbd> is Start, right <kbd>Shift</kbd> is Select. A gamepad works too: press a button on it first.</p>
+<script type="module" src="main.js"></script>
+</body>
+</html>

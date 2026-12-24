@@ -1,0 +1,20 @@
+[package]
+name = "frontend_web"
+version = "0.1.0"
+edition = "2021"
+description = "The simulator in a browser: the console behind a few functions a web page calls"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Only crates that build for WebAssembly, and no binding generator: the page reads the module's
+# memory itself.
+[dependencies]
+device_audio = { path = "../device-audio" }
+device_debug = { path = "../device-debug" }
+device_sircular = { path = "../device-sircular" }
+device_video = { path = "../device-video" }
+frontend = { path = "../frontend" }
+peripheral_bus = { path = "../peripheral-bus" }
+peripheral_cpu = { path = "../peripheral-cpu" }
+sirc_vm = { path = "../sirc-vm", default-features = false }
