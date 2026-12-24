@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use sirc_umf::compile::{self, RenderOpts};
 use sirc_umf::song::{Instrument, Song, Source, CHANNELS, MAX_INSTRUMENTS, MAX_ROWS};
 use sirc_umf::OUTPUT_RATE_HZ;
@@ -11,6 +11,7 @@ use sirc_umf::OUTPUT_RATE_HZ;
 use crate::browse::{Browser, Chosen};
 use crate::midi::MidiFile;
 
+use super::keys::{midi_action, prompt_action, MidiAction, PromptAction};
 use super::*;
 
 /// `path` in full, with no `..` or links left in it if it exists, so that two can be compared.
@@ -40,7 +41,7 @@ impl App {
     }
 
     pub(super) fn open_prompt(&mut self, kind: PromptKind, initial: String) {
-        self.prompt = Some(Prompt { kind, buf: initial });
+        self.dialog = Some(Dialog::Prompt(Prompt { kind, buf: initial }));
     }
 
     /// Looks for an existing file: from where the last one was, or the song's directory, or the
@@ -53,7 +54,7 @@ impl App {
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| PathBuf::from("."));
         match std::path::absolute(&start).and_then(|d| Browser::new(kind, &d)) {
-            Ok(browser) => self.browser = Some(browser),
+            Ok(browser) => self.dialog = Some(Dialog::Browser(Box::new(browser))),
             Err(e) => {
                 self.fail(format!("{}: {e}", start.display()));
                 self.open_prompt(kind, String::new());
@@ -61,27 +62,28 @@ impl App {
         }
     }
 
-    pub(super) fn browser_key(&mut self, key: KeyEvent) {
-        let Some(browser) = &mut self.browser else {
-            return;
+    pub(super) fn browser_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        let Some(Dialog::Browser(browser)) = &mut self.dialog else {
+            return None;
         };
         let kind = browser.kind;
         match browser.key(key.code) {
             Chosen::Nothing => {}
             Chosen::Cancelled => {
-                self.browser = None;
+                self.dialog = None;
                 self.info("Cancelled");
             }
             Chosen::Type(start) => {
-                self.browser = None;
+                self.dialog = None;
                 self.open_prompt(kind, start);
             }
             Chosen::File(path) => {
-                self.browser = None;
+                self.dialog = None;
                 self.last_dir = path.parent().map(Path::to_path_buf);
-                self.submit_file(kind, &path);
+                return Some(Effect::Load { kind, path });
             }
         }
+        None
     }
 
     /// The song with its sample paths written for a file saved at `path`: relative to its
@@ -131,7 +133,7 @@ impl App {
         }
     }
 
-    fn export_asm(&mut self, path: &Path) {
+    pub(super) fn export_asm(&mut self, path: &Path) {
         match compile::compile(&self.song, [false; CHANNELS]) {
             Ok(img) => {
                 let text = compile::export_asm(&self.song, &img);
@@ -148,7 +150,7 @@ impl App {
         }
     }
 
-    fn export_wav(&mut self, path: &Path) {
+    pub(super) fn export_wav(&mut self, path: &Path) {
         let opts = RenderOpts::default();
         match compile::render(&self.song, &opts, false) {
             Ok(r) => match sirc_umf::wav::write_wav(path, &r.frames, OUTPUT_RATE_HZ as u32) {
@@ -188,23 +190,28 @@ impl App {
         }
     }
 
-    fn finish_prompt(&mut self) {
-        let Some(p) = self.prompt.take() else { return };
+    fn finish_prompt(&mut self) -> Option<Effect> {
+        let Some(Dialog::Prompt(p)) = self.dialog.take() else {
+            return None;
+        };
         let text = p.buf.trim().to_string();
         if text.is_empty() {
-            return;
+            return None;
         }
-        self.submit(p.kind, &text);
+        self.submit(p.kind, &text)
     }
 
     /// Does what a path or a name was asked for.
-    fn submit(&mut self, kind: PromptKind, text: &str) {
+    fn submit(&mut self, kind: PromptKind, text: &str) -> Option<Effect> {
         match kind {
-            PromptKind::Save => self.save_to(Path::new(text)),
-            PromptKind::ExportAsm => self.export_asm(Path::new(text)),
-            PromptKind::ExportWav => self.export_wav(Path::new(text)),
+            PromptKind::Save => return Some(Effect::Save(text.into())),
+            PromptKind::ExportAsm => return Some(Effect::ExportAsm(text.into())),
+            PromptKind::ExportWav => return Some(Effect::ExportWav(text.into())),
             PromptKind::Open | PromptKind::ImportSample | PromptKind::ImportMidi => {
-                self.submit_file(kind, Path::new(text));
+                return Some(Effect::Load {
+                    kind,
+                    path: text.into(),
+                });
             }
             PromptKind::Title => {
                 self.song.title = text.to_string();
@@ -217,6 +224,7 @@ impl App {
                 }
             }
         }
+        None
     }
 
     /// Reads an existing file. A chosen path is passed on as it is: it need not be UTF-8, and
@@ -237,63 +245,70 @@ impl App {
         match file {
             Ok(file) => {
                 let parts = file.parts.len();
-                self.midi = Some(MidiPick {
+                self.dialog = Some(Dialog::Midi(MidiPick {
                     file,
                     selected: 0,
                     assign: std::array::from_fn(|c| (c < parts).then_some(c).into_iter().collect()),
                     max_rows: IMPORT_ROWS,
-                });
+                }));
             }
             Err(e) => self.fail(format!("{}: {e}", path.display())),
         }
     }
 
-    pub(super) fn midi_key(&mut self, key: KeyEvent) {
-        let Some(pick) = &mut self.midi else { return };
-        match key.code {
-            KeyCode::Up => pick.selected = pick.selected.saturating_sub(1),
-            KeyCode::Down => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
-            KeyCode::Left => {
+    pub(super) fn midi_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        midi_action(key).and_then(|action| self.apply_midi(action))
+    }
+
+    fn apply_midi(&mut self, action: MidiAction) -> Option<Effect> {
+        use MidiAction as A;
+        let Some(Dialog::Midi(pick)) = &mut self.dialog else {
+            return None;
+        };
+        match action {
+            A::PreviousPart => pick.selected = pick.selected.saturating_sub(1),
+            A::NextPart => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
+            A::FewerRows => {
                 pick.max_rows = pick
                     .max_rows
                     .saturating_sub(IMPORT_ROWS_STEP)
                     .max(IMPORT_ROWS_STEP);
             }
-            KeyCode::Right => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
-            // Adds the selected part to a channel, or takes it off again.
-            KeyCode::Char(c @ '1'..='6') => {
-                let channel = &mut pick.assign[c as usize - '1' as usize];
+            A::MoreRows => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
+            A::ToggleChannel(c) => {
+                let channel = &mut pick.assign[c];
                 if !channel.remove(&pick.selected) {
                     channel.insert(pick.selected);
                 }
             }
-            KeyCode::Char('0') => {
+            A::ClearPart => {
                 for channel in &mut pick.assign {
                     channel.remove(&pick.selected);
                 }
             }
-            KeyCode::Enter => self.import_midi(),
-            KeyCode::Esc => {
-                self.midi = None;
+            A::Import => return self.import_midi(),
+            A::Cancel => {
+                self.dialog = None;
                 self.info("Cancelled");
             }
-            _ => {}
         }
+        None
     }
 
     /// Replaces the pattern with the chosen parts.
-    fn import_midi(&mut self) {
-        let Some(pick) = &self.midi else { return };
+    fn import_midi(&mut self) -> Option<Effect> {
+        let Some(Dialog::Midi(pick)) = &self.dialog else {
+            return None;
+        };
         if pick.assign.iter().all(BTreeSet::is_empty) {
             self.fail("Give a part to a channel first, with 1 to 6");
-            return;
+            return None;
         }
         let imported =
             pick.file
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
         let summary = imported.summary();
-        self.midi = None;
-        self.stop_playback();
+        self.dialog = None;
         self.song.rows = imported.rows;
         self.song.tick = imported.tick;
         self.song.speed = imported.speed;
@@ -301,6 +316,7 @@ impl App {
         self.cur_row = 0;
         self.touch();
         self.info(summary);
+        Some(Effect::Stop)
     }
 
     pub(super) fn import_sample(&mut self, typed: &Path) {
@@ -355,16 +371,23 @@ impl App {
         }
     }
 
-    pub(super) fn prompt_key(&mut self, key: KeyEvent) {
-        let Some(p) = &mut self.prompt else { return };
-        match key.code {
-            KeyCode::Esc => self.prompt = None,
-            KeyCode::Enter => self.finish_prompt(),
-            KeyCode::Backspace => {
+    pub(super) fn prompt_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        prompt_action(key).and_then(|action| self.apply_prompt(action))
+    }
+
+    fn apply_prompt(&mut self, action: PromptAction) -> Option<Effect> {
+        use PromptAction as A;
+        let Some(Dialog::Prompt(p)) = &mut self.dialog else {
+            return None;
+        };
+        match action {
+            A::Cancel => self.dialog = None,
+            A::Accept => return self.finish_prompt(),
+            A::Erase => {
                 p.buf.pop();
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => p.buf.push(c),
-            _ => {}
+            A::Type(c) => p.buf.push(c),
         }
+        None
     }
 }

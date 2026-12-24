@@ -13,9 +13,13 @@ use crate::browse::Browser;
 use crate::check::Checker;
 use crate::midi::MidiFile;
 use crate::preview::RowMove;
+use effect::Effect;
+use keys::{global_action, GlobalAction};
 
+mod effect;
 mod files;
 mod instruments;
+mod keys;
 mod pattern;
 mod playback;
 mod song;
@@ -87,6 +91,13 @@ pub struct Prompt {
     pub buf: String,
 }
 
+/// The dialog that is open. It takes every key until it is closed, so there is never a second.
+pub enum Dialog {
+    Prompt(Prompt),
+    Browser(Box<Browser>),
+    Midi(MidiPick),
+}
+
 pub struct App {
     pub song: Song,
     pub path: Option<PathBuf>,
@@ -102,9 +113,7 @@ pub struct App {
     pub song_field: usize,
     pub mute: [bool; CHANNELS],
     pub solo: Option<usize>,
-    pub prompt: Option<Prompt>,
-    pub midi: Option<MidiPick>,
-    pub browser: Option<Browser>,
+    pub dialog: Option<Dialog>,
     heard_row: Option<usize>,
     /// Rows put in and taken out that the preview has not been told of.
     moved: Vec<RowMove>,
@@ -142,9 +151,7 @@ impl App {
             song_field: 0,
             mute: [false; CHANNELS],
             solo: None,
-            prompt: None,
-            midi: None,
-            browser: None,
+            dialog: None,
             heard_row: None,
             moved: Vec::new(),
             last_dir: None,
@@ -181,18 +188,43 @@ impl App {
     // Keys
     // -----------------------------------------------------------------------------------------
 
+    #[cfg(test)]
+    pub(crate) fn prompt(&self) -> Option<&Prompt> {
+        match &self.dialog {
+            Some(Dialog::Prompt(prompt)) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser(&self) -> Option<&Browser> {
+        match &self.dialog {
+            Some(Dialog::Browser(browser)) => Some(browser),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn midi(&self) -> Option<&MidiPick> {
+        match &self.dialog {
+            Some(Dialog::Midi(pick)) => Some(pick),
+            _ => None,
+        }
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
-        if self.prompt.is_some() {
-            self.prompt_key(key);
-            return;
+        if let Some(effect) = self.update(key) {
+            self.perform(effect);
         }
-        if self.browser.is_some() {
-            self.browser_key(key);
-            return;
-        }
-        if self.midi.is_some() {
-            self.midi_key(key);
-            return;
+    }
+
+    /// Changes the editor's state for a key, and returns the outside work it asks for.
+    fn update(&mut self, key: KeyEvent) -> Option<Effect> {
+        match self.dialog {
+            Some(Dialog::Prompt(_)) => return self.prompt_key(key),
+            Some(Dialog::Browser(_)) => return self.browser_key(key),
+            Some(Dialog::Midi(_)) => return self.midi_key(key),
+            None => {}
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // The answer is a different key from the question, so a held key cannot give it. Another
@@ -204,97 +236,82 @@ impl App {
                 } else if action == 'q' {
                     self.quit = true;
                 } else if action == 'r' {
-                    self.browse(PromptKind::ImportMidi);
+                    return Some(Effect::Browse(PromptKind::ImportMidi));
                 } else {
-                    self.browse(PromptKind::Open);
+                    return Some(Effect::Browse(PromptKind::Open));
                 }
-                return;
+                return None;
             }
         }
-        match (key.code, ctrl) {
-            (KeyCode::Char('q'), true) => {
+        if let Some(action) = global_action(key) {
+            return self.apply_global(action);
+        }
+        match self.tab {
+            Tab::Pattern => self.pattern_key(key),
+            Tab::Instruments => self.instrument_key(key),
+            Tab::Song => {
+                self.song_key(key);
+                None
+            }
+        }
+    }
+
+    fn apply_global(&mut self, action: GlobalAction) -> Option<Effect> {
+        use GlobalAction as A;
+        match action {
+            A::Quit => {
                 if self.dirty {
                     self.armed = Some('q');
                     self.fail("Unsaved changes: press y to quit without saving");
                 } else {
                     self.quit = true;
                 }
-                return;
             }
-            (KeyCode::Char('s'), true) => {
+            A::Save => {
                 let default = self
                     .path
                     .as_ref()
                     .map_or_else(|| "song.erence".to_string(), |p| p.display().to_string());
                 match self.path.clone() {
-                    Some(p) => self.save_to(&p),
+                    Some(p) => return Some(Effect::Save(p)),
                     None => self.open_prompt(PromptKind::Save, default),
                 }
-                return;
             }
-            (KeyCode::Char('o'), true) => {
+            A::Open => {
                 if self.dirty {
                     self.armed = Some('o');
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
-                    self.browse(PromptKind::Open);
+                    return Some(Effect::Browse(PromptKind::Open));
                 }
-                return;
             }
-            (KeyCode::Char('r'), true) => {
+            A::ImportMidi => {
                 if self.dirty {
                     self.armed = Some('r');
                     self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
                 } else {
-                    self.browse(PromptKind::ImportMidi);
+                    return Some(Effect::Browse(PromptKind::ImportMidi));
                 }
-                return;
             }
-            (KeyCode::Char('e'), true) => {
+            A::ExportAsm => {
                 let n = self.default_name("sasm");
                 self.open_prompt(PromptKind::ExportAsm, n);
-                return;
             }
-            (KeyCode::Char('w'), true) => {
+            A::ExportWav => {
                 let n = self.default_name("wav");
                 self.open_prompt(PromptKind::ExportWav, n);
-                return;
             }
-            (KeyCode::F(1), _) => {
-                self.tab = Tab::Pattern;
-                return;
+            A::ShowTab(tab) => self.tab = tab,
+            A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
+            A::PlayFromCursor => {
+                return Some(Effect::Play {
+                    from_row: self.cur_row,
+                })
             }
-            (KeyCode::F(2), _) => {
-                self.tab = Tab::Instruments;
-                return;
-            }
-            (KeyCode::F(3), _) => {
-                self.tab = Tab::Song;
-                return;
-            }
-            (KeyCode::F(5), _) => {
-                self.start_playback(0);
-                return;
-            }
-            (KeyCode::F(6), _) => {
-                self.start_playback(self.cur_row);
-                return;
-            }
-            (KeyCode::F(8), _) => {
-                self.start_chip_playback();
-                return;
-            }
-            (KeyCode::F(7) | KeyCode::Esc, _) => {
-                self.stop_playback();
-                return;
-            }
-            _ => {}
+            A::PlayOnChip => return Some(Effect::PlayOnChip),
+            A::Stop => return Some(Effect::Stop),
         }
-        match self.tab {
-            Tab::Pattern => self.pattern_key(key),
-            Tab::Instruments => self.instrument_key(key),
-            Tab::Song => self.song_key(key),
-        }
+        None
     }
 
     // -----------------------------------------------------------------------------------------
