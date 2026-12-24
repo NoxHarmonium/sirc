@@ -76,6 +76,10 @@ fn run_to_exit(bus: &mut BusPeripheral) -> u64 {
         assertions = bus.poll_all(assertions);
         clocks += 1;
         if assertions.exit_simulation {
+            // A lazy device has not done the work since it was last polled. Do it here, so that a
+            // run costs the same work however the devices are polled: the program ends before the
+            // first frame does, so otherwise the video chip would draw nothing.
+            bus.catch_up_all();
             return clocks;
         }
         // A wrong device layout makes the program fault forever. Fail instead of hanging.

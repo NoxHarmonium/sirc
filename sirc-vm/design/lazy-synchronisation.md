@@ -277,8 +277,9 @@ Two notes on ordering. E3.6 lands before E3.5 (the owner has agreed), so each co
 issue order is not a dependency order. And DMA is part of the CPU, not a bus device: it uses the CPU's bus slots and is unaffected apart from
 needing `catch_up_to` on the devices it touches, which the selected-device path already does.
 
-The legacy video device is not converted. Its per-clock renderer is a prototype that SIRCADA (E4) replaces, and a closed
-form for it would be thrown away.
+The video device was converted in E3.10 (#777), after SIRCADA had been built into it (E4). It draws cycle by cycle when
+it catches up, with no closed form. Its beam events are the last and first cycles of a frame, the vertical sync and the
+line compare. It also asks for the next clock while a video memory access or a request to quit is waiting.
 
 ## Decisions for the owner
 
