@@ -19,7 +19,7 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | `z s x d c v g b h n j m` | Notes, one octave from C. `q 2 w 3 e r 5 t 6 y 7 u i 9 o 0 p` is the octave above |
 | `1` | Note off (`===`, a `STOP`) |
 | `[` `]` | Octave down / up |
-| `;` `'` | Current instrument down / up |
+| `;` `'` | Current instrument down / up. Typing one in the instrument column selects it too |
 | Arrows, Tab, PgUp/PgDn, Home/End | Move. Left and right step through the note, instrument and fine-pitch fields |
 | Digits | In the instrument field, hex; in the fine field, decimal (`-` makes it negative) |
 | Delete or Backspace | Clear the field |

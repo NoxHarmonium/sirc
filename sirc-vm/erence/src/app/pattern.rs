@@ -166,7 +166,10 @@ impl App {
         let max = self.song.instruments.len().saturating_sub(1) as u8;
         let new = ((old & 0x0F) << 4) | digit;
         let new = if new > max { digit } else { new };
-        self.cell_mut().inst = Some(new.min(max));
+        let new = new.min(max);
+        self.cell_mut().inst = Some(new);
+        // The next notes use it too, or they would switch back to the one selected before.
+        self.cur_inst = new;
         self.touch();
     }
 

@@ -904,3 +904,19 @@ fn control_n_starts_a_new_song_and_asks_first_if_there_are_changes() {
     a.handle_key(ctrl('n'));
     assert_eq!(a.cur_row, 0);
 }
+
+#[test]
+fn typing_an_instrument_selects_it_for_the_notes_that_follow() {
+    let mut a = app();
+    type_keys(&mut a, "z");
+    a.cur_row = 0;
+    a.field = Field::Inst;
+    type_keys(&mut a, "2");
+    assert_eq!(a.cur_inst, 2);
+    a.cur_row = 1;
+    a.field = Field::Note;
+    type_keys(&mut a, "x");
+    // The note takes instrument 2, which is already in effect, so its column stays empty.
+    assert_eq!(a.song.rows[1][0].inst, None);
+    assert_eq!(a.state_at(2, 0).0, 2);
+}
