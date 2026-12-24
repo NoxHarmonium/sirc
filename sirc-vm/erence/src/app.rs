@@ -13,8 +13,10 @@ use crate::browse::Browser;
 use crate::check::Checker;
 use crate::midi::MidiFile;
 use crate::preview::RowMove;
+use effect::Effect;
 use keys::{global_action, GlobalAction};
 
+mod effect;
 mod files;
 mod instruments;
 mod keys;
@@ -211,6 +213,13 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if let Some(effect) = self.update(key) {
+            self.perform(effect);
+        }
+    }
+
+    /// Changes the editor's state for a key, and returns the outside work it asks for.
+    fn update(&mut self, key: KeyEvent) -> Option<Effect> {
         match self.dialog {
             Some(Dialog::Prompt(_)) => return self.prompt_key(key),
             Some(Dialog::Browser(_)) => return self.browser_key(key),
@@ -227,25 +236,27 @@ impl App {
                 } else if action == 'q' {
                     self.quit = true;
                 } else if action == 'r' {
-                    self.browse(PromptKind::ImportMidi);
+                    return Some(Effect::Browse(PromptKind::ImportMidi));
                 } else {
-                    self.browse(PromptKind::Open);
+                    return Some(Effect::Browse(PromptKind::Open));
                 }
-                return;
+                return None;
             }
         }
         if let Some(action) = global_action(key) {
-            self.apply_global(action);
-            return;
+            return self.apply_global(action);
         }
         match self.tab {
             Tab::Pattern => self.pattern_key(key),
             Tab::Instruments => self.instrument_key(key),
-            Tab::Song => self.song_key(key),
+            Tab::Song => {
+                self.song_key(key);
+                None
+            }
         }
     }
 
-    fn apply_global(&mut self, action: GlobalAction) {
+    fn apply_global(&mut self, action: GlobalAction) -> Option<Effect> {
         use GlobalAction as A;
         match action {
             A::Quit => {
@@ -262,7 +273,7 @@ impl App {
                     .as_ref()
                     .map_or_else(|| "song.erence".to_string(), |p| p.display().to_string());
                 match self.path.clone() {
-                    Some(p) => self.save_to(&p),
+                    Some(p) => return Some(Effect::Save(p)),
                     None => self.open_prompt(PromptKind::Save, default),
                 }
             }
@@ -271,7 +282,7 @@ impl App {
                     self.armed = Some('o');
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
-                    self.browse(PromptKind::Open);
+                    return Some(Effect::Browse(PromptKind::Open));
                 }
             }
             A::ImportMidi => {
@@ -279,7 +290,7 @@ impl App {
                     self.armed = Some('r');
                     self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
                 } else {
-                    self.browse(PromptKind::ImportMidi);
+                    return Some(Effect::Browse(PromptKind::ImportMidi));
                 }
             }
             A::ExportAsm => {
@@ -291,11 +302,16 @@ impl App {
                 self.open_prompt(PromptKind::ExportWav, n);
             }
             A::ShowTab(tab) => self.tab = tab,
-            A::PlayFromStart => self.start_playback(0),
-            A::PlayFromCursor => self.start_playback(self.cur_row),
-            A::PlayOnChip => self.start_chip_playback(),
-            A::Stop => self.stop_playback(),
+            A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
+            A::PlayFromCursor => {
+                return Some(Effect::Play {
+                    from_row: self.cur_row,
+                })
+            }
+            A::PlayOnChip => return Some(Effect::PlayOnChip),
+            A::Stop => return Some(Effect::Stop),
         }
+        None
     }
 
     // -----------------------------------------------------------------------------------------

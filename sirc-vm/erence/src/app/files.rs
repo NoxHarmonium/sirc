@@ -62,9 +62,9 @@ impl App {
         }
     }
 
-    pub(super) fn browser_key(&mut self, key: KeyEvent) {
+    pub(super) fn browser_key(&mut self, key: KeyEvent) -> Option<Effect> {
         let Some(Dialog::Browser(browser)) = &mut self.dialog else {
-            return;
+            return None;
         };
         let kind = browser.kind;
         match browser.key(key.code) {
@@ -80,9 +80,10 @@ impl App {
             Chosen::File(path) => {
                 self.dialog = None;
                 self.last_dir = path.parent().map(Path::to_path_buf);
-                self.submit_file(kind, &path);
+                return Some(Effect::Load { kind, path });
             }
         }
+        None
     }
 
     /// The song with its sample paths written for a file saved at `path`: relative to its
@@ -132,7 +133,7 @@ impl App {
         }
     }
 
-    fn export_asm(&mut self, path: &Path) {
+    pub(super) fn export_asm(&mut self, path: &Path) {
         match compile::compile(&self.song, [false; CHANNELS]) {
             Ok(img) => {
                 let text = compile::export_asm(&self.song, &img);
@@ -149,7 +150,7 @@ impl App {
         }
     }
 
-    fn export_wav(&mut self, path: &Path) {
+    pub(super) fn export_wav(&mut self, path: &Path) {
         let opts = RenderOpts::default();
         match compile::render(&self.song, &opts, false) {
             Ok(r) => match sirc_umf::wav::write_wav(path, &r.frames, OUTPUT_RATE_HZ as u32) {
@@ -189,25 +190,28 @@ impl App {
         }
     }
 
-    fn finish_prompt(&mut self) {
+    fn finish_prompt(&mut self) -> Option<Effect> {
         let Some(Dialog::Prompt(p)) = self.dialog.take() else {
-            return;
+            return None;
         };
         let text = p.buf.trim().to_string();
         if text.is_empty() {
-            return;
+            return None;
         }
-        self.submit(p.kind, &text);
+        self.submit(p.kind, &text)
     }
 
     /// Does what a path or a name was asked for.
-    fn submit(&mut self, kind: PromptKind, text: &str) {
+    fn submit(&mut self, kind: PromptKind, text: &str) -> Option<Effect> {
         match kind {
-            PromptKind::Save => self.save_to(Path::new(text)),
-            PromptKind::ExportAsm => self.export_asm(Path::new(text)),
-            PromptKind::ExportWav => self.export_wav(Path::new(text)),
+            PromptKind::Save => return Some(Effect::Save(text.into())),
+            PromptKind::ExportAsm => return Some(Effect::ExportAsm(text.into())),
+            PromptKind::ExportWav => return Some(Effect::ExportWav(text.into())),
             PromptKind::Open | PromptKind::ImportSample | PromptKind::ImportMidi => {
-                self.submit_file(kind, Path::new(text));
+                return Some(Effect::Load {
+                    kind,
+                    path: text.into(),
+                });
             }
             PromptKind::Title => {
                 self.song.title = text.to_string();
@@ -220,6 +224,7 @@ impl App {
                 }
             }
         }
+        None
     }
 
     /// Reads an existing file. A chosen path is passed on as it is: it need not be UTF-8, and
@@ -251,16 +256,14 @@ impl App {
         }
     }
 
-    pub(super) fn midi_key(&mut self, key: KeyEvent) {
-        if let Some(action) = midi_action(key) {
-            self.apply_midi(action);
-        }
+    pub(super) fn midi_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        midi_action(key).and_then(|action| self.apply_midi(action))
     }
 
-    fn apply_midi(&mut self, action: MidiAction) {
+    fn apply_midi(&mut self, action: MidiAction) -> Option<Effect> {
         use MidiAction as A;
         let Some(Dialog::Midi(pick)) = &mut self.dialog else {
-            return;
+            return None;
         };
         match action {
             A::PreviousPart => pick.selected = pick.selected.saturating_sub(1),
@@ -283,29 +286,29 @@ impl App {
                     channel.remove(&pick.selected);
                 }
             }
-            A::Import => self.import_midi(),
+            A::Import => return self.import_midi(),
             A::Cancel => {
                 self.dialog = None;
                 self.info("Cancelled");
             }
         }
+        None
     }
 
     /// Replaces the pattern with the chosen parts.
-    fn import_midi(&mut self) {
+    fn import_midi(&mut self) -> Option<Effect> {
         let Some(Dialog::Midi(pick)) = &self.dialog else {
-            return;
+            return None;
         };
         if pick.assign.iter().all(BTreeSet::is_empty) {
             self.fail("Give a part to a channel first, with 1 to 6");
-            return;
+            return None;
         }
         let imported =
             pick.file
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
         let summary = imported.summary();
         self.dialog = None;
-        self.stop_playback();
         self.song.rows = imported.rows;
         self.song.tick = imported.tick;
         self.song.speed = imported.speed;
@@ -313,6 +316,7 @@ impl App {
         self.cur_row = 0;
         self.touch();
         self.info(summary);
+        Some(Effect::Stop)
     }
 
     pub(super) fn import_sample(&mut self, typed: &Path) {
@@ -367,24 +371,23 @@ impl App {
         }
     }
 
-    pub(super) fn prompt_key(&mut self, key: KeyEvent) {
-        if let Some(action) = prompt_action(key) {
-            self.apply_prompt(action);
-        }
+    pub(super) fn prompt_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        prompt_action(key).and_then(|action| self.apply_prompt(action))
     }
 
-    fn apply_prompt(&mut self, action: PromptAction) {
+    fn apply_prompt(&mut self, action: PromptAction) -> Option<Effect> {
         use PromptAction as A;
         let Some(Dialog::Prompt(p)) = &mut self.dialog else {
-            return;
+            return None;
         };
         match action {
             A::Cancel => self.dialog = None,
-            A::Accept => self.finish_prompt(),
+            A::Accept => return self.finish_prompt(),
             A::Erase => {
                 p.buf.pop();
             }
             A::Type(c) => p.buf.push(c),
         }
+        None
     }
 }

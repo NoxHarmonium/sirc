@@ -14,13 +14,11 @@ impl App {
         self.cur_row = clamp_add(self.cur_row as i64, delta, 0, max) as usize;
     }
 
-    pub(super) fn pattern_key(&mut self, key: KeyEvent) {
-        if let Some(action) = pattern_action(key, self.field) {
-            self.apply_pattern(action);
-        }
+    pub(super) fn pattern_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        pattern_action(key, self.field).and_then(|action| self.apply_pattern(action))
     }
 
-    fn apply_pattern(&mut self, action: PatternAction) {
+    fn apply_pattern(&mut self, action: PatternAction) -> Option<Effect> {
         use PatternAction as A;
         match action {
             A::MoveRows(delta) => self.move_row(delta),
@@ -137,20 +135,15 @@ impl App {
                 let max = self.song.instruments.len().saturating_sub(1) as u8;
                 self.cur_inst = (self.cur_inst + 1).min(max);
             }
-            A::TogglePlay => {
-                if self.playing() {
-                    self.stop_playback();
-                } else {
-                    self.start_playback(0);
-                }
-            }
+            A::TogglePlay => return Some(Effect::TogglePlay),
             A::ClearField => self.clear_field(),
             A::NoteOff => self.note_off(),
-            A::Note(semitone) => self.enter_note(semitone),
+            A::Note(semitone) => return self.enter_note(semitone),
             A::InstrumentDigit(digit) => self.enter_instrument(digit),
             A::FineDigit(digit) => self.enter_fine(digit),
             A::FineSign { negative } => self.set_fine_sign(negative),
         }
+        None
     }
 
     fn cell_mut(&mut self) -> &mut Cell {
@@ -199,10 +192,10 @@ impl App {
         self.move_row(1);
     }
 
-    fn enter_note(&mut self, semi: i32) {
+    fn enter_note(&mut self, semi: i32) -> Option<Effect> {
         let note = i32::from(self.octave) * 12 - 9 + semi;
         if !(0..=i32::from(MAX_NOTE)).contains(&note) {
-            return;
+            return None;
         }
         let note = note as u8;
         // Select the current instrument for this note if the column is not already using it.
@@ -215,10 +208,11 @@ impl App {
         }
         let inst = c.inst.unwrap_or(inst_now);
         self.touch();
-        // A preview of the note would replace the song that is playing.
-        if self.play.is_none() || !self.playing() {
-            self.audition(usize::from(inst), note);
-        }
         self.move_row(1);
+        Some(Effect::Audition {
+            instrument: usize::from(inst),
+            note,
+            over_song: false,
+        })
     }
 }

@@ -53,16 +53,15 @@ impl App {
         f
     }
 
-    pub(super) fn instrument_key(&mut self, key: KeyEvent) {
-        if let Some(action) = instrument_action(key) {
-            self.apply_instrument(action);
-        }
+    pub(super) fn instrument_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        let effect = instrument_action(key).and_then(|action| self.apply_instrument(action));
         // The list of fields depends on the instrument, so the cursor may now be past its end.
         let fields = self.instrument_fields().len();
         self.inst_field = self.inst_field.min(fields.saturating_sub(1));
+        effect
     }
 
-    fn apply_instrument(&mut self, action: InstrumentAction) {
+    fn apply_instrument(&mut self, action: InstrumentAction) -> Option<Effect> {
         use InstrumentAction as A;
         let n = self.song.instruments.len();
         match action {
@@ -73,24 +72,29 @@ impl App {
                 let fields = self.instrument_fields().len();
                 self.inst_field = (self.inst_field + 1).min(fields.saturating_sub(1));
             }
-            A::Adjust { direction, big } => self.adjust_instrument(direction, big),
-            A::Edit => self.edit_instrument_field(),
+            A::Adjust { direction, big } => return self.adjust_instrument(direction, big),
+            A::Edit => return self.edit_instrument_field(),
             A::NewInstrument => self.new_instrument(),
             A::CopyInstrument => self.copy_instrument(),
-            A::ImportSample => self.browse(PromptKind::ImportSample),
+            A::ImportSample => return Some(Effect::Browse(PromptKind::ImportSample)),
             A::DeleteInstrument => self.delete_instrument(),
             A::Audition(semitone) => {
                 let note = i32::from(self.octave) * 12 - 9 + semitone;
                 if (0..=i32::from(MAX_NOTE)).contains(&note) {
-                    self.audition(self.inst_sel, note as u8);
+                    return Some(Effect::Audition {
+                        instrument: self.inst_sel,
+                        note: note as u8,
+                        over_song: true,
+                    });
                 }
             }
             A::OctaveDown => self.octave = self.octave.saturating_sub(1).max(1),
             A::OctaveUp => self.octave = (self.octave + 1).min(9),
         }
+        None
     }
 
-    fn edit_instrument_field(&mut self) {
+    fn edit_instrument_field(&mut self) -> Option<Effect> {
         let fields = self.instrument_fields();
         let label = fields.get(self.inst_field).map_or("", |f| f.0);
         match label {
@@ -98,9 +102,10 @@ impl App {
                 let name = self.song.instruments[self.inst_sel].name.clone();
                 self.open_prompt(PromptKind::InstName, name);
             }
-            "File" => self.browse(PromptKind::ImportSample),
+            "File" => return Some(Effect::Browse(PromptKind::ImportSample)),
             _ => {}
         }
+        None
     }
 
     fn new_instrument(&mut self) {
@@ -149,17 +154,16 @@ impl App {
         self.info("Instrument deleted; notes that used it now use the previous instrument");
     }
 
-    fn adjust_instrument(&mut self, dir: i64, big: bool) {
+    fn adjust_instrument(&mut self, dir: i64, big: bool) -> Option<Effect> {
         let step = if big { 10 } else { 1 };
         let delta = dir * step;
         let label = match self.instrument_fields().get(self.inst_field) {
             Some((l, _)) => *l,
-            None => return,
+            None => return None,
         };
-        let Some(inst) = self.song.instruments.get_mut(self.inst_sel) else {
-            return;
-        };
+        let inst = self.song.instruments.get_mut(self.inst_sel)?;
         let byte = |v: u8| clamp_add(i64::from(v), delta, 0, 255) as u8;
+        let mut effect = None;
         match label {
             "Source" => {
                 if matches!(inst.source, Source::Sample { .. }) {
@@ -168,8 +172,7 @@ impl App {
                         ..Instrument::wave("", WaveKind::Sine)
                     };
                 } else {
-                    self.browse(PromptKind::ImportSample);
-                    return;
+                    return Some(Effect::Browse(PromptKind::ImportSample));
                 }
             }
             "Wave" => {
@@ -209,12 +212,7 @@ impl App {
                 if let Source::Sample { decimate, .. } = &mut inst.source {
                     *decimate = clamp_add(i64::from(*decimate), dir, 1, 32) as u8;
                 }
-                let base = self.base_dir();
-                if let Some(inst) = self.song.instruments.get_mut(self.inst_sel) {
-                    if let Err(e) = inst.reload_sample(base.as_deref()) {
-                        self.fail(e);
-                    }
-                }
+                effect = Some(Effect::ReloadSample);
             }
             "Pitch div" => inst.div = clamp_add(i64::from(inst.div), delta, 1, 64) as u8,
             "Loop" => inst.loop_en = !inst.loop_en,
@@ -229,8 +227,9 @@ impl App {
             "Decay" => inst.adsr[1] = byte(inst.adsr[1]),
             "Sustain" => inst.adsr[2] = byte(inst.adsr[2]),
             "Release" => inst.adsr[3] = byte(inst.adsr[3]),
-            _ => return,
+            _ => return None,
         }
         self.touch();
+        effect
     }
 }

@@ -1,5 +1,6 @@
 //! Tests of the editor, driven by key presses without a terminal.
 
+use super::effect::Effect;
 use super::*;
 use crate::audio::NullAudio;
 use crate::preview::SampleSource;
@@ -811,4 +812,43 @@ fn a_tune_played_on_the_keys_is_saved_reopened_exported_and_rendered() {
     assert!(heard.iter().any(|(l, r)| l != r), "the channels are alike");
     assert_eq!(heard, want.frames);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_key_asks_for_sound_without_making_any() {
+    let audio = Recording::default();
+    let mut a = app();
+    a.audio = Box::new(audio.clone());
+    let note = a.update(key(KeyCode::Char('z')));
+    assert_eq!(
+        note,
+        Some(Effect::Audition {
+            instrument: 0,
+            note: 39,
+            over_song: false
+        })
+    );
+    assert_eq!(a.song.rows[0][0].note, NoteCell::On(39));
+    assert_eq!(
+        a.update(key(KeyCode::F(6))),
+        Some(Effect::Play { from_row: 1 })
+    );
+    assert!(audio.0.borrow().source.is_none(), "nothing has been played");
+
+    // The recorder does see what is played once the work is done.
+    a.perform(note.unwrap());
+    assert!(audio.0.borrow().source.is_some());
+}
+
+#[test]
+fn saving_asks_for_the_write_without_doing_it() {
+    let path = empty_dir("effect-only").join("song.erence");
+    let mut a = App::new(
+        Song::default(),
+        Some(path.clone()),
+        Box::new(NullAudio::default()),
+    );
+    type_keys(&mut a, "z");
+    assert_eq!(a.update(ctrl('s')), Some(Effect::Save(path.clone())));
+    assert!(a.dirty && !path.exists());
 }
