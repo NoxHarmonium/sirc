@@ -44,6 +44,11 @@ sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS
 | `--dump-segment LABEL:FILE` | Writes the same kind of segment to a file when the simulation ends. |
 | `-r`, `--register-dump-file FILE` | Writes the final registers when the simulation ends. This is how the examples check their results. |
 | `-e`, `--enable-video` | Maps the video device in region 3 (needs the `video` feature). The keyboard and any gamepads are the controllers (see [Controllers](#controllers)). On Linux, building it needs the udev headers (`libudev-dev`). |
+| `--headless-video` | Maps the video device with no window, so that a run can be repeated exactly (needs the `video` feature). Not with `--enable-video`, `--pad1` or `--pad2`. The four options below need it. |
+| `--frames N` | Stops after `N` frames. |
+| `--input-script FILE` | Replays controller 1: a line `FRAME SWITCHES` for each change, the switches in hexadecimal as for `--pad1`, frames going up. `#` starts a comment. |
+| `--frame-dump DIR` | Saves pictures into `DIR` as PPM files. |
+| `--frame-every N` | How many frames apart the pictures are. Default 60. |
 | `--enable-audio` | Maps SIRCAS, the sound chip, in region 4 at `0x0080_0000`: registers at offsets `0x0000` to `0x7FFF`, a window onto its memory at `0x8000` to `0xFFFF`. |
 | `--audio-wav FILE` | Writes what SIRCAS plays to a WAV file: 16-bit stereo at the chip's sample rate (31,960 Hz for NTSC). Needs `--enable-audio`. An existing file is left alone until the first sample is written, and the file cannot be one the VM reads (`--rom`, `--cartridge`, `--preload-segment`). |
 | `--play-audio` | Plays what SIRCAS makes on the default sound output, through `cpal` (needs the `video` feature). Needs `--enable-audio` and `--enable-video`: the window holds the simulation to the console's speed. On Linux, building it needs the ALSA headers (`libasound2-dev`). |
