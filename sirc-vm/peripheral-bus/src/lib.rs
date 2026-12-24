@@ -67,8 +67,6 @@ pub struct Segment {
     device: Box<dyn MemoryMappedDevice>,
     /// The device has been run for every cycle before this one.
     caught_up_to: Cycle,
-    /// Whether the device opted in to lazy polling when it was mapped.
-    lazy: bool,
     /// The next cycle on which the device must be polled even if it is not selected. `None` means
     /// not until it is accessed.
     next_event_cycle: Option<Cycle>,
@@ -77,21 +75,19 @@ pub struct Segment {
 }
 
 impl Segment {
-    /// Runs a lazy device forward to the start of cycle `now`, if it is behind. For a host access,
+    /// Runs the device forward to the start of cycle `now`, if it is behind. For a host access,
     /// which sees the device between two polls and must see it as the hardware would be at that time.
     fn catch_up(&mut self, now: Cycle) {
-        if self.lazy && self.caught_up_to < now {
+        if self.caught_up_to < now {
             self.device.catch_up_to(now);
             self.caught_up_to = now;
         }
     }
 
-    /// Makes a lazy device be polled on the cycle `now`, the next one, whatever it last said about
+    /// Makes the device be polled on the cycle `now`, the next one, whatever it last said about
     /// its schedule. For when something other than the bus has changed its state.
     fn wake_at(&mut self, now: Cycle) {
-        if self.lazy {
-            self.next_event_cycle = Some(now);
-        }
+        self.next_event_cycle = Some(now);
     }
 
     /// How many words a binary may be loaded into the segment. A segment mapped with `map_segment`
@@ -360,7 +356,6 @@ impl BusPeripheral {
         mut device: Box<dyn MemoryMappedDevice>,
     ) {
         device.mapped_at(self.cycle);
-        let lazy = device.lazy_polling();
         debug!(
             "Map segment {} from 0x{:08x} to 0x{:08x}",
             label,
@@ -376,7 +371,6 @@ impl BusPeripheral {
             region,
             device,
             caught_up_to: self.cycle,
-            lazy,
             // Poll on the next cycle so the device can report its first event.
             next_event_cycle: Some(self.cycle),
             held_outputs: BusAssertions::default(),
@@ -605,24 +599,20 @@ impl BusPeripheral {
                 },
                 |region| ActiveOverlay::selects(overlay, region, master_assertions.address),
             );
-            // A lazy device runs when it is addressed with the access strobe up (the chip select of
-            // real hardware includes the strobe, and the CPU leaves the address on the bus through
-            // phases that make no access), when it has an event due, or when the reset pin needs to
-            // reach it. Otherwise it contributes what it was holding asserted. Any
-            // other device is polled on every cycle with no scheduling.
-            if segment.lazy && !force_eager {
-                let due = segment.next_event_cycle.is_some_and(|event| event <= now);
-                if !((selected && master_assertions.bus_access_strobe)
-                    || due
-                    || master_assertions.reset_devices_on_bus)
-                {
-                    out = out | segment.held_outputs;
-                    continue;
-                }
-                if segment.caught_up_to < now {
-                    segment.device.catch_up_to(now);
-                }
+            // A device runs when it is addressed with the access strobe up (the chip select of real
+            // hardware includes the strobe, and the CPU leaves the address on the bus through phases
+            // that make no access), when it has an event due, or when the reset pin needs to reach
+            // it. Otherwise it contributes what it was holding asserted.
+            let due = segment.next_event_cycle.is_some_and(|event| event <= now);
+            if !(force_eager
+                || due
+                || (selected && master_assertions.bus_access_strobe)
+                || master_assertions.reset_devices_on_bus)
+            {
+                out = out | segment.held_outputs;
+                continue;
             }
+            segment.catch_up(now);
             let response = if selected
                 && master_assertions.bus_access_strobe
                 && matches!(master_assertions.op, BusOperation::Write)
@@ -644,11 +634,9 @@ impl BusPeripheral {
             } else {
                 segment.device.poll(master_assertions, selected)
             };
-            if segment.lazy {
-                segment.caught_up_to = now + 1;
-                segment.next_event_cycle = segment.device.next_event_cycle(now);
-                segment.held_outputs = segment.device.held_outputs();
-            }
+            segment.caught_up_to = now + 1;
+            segment.next_event_cycle = segment.device.next_event_cycle(now);
+            segment.held_outputs = segment.device.held_outputs();
             out = out | response;
         }
         if clears_overlay {

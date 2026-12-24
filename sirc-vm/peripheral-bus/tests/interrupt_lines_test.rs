@@ -46,7 +46,7 @@ impl MemoryMapped for Source {
 
 impl MemoryMappedDevice for Source {}
 
-/// The same, but lazy: it is polled once and then says what it holds.
+/// The same, but with no events: it is polled once and then says what it holds.
 struct LazySource {
     pins: Rc<Cell<u8>>,
     polls: Rc<Cell<u32>>,
@@ -59,9 +59,6 @@ impl Device for LazySource {
             interrupt_assertion: self.pins.get(),
             ..BusAssertions::default()
         }
-    }
-    fn lazy_polling(&self) -> bool {
-        true
     }
     fn next_event_cycle(&self, _: Cycle) -> Option<Cycle> {
         None

@@ -139,9 +139,6 @@ impl Device for RamDevice {
             BusAssertions::default()
         }
     }
-    fn lazy_polling(&self) -> bool {
-        true
-    }
 
     // RAM has no state that changes with time while idle, so there is nothing to catch up. The
     // default `catch_up_to` is right.

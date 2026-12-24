@@ -173,10 +173,10 @@ and the DAP thread share state through channels and a mutex.
 
 The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant intentions:
 
-1. **Lazy synchronisation (E3, issue 527).** Devices will not be polled every clock. A device is advanced to the
-   current cycle (`catch_up`) when the CPU accesses it, or at its next scheduled event, and reports when that
-   event is. The per-clock `poll` model above remains until the epic lands. New devices should keep their state
-   as a function of the cycle count, so converting them is easy. The design is in [design/lazy-synchronisation.md](design/lazy-synchronisation.md).
+1. **Lazy synchronisation (E3, issue 527).** Done. A device is polled when the CPU accesses it, at its next scheduled
+   event (`next_event_cycle`) and on reset, and is brought up to date first (`catch_up_to`). One that says nothing is
+   polled on every clock. New devices should keep their state as a function of the cycle count, so that they can ask for
+   fewer. The design is in [design/lazy-synchronisation.md](design/lazy-synchronisation.md).
 2. **Clock model (E2).** The master clock, CLKI (= master / 2) and the NTSC and PAL rates are in `peripheral-bus/src/clock.rs`
    (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
    wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).

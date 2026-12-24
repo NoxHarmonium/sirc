@@ -1469,10 +1469,6 @@ impl Device for VideoDevice {
         self.synced_to = now.0;
     }
 
-    fn lazy_polling(&self) -> bool {
-        true
-    }
-
     // Nothing on the bus reaches the chip in these cycles, but the picture is still drawn in them.
     fn catch_up_to(&mut self, now: Cycle) {
         while self.synced_to < now.0 {

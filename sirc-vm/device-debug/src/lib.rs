@@ -90,9 +90,6 @@ impl Device for DebugDevice {
         }
         io_assertions
     }
-    fn lazy_polling(&self) -> bool {
-        true
-    }
 
     /// The lines held asserted stay asserted between polls, so the bus keeps them up without
     /// polling the device on every cycle.

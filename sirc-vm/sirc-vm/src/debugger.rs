@@ -169,9 +169,6 @@ mod tests {
     struct Probe(Rc<RefCell<Vec<Cycle>>>);
 
     impl Device for Probe {
-        fn lazy_polling(&self) -> bool {
-            true
-        }
         fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
             BusAssertions::default()
         }
