@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use sirc_umf::compile::{self, RenderOpts};
 use sirc_umf::song::{Instrument, Song, Source, CHANNELS, MAX_INSTRUMENTS, MAX_ROWS};
 use sirc_umf::OUTPUT_RATE_HZ;
@@ -11,6 +11,7 @@ use sirc_umf::OUTPUT_RATE_HZ;
 use crate::browse::{Browser, Chosen};
 use crate::midi::MidiFile;
 
+use super::keys::{midi_action, prompt_action, MidiAction, PromptAction};
 use super::*;
 
 /// `path` in full, with no `..` or links left in it if it exists, so that two can be compared.
@@ -251,37 +252,42 @@ impl App {
     }
 
     pub(super) fn midi_key(&mut self, key: KeyEvent) {
+        if let Some(action) = midi_action(key) {
+            self.apply_midi(action);
+        }
+    }
+
+    fn apply_midi(&mut self, action: MidiAction) {
+        use MidiAction as A;
         let Some(Dialog::Midi(pick)) = &mut self.dialog else {
             return;
         };
-        match key.code {
-            KeyCode::Up => pick.selected = pick.selected.saturating_sub(1),
-            KeyCode::Down => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
-            KeyCode::Left => {
+        match action {
+            A::PreviousPart => pick.selected = pick.selected.saturating_sub(1),
+            A::NextPart => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
+            A::FewerRows => {
                 pick.max_rows = pick
                     .max_rows
                     .saturating_sub(IMPORT_ROWS_STEP)
                     .max(IMPORT_ROWS_STEP);
             }
-            KeyCode::Right => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
-            // Adds the selected part to a channel, or takes it off again.
-            KeyCode::Char(c @ '1'..='6') => {
-                let channel = &mut pick.assign[c as usize - '1' as usize];
+            A::MoreRows => pick.max_rows = (pick.max_rows + IMPORT_ROWS_STEP).min(MAX_ROWS),
+            A::ToggleChannel(c) => {
+                let channel = &mut pick.assign[c];
                 if !channel.remove(&pick.selected) {
                     channel.insert(pick.selected);
                 }
             }
-            KeyCode::Char('0') => {
+            A::ClearPart => {
                 for channel in &mut pick.assign {
                     channel.remove(&pick.selected);
                 }
             }
-            KeyCode::Enter => self.import_midi(),
-            KeyCode::Esc => {
+            A::Import => self.import_midi(),
+            A::Cancel => {
                 self.dialog = None;
                 self.info("Cancelled");
             }
-            _ => {}
         }
     }
 
@@ -362,17 +368,23 @@ impl App {
     }
 
     pub(super) fn prompt_key(&mut self, key: KeyEvent) {
+        if let Some(action) = prompt_action(key) {
+            self.apply_prompt(action);
+        }
+    }
+
+    fn apply_prompt(&mut self, action: PromptAction) {
+        use PromptAction as A;
         let Some(Dialog::Prompt(p)) = &mut self.dialog else {
             return;
         };
-        match key.code {
-            KeyCode::Esc => self.dialog = None,
-            KeyCode::Enter => self.finish_prompt(),
-            KeyCode::Backspace => {
+        match action {
+            A::Cancel => self.dialog = None,
+            A::Accept => self.finish_prompt(),
+            A::Erase => {
                 p.buf.pop();
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => p.buf.push(c),
-            _ => {}
+            A::Type(c) => p.buf.push(c),
         }
     }
 }

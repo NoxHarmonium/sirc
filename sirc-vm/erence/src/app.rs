@@ -13,6 +13,7 @@ use crate::browse::Browser;
 use crate::check::Checker;
 use crate::midi::MidiFile;
 use crate::preview::RowMove;
+use keys::{global_action, GlobalAction};
 
 mod files;
 mod instruments;
@@ -233,17 +234,29 @@ impl App {
                 return;
             }
         }
-        match (key.code, ctrl) {
-            (KeyCode::Char('q'), true) => {
+        if let Some(action) = global_action(key) {
+            self.apply_global(action);
+            return;
+        }
+        match self.tab {
+            Tab::Pattern => self.pattern_key(key),
+            Tab::Instruments => self.instrument_key(key),
+            Tab::Song => self.song_key(key),
+        }
+    }
+
+    fn apply_global(&mut self, action: GlobalAction) {
+        use GlobalAction as A;
+        match action {
+            A::Quit => {
                 if self.dirty {
                     self.armed = Some('q');
                     self.fail("Unsaved changes: press y to quit without saving");
                 } else {
                     self.quit = true;
                 }
-                return;
             }
-            (KeyCode::Char('s'), true) => {
+            A::Save => {
                 let default = self
                     .path
                     .as_ref()
@@ -252,70 +265,36 @@ impl App {
                     Some(p) => self.save_to(&p),
                     None => self.open_prompt(PromptKind::Save, default),
                 }
-                return;
             }
-            (KeyCode::Char('o'), true) => {
+            A::Open => {
                 if self.dirty {
                     self.armed = Some('o');
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
                     self.browse(PromptKind::Open);
                 }
-                return;
             }
-            (KeyCode::Char('r'), true) => {
+            A::ImportMidi => {
                 if self.dirty {
                     self.armed = Some('r');
                     self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
                 } else {
                     self.browse(PromptKind::ImportMidi);
                 }
-                return;
             }
-            (KeyCode::Char('e'), true) => {
+            A::ExportAsm => {
                 let n = self.default_name("sasm");
                 self.open_prompt(PromptKind::ExportAsm, n);
-                return;
             }
-            (KeyCode::Char('w'), true) => {
+            A::ExportWav => {
                 let n = self.default_name("wav");
                 self.open_prompt(PromptKind::ExportWav, n);
-                return;
             }
-            (KeyCode::F(1), _) => {
-                self.tab = Tab::Pattern;
-                return;
-            }
-            (KeyCode::F(2), _) => {
-                self.tab = Tab::Instruments;
-                return;
-            }
-            (KeyCode::F(3), _) => {
-                self.tab = Tab::Song;
-                return;
-            }
-            (KeyCode::F(5), _) => {
-                self.start_playback(0);
-                return;
-            }
-            (KeyCode::F(6), _) => {
-                self.start_playback(self.cur_row);
-                return;
-            }
-            (KeyCode::F(8), _) => {
-                self.start_chip_playback();
-                return;
-            }
-            (KeyCode::F(7) | KeyCode::Esc, _) => {
-                self.stop_playback();
-                return;
-            }
-            _ => {}
-        }
-        match self.tab {
-            Tab::Pattern => self.pattern_key(key),
-            Tab::Instruments => self.instrument_key(key),
-            Tab::Song => self.song_key(key),
+            A::ShowTab(tab) => self.tab = tab,
+            A::PlayFromStart => self.start_playback(0),
+            A::PlayFromCursor => self.start_playback(self.cur_row),
+            A::PlayOnChip => self.start_chip_playback(),
+            A::Stop => self.stop_playback(),
         }
     }
 

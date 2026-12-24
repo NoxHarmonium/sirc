@@ -2,7 +2,46 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::Field;
+use super::{Field, Tab};
+
+/// Something that can be asked for on any screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GlobalAction {
+    Quit,
+    Save,
+    Open,
+    ImportMidi,
+    ExportAsm,
+    ExportWav,
+    ShowTab(Tab),
+    PlayFromStart,
+    PlayFromCursor,
+    PlayOnChip,
+    Stop,
+}
+
+/// Something asked for while a line of text is being typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PromptAction {
+    Cancel,
+    Accept,
+    Erase,
+    Type(char),
+}
+
+/// Something asked for while choosing the parts of a MIDI file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MidiAction {
+    PreviousPart,
+    NextPart,
+    FewerRows,
+    MoreRows,
+    /// Add the selected part to a channel, counted from 0, or take it off again.
+    ToggleChannel(usize),
+    ClearPart,
+    Import,
+    Cancel,
+}
 
 /// Something the user asked for on the pattern screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +146,56 @@ pub(super) fn piano_key(c: char) -> Option<i32> {
         'o' => 26,
         '0' => 27,
         'p' => 28,
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for whatever the screen, if no dialog is open.
+pub(super) fn global_action(key: KeyEvent) -> Option<GlobalAction> {
+    use GlobalAction as A;
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    Some(match key.code {
+        KeyCode::Char('q') if ctrl => A::Quit,
+        KeyCode::Char('s') if ctrl => A::Save,
+        KeyCode::Char('o') if ctrl => A::Open,
+        KeyCode::Char('r') if ctrl => A::ImportMidi,
+        KeyCode::Char('e') if ctrl => A::ExportAsm,
+        KeyCode::Char('w') if ctrl => A::ExportWav,
+        KeyCode::F(1) => A::ShowTab(Tab::Pattern),
+        KeyCode::F(2) => A::ShowTab(Tab::Instruments),
+        KeyCode::F(3) => A::ShowTab(Tab::Song),
+        KeyCode::F(5) => A::PlayFromStart,
+        KeyCode::F(6) => A::PlayFromCursor,
+        KeyCode::F(8) => A::PlayOnChip,
+        KeyCode::F(7) | KeyCode::Esc => A::Stop,
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for in the text prompt.
+pub(super) fn prompt_action(key: KeyEvent) -> Option<PromptAction> {
+    use PromptAction as A;
+    Some(match key.code {
+        KeyCode::Esc => A::Cancel,
+        KeyCode::Enter => A::Accept,
+        KeyCode::Backspace => A::Erase,
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => A::Type(c),
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for in the MIDI picker.
+pub(super) fn midi_action(key: KeyEvent) -> Option<MidiAction> {
+    use MidiAction as A;
+    Some(match key.code {
+        KeyCode::Up => A::PreviousPart,
+        KeyCode::Down => A::NextPart,
+        KeyCode::Left => A::FewerRows,
+        KeyCode::Right => A::MoreRows,
+        KeyCode::Char(c @ '1'..='6') => A::ToggleChannel(c as usize - '1' as usize),
+        KeyCode::Char('0') => A::ClearPart,
+        KeyCode::Enter => A::Import,
+        KeyCode::Esc => A::Cancel,
         _ => return None,
     })
 }
@@ -246,6 +335,24 @@ mod tests {
         let step = |big| Some(SongAction::Adjust { direction: 1, big });
         assert_eq!(right(KeyModifiers::NONE), step(false));
         assert_eq!(right(KeyModifiers::SHIFT), step(true));
+    }
+
+    #[test]
+    fn the_file_keys_need_control_and_the_function_keys_do_not() {
+        let q = |modifiers| global_action(press(KeyCode::Char('q'), modifiers));
+        assert_eq!(q(KeyModifiers::CONTROL), Some(GlobalAction::Quit));
+        assert_eq!(q(KeyModifiers::NONE), None);
+        assert_eq!(
+            global_action(press(KeyCode::F(5), KeyModifiers::SHIFT)),
+            Some(GlobalAction::PlayFromStart)
+        );
+    }
+
+    #[test]
+    fn control_is_not_typed_into_a_prompt() {
+        let a = |modifiers| prompt_action(press(KeyCode::Char('a'), modifiers));
+        assert_eq!(a(KeyModifiers::NONE), Some(PromptAction::Type('a')));
+        assert_eq!(a(KeyModifiers::CONTROL), None);
     }
 
     #[test]
