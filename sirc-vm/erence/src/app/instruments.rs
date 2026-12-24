@@ -1,9 +1,9 @@
 //! The instruments screen: the list and each instrument's fields.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use sirc_umf::song::{Instrument, Source, WaveKind, MAX_INSTRUMENTS, MAX_NOTE};
 
-use super::keys::piano_key;
+use super::keys::{instrument_action, InstrumentAction};
 use super::*;
 
 impl App {
@@ -54,64 +54,76 @@ impl App {
     }
 
     pub(super) fn instrument_key(&mut self, key: KeyEvent) {
-        let n = self.song.instruments.len();
-        let fields = self.instrument_fields().len();
-        match key.code {
-            KeyCode::PageUp => self.inst_sel = self.inst_sel.saturating_sub(1),
-            KeyCode::PageDown => self.inst_sel = (self.inst_sel + 1).min(n.saturating_sub(1)),
-            KeyCode::Up => self.inst_field = self.inst_field.saturating_sub(1),
-            KeyCode::Down => self.inst_field = (self.inst_field + 1).min(fields.saturating_sub(1)),
-            KeyCode::Left => self.adjust_instrument(-1, key.modifiers),
-            KeyCode::Right => self.adjust_instrument(1, key.modifiers),
-            KeyCode::Enter => {
-                let fields = self.instrument_fields();
-                let label = fields.get(self.inst_field).map_or("", |f| f.0);
-                match label {
-                    "Name" => {
-                        let name = self.song.instruments[self.inst_sel].name.clone();
-                        self.open_prompt(PromptKind::InstName, name);
-                    }
-                    "File" => self.browse(PromptKind::ImportSample),
-                    _ => {}
-                }
-            }
-            KeyCode::Char('n') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                if n < MAX_INSTRUMENTS {
-                    self.song
-                        .instruments
-                        .push(Instrument::wave(&format!("Instrument {n}"), WaveKind::Sine));
-                    self.inst_sel = n;
-                    self.inst_field = 0;
-                    self.touch();
-                }
-            }
-            KeyCode::Char('c') => {
-                if (1..MAX_INSTRUMENTS).contains(&n) {
-                    let mut copy = self.song.instruments[self.inst_sel].clone();
-                    copy.name.push_str(" copy");
-                    self.song.instruments.push(copy);
-                    self.inst_sel = n;
-                    self.touch();
-                }
-            }
-            KeyCode::Char('i') => self.browse(PromptKind::ImportSample),
-            KeyCode::Char('x') | KeyCode::Delete => self.delete_instrument(),
-            KeyCode::Char(c) => {
-                if let Some(semi) = piano_key(c) {
-                    let note = i32::from(self.octave) * 12 - 9 + semi;
-                    if (0..=i32::from(MAX_NOTE)).contains(&note) {
-                        self.audition(self.inst_sel, note as u8);
-                    }
-                } else if c == '[' {
-                    self.octave = self.octave.saturating_sub(1).max(1);
-                } else if c == ']' {
-                    self.octave = (self.octave + 1).min(9);
-                }
-            }
-            _ => {}
+        if let Some(action) = instrument_action(key) {
+            self.apply_instrument(action);
         }
+        // The list of fields depends on the instrument, so the cursor may now be past its end.
         let fields = self.instrument_fields().len();
         self.inst_field = self.inst_field.min(fields.saturating_sub(1));
+    }
+
+    fn apply_instrument(&mut self, action: InstrumentAction) {
+        use InstrumentAction as A;
+        let n = self.song.instruments.len();
+        match action {
+            A::PreviousInstrument => self.inst_sel = self.inst_sel.saturating_sub(1),
+            A::NextInstrument => self.inst_sel = (self.inst_sel + 1).min(n.saturating_sub(1)),
+            A::PreviousField => self.inst_field = self.inst_field.saturating_sub(1),
+            A::NextField => {
+                let fields = self.instrument_fields().len();
+                self.inst_field = (self.inst_field + 1).min(fields.saturating_sub(1));
+            }
+            A::Adjust { direction, big } => self.adjust_instrument(direction, big),
+            A::Edit => self.edit_instrument_field(),
+            A::NewInstrument => self.new_instrument(),
+            A::CopyInstrument => self.copy_instrument(),
+            A::ImportSample => self.browse(PromptKind::ImportSample),
+            A::DeleteInstrument => self.delete_instrument(),
+            A::Audition(semitone) => {
+                let note = i32::from(self.octave) * 12 - 9 + semitone;
+                if (0..=i32::from(MAX_NOTE)).contains(&note) {
+                    self.audition(self.inst_sel, note as u8);
+                }
+            }
+            A::OctaveDown => self.octave = self.octave.saturating_sub(1).max(1),
+            A::OctaveUp => self.octave = (self.octave + 1).min(9),
+        }
+    }
+
+    fn edit_instrument_field(&mut self) {
+        let fields = self.instrument_fields();
+        let label = fields.get(self.inst_field).map_or("", |f| f.0);
+        match label {
+            "Name" => {
+                let name = self.song.instruments[self.inst_sel].name.clone();
+                self.open_prompt(PromptKind::InstName, name);
+            }
+            "File" => self.browse(PromptKind::ImportSample),
+            _ => {}
+        }
+    }
+
+    fn new_instrument(&mut self) {
+        let n = self.song.instruments.len();
+        if n < MAX_INSTRUMENTS {
+            self.song
+                .instruments
+                .push(Instrument::wave(&format!("Instrument {n}"), WaveKind::Sine));
+            self.inst_sel = n;
+            self.inst_field = 0;
+            self.touch();
+        }
+    }
+
+    fn copy_instrument(&mut self) {
+        let n = self.song.instruments.len();
+        if (1..MAX_INSTRUMENTS).contains(&n) {
+            let mut copy = self.song.instruments[self.inst_sel].clone();
+            copy.name.push_str(" copy");
+            self.song.instruments.push(copy);
+            self.inst_sel = n;
+            self.touch();
+        }
     }
 
     fn delete_instrument(&mut self) {
@@ -137,13 +149,9 @@ impl App {
         self.info("Instrument deleted; notes that used it now use the previous instrument");
     }
 
-    fn adjust_instrument(&mut self, dir: i64, mods: KeyModifiers) {
-        let big = if mods.contains(KeyModifiers::SHIFT) {
-            10
-        } else {
-            1
-        };
-        let delta = dir * big;
+    fn adjust_instrument(&mut self, dir: i64, big: bool) {
+        let step = if big { 10 } else { 1 };
+        let delta = dir * step;
         let label = match self.instrument_fields().get(self.inst_field) {
             Some((l, _)) => *l,
             None => return,
@@ -172,7 +180,7 @@ impl App {
             "Length" => {
                 if let Source::Wave { len, .. } = &mut inst.source {
                     // Powers of two from 8 to 8192, plus the in-between steps with Shift.
-                    *len = if mods.contains(KeyModifiers::SHIFT) {
+                    *len = if big {
                         clamp_add(i64::from(*len), dir * 8, 8, 8192) as u16
                     } else if dir > 0 {
                         (*len).saturating_mul(2).min(8192)
@@ -193,8 +201,8 @@ impl App {
             }
             "Root note" => {
                 if let Source::Sample { root, .. } = &mut inst.source {
-                    *root = clamp_add(i64::from(*root), dir * if big > 1 { 12 } else { 1 }, 0, 119)
-                        as u8;
+                    *root =
+                        clamp_add(i64::from(*root), dir * if big { 12 } else { 1 }, 0, 119) as u8;
                 }
             }
             "Decimate" => {

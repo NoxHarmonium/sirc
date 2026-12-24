@@ -1,9 +1,10 @@
 //! The song screen: its settings and the modulator of each channel.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use sirc_umf::core::moddest;
 use sirc_umf::song::ModRoute;
 
+use super::keys::{song_action, SongAction};
 use super::*;
 
 impl App {
@@ -96,31 +97,34 @@ impl App {
     }
 
     pub(super) fn song_key(&mut self, key: KeyEvent) {
-        let n = self.song_fields().len();
-        match key.code {
-            KeyCode::Up => self.song_field = self.song_field.saturating_sub(1),
-            KeyCode::Down => self.song_field = (self.song_field + 1).min(n - 1),
-            KeyCode::PageUp => self.song_field = self.song_field.saturating_sub(5),
-            KeyCode::PageDown => self.song_field = (self.song_field + 5).min(n - 1),
-            KeyCode::Left => self.adjust_song(-1, key.modifiers),
-            KeyCode::Right => self.adjust_song(1, key.modifiers),
-            KeyCode::Enter if self.song_fields()[self.song_field].1 == "Title" => {
-                let t = self.song.title.clone();
-                self.open_prompt(PromptKind::Title, t);
-            }
-            _ => {}
+        if let Some(action) = song_action(key) {
+            self.apply_song(action);
         }
+        // Turning a modulator off takes its fields away, so the cursor may now be past the end.
         let n = self.song_fields().len();
         self.song_field = self.song_field.min(n - 1);
     }
 
-    fn adjust_song(&mut self, dir: i64, mods: KeyModifiers) {
-        let big = if mods.contains(KeyModifiers::SHIFT) {
-            10
-        } else {
-            1
-        };
-        let delta = dir * big;
+    fn apply_song(&mut self, action: SongAction) {
+        use SongAction as A;
+        match action {
+            A::MoveFields(delta) => {
+                let last = self.song_fields().len() as i64 - 1;
+                self.song_field = clamp_add(self.song_field as i64, delta, 0, last) as usize;
+            }
+            A::Adjust { direction, big } => self.adjust_song(direction, big),
+            A::Edit => {
+                if self.song_fields()[self.song_field].1 == "Title" {
+                    let t = self.song.title.clone();
+                    self.open_prompt(PromptKind::Title, t);
+                }
+            }
+        }
+    }
+
+    fn adjust_song(&mut self, dir: i64, big: bool) {
+        let step = if big { 10 } else { 1 };
+        let delta = dir * step;
         let fields = self.song_fields();
         let (group, label, _) = fields[self.song_field].clone();
         let s = &mut self.song;

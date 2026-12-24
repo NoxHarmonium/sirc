@@ -38,6 +38,43 @@ pub(super) enum PatternAction {
     },
 }
 
+/// Something the user asked for on the instruments screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InstrumentAction {
+    PreviousInstrument,
+    NextInstrument,
+    PreviousField,
+    NextField,
+    /// Change the selected field by one step down (-1) or up (1), or by a big step.
+    Adjust {
+        direction: i64,
+        big: bool,
+    },
+    /// Open whatever edits the selected field, if anything does.
+    Edit,
+    NewInstrument,
+    CopyInstrument,
+    DeleteInstrument,
+    ImportSample,
+    /// Play a note, as semitones above C of the current octave.
+    Audition(i32),
+    OctaveDown,
+    OctaveUp,
+}
+
+/// Something the user asked for on the song screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SongAction {
+    MoveFields(i64),
+    /// Change the selected field by one step down (-1) or up (1), or by a big step.
+    Adjust {
+        direction: i64,
+        big: bool,
+    },
+    /// Open whatever edits the selected field, if anything does.
+    Edit,
+}
+
 /// Semitone offset above C of the octave for a piano-layout key.
 pub(super) fn piano_key(c: char) -> Option<i32> {
     Some(match c {
@@ -106,6 +143,46 @@ pub(super) fn pattern_action(key: KeyEvent, field: Field) -> Option<PatternActio
     })
 }
 
+/// The action `key` asks for on the instruments screen.
+pub(super) fn instrument_action(key: KeyEvent) -> Option<InstrumentAction> {
+    use InstrumentAction as A;
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let big = key.modifiers.contains(KeyModifiers::SHIFT);
+    Some(match key.code {
+        KeyCode::PageUp => A::PreviousInstrument,
+        KeyCode::PageDown => A::NextInstrument,
+        KeyCode::Up => A::PreviousField,
+        KeyCode::Down => A::NextField,
+        KeyCode::Left => A::Adjust { direction: -1, big },
+        KeyCode::Right => A::Adjust { direction: 1, big },
+        KeyCode::Enter => A::Edit,
+        KeyCode::Char('n') if !ctrl => A::NewInstrument,
+        KeyCode::Char('c') => A::CopyInstrument,
+        KeyCode::Char('i') => A::ImportSample,
+        KeyCode::Char('x') | KeyCode::Delete => A::DeleteInstrument,
+        KeyCode::Char('[') => A::OctaveDown,
+        KeyCode::Char(']') => A::OctaveUp,
+        KeyCode::Char(c) => return piano_key(c).map(A::Audition),
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for on the song screen.
+pub(super) fn song_action(key: KeyEvent) -> Option<SongAction> {
+    use SongAction as A;
+    let big = key.modifiers.contains(KeyModifiers::SHIFT);
+    Some(match key.code {
+        KeyCode::Up => A::MoveFields(-1),
+        KeyCode::Down => A::MoveFields(1),
+        KeyCode::PageUp => A::MoveFields(-5),
+        KeyCode::PageDown => A::MoveFields(5),
+        KeyCode::Left => A::Adjust { direction: -1, big },
+        KeyCode::Right => A::Adjust { direction: 1, big },
+        KeyCode::Enter => A::Edit,
+        _ => return None,
+    })
+}
+
 /// What a character means in the column the cursor is in.
 fn typed(c: char, field: Field) -> Option<PatternAction> {
     use PatternAction as A;
@@ -150,6 +227,25 @@ mod tests {
             assert_eq!(typed_in('.', field), Some(A::ClearField));
             assert_eq!(typed_in('l', field), Some(A::ToggleLoopRow));
         }
+    }
+
+    #[test]
+    fn the_instrument_commands_come_before_the_piano() {
+        use InstrumentAction as A;
+        let key = |c, modifiers| instrument_action(press(KeyCode::Char(c), modifiers));
+        assert_eq!(key('c', KeyModifiers::NONE), Some(A::CopyInstrument));
+        assert_eq!(key('z', KeyModifiers::NONE), Some(A::Audition(0)));
+        assert_eq!(key('n', KeyModifiers::NONE), Some(A::NewInstrument));
+        // With Control it is only the piano key.
+        assert_eq!(key('n', KeyModifiers::CONTROL), Some(A::Audition(9)));
+    }
+
+    #[test]
+    fn shift_makes_a_step_big() {
+        let right = |modifiers| song_action(press(KeyCode::Right, modifiers));
+        let step = |big| Some(SongAction::Adjust { direction: 1, big });
+        assert_eq!(right(KeyModifiers::NONE), step(false));
+        assert_eq!(right(KeyModifiers::SHIFT), step(true));
     }
 
     #[test]
