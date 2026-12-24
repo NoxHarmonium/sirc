@@ -34,19 +34,16 @@ pub const CARTRIDGE: &str = "CARTRIDGE";
 pub const VIDEO: &str = "VIDEO";
 pub const AUDIO: &str = "AUDIO";
 pub const SIRCULAR: &str = "SIRCULAR";
-pub const TERMINAL: &str = "TERMINAL";
 pub const DEBUG: &str = "DEBUG";
 
-/// The first word of region 7 is where the terminal is, and the debug device is a segment on.
 /// A cartridge fills its region: 2M words, 4 MiB.
 pub const CARTRIDGE_WORDS: u32 = REGION_WORDS;
 /// The system ROM is one 64K-word segment.
 const SEGMENT_BYTES: usize = 0x2_0000;
 pub const SIMULATOR_BASE: u32 = SIMULATOR_REGION << 21;
-pub const TERMINAL_ADDRESS: u32 = SIMULATOR_BASE;
+/// The debug device is the second segment of region 7.
 pub const DEBUG_ADDRESS: u32 = SIMULATOR_BASE + 0x1_0000;
-/// Words each of the two simulator devices answers to (their registers).
-const TERMINAL_WORDS: u32 = 0xF;
+/// Words the debug device answers to (its registers).
 const DEBUG_WORDS: u32 = 0xF;
 /// One past the last word of the 24-bit address space.
 const ADDRESS_SPACE_END: u32 = 0x0100_0000;
@@ -80,7 +77,6 @@ pub struct Sircle {
     pub video: Option<Box<dyn MemoryMappedDevice>>,
     pub audio: Option<Box<dyn MemoryMappedDevice>>,
     pub sircular: Option<Box<dyn MemoryMappedDevice>>,
-    pub terminal: Option<Box<dyn MemoryMappedDevice>>,
     pub debug: Option<Box<dyn MemoryMappedDevice>>,
     pub extra_ram: Vec<ExtraRam>,
 }
@@ -133,9 +129,6 @@ impl Sircle {
         if self.audio.is_some() {
             ranges.push((AUDIO, AUDIO_ADDRESS, AUDIO_WORDS));
         }
-        if self.terminal.is_some() {
-            ranges.push((TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS));
-        }
         if self.debug.is_some() {
             ranges.push((DEBUG, DEBUG_ADDRESS, DEBUG_WORDS));
         }
@@ -146,7 +139,6 @@ impl Sircle {
             VIDEO,
             AUDIO,
             SIRCULAR,
-            TERMINAL,
             DEBUG,
         ];
         for (index, ram) in self.extra_ram.iter().enumerate() {
@@ -254,9 +246,6 @@ impl Sircle {
         }
         if let Some(sircular) = self.sircular {
             bus.map_region(SIRCULAR, SIRCULAR_REGION as usize, true, sircular);
-        }
-        if let Some(terminal) = self.terminal {
-            bus.map_segment(TERMINAL, TERMINAL_ADDRESS, TERMINAL_WORDS, true, terminal);
         }
         if let Some(debug) = self.debug {
             bus.map_segment(DEBUG, DEBUG_ADDRESS, DEBUG_WORDS, true, debug);

@@ -4,7 +4,7 @@
 NAME=hardware-exception
 EXTRA_OBJECTS=data.o
 include ../common/sircle.mk
-RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --register-dump-file ./hardware-exception.register-dump --segment SCRATCH:00E20000:FFFF
+RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --register-dump-file ./hardware-exception.register-dump --segment SCRATCH:00E20000:FFFF --serial-a stdio
 
 all: hardware-exception.bin
 

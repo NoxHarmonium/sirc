@@ -60,7 +60,7 @@ impl Device for ProbeDevice {
     fn poll(&mut self, _: BusAssertions, _: bool) -> BusAssertions {
         let mut probe = self.0.borrow_mut();
         probe.polls += 1;
-        // A device that holds a level returns it from `poll` as well, as the terminal does, so
+        // A device that holds a level returns it from `poll` as well, as the serial channels do, so
         // the pin looks the same whether the cycle was polled or skipped.
         probe.held
     }

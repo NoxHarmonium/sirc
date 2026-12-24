@@ -3,7 +3,7 @@
 NAME=basic-video
 EXTRA_OBJECTS=serial-handler.o background-data.o sprites.o
 include ../common/sircle.mk
-RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --register-dump-file ./basic-video.register-dump --segment SCRATCH:00E20000:FFFF --enable-video
+RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --register-dump-file ./basic-video.register-dump --segment SCRATCH:00E20000:FFFF --enable-video --serial-a stdio
 
 all: basic-video.bin
 

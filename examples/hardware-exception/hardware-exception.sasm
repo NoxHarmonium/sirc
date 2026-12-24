@@ -12,15 +12,19 @@
 .EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
-; Serial
-.EQU $SERIAL_DEVICE_SEGMENT         #0x00E0
-.EQU $SERIAL_DEVICE_BAUD            #0x0000
-.EQU $SERIAL_DEVICE_RECV_ENABLED    #0x0001
-.EQU $SERIAL_DEVICE_RECV_PENDING    #0x0002
-.EQU $SERIAL_DEVICE_RECV_DATA       #0x0003
-.EQU $SERIAL_DEVICE_SEND_ENABLED    #0x0004
-.EQU $SERIAL_DEVICE_SEND_PENDING    #0x0005
-.EQU $SERIAL_DEVICE_SEND_DATA       #0x0006
+; Serial: SIRCULAR channel A, in region 5 (SIRCULAR manual, Registers and Serial Channels). The serial
+; code keeps `a` at the first register, with 0 in `al`, and addresses the registers by their offsets.
+.EQU $SERIAL_SEGMENT                #0x00A0
+.EQU $SERIAL_DATA                   #8
+.EQU $SERIAL_STATUS                 #9
+.EQU $SERIAL_CTRL                   #10
+.EQU $SERIAL_IMASK                  #11
+.EQU $SERIAL_TXRDY                  #0x0002     ; Status: room to send
+.EQU $SERIAL_TXINT                  #0x0002     ; Mask: interrupt while there is room to send
+.EQU $SERIAL_SEND_ON                #0x0052     ; 9600 baud, transmitter on
+.EQU $SERIAL_BOTH_ON                #0x0057     ; and the receiver, asking the other end to send
+.EQU $SERIAL_RXRDY                  #0x0001     ; Status: a character has arrived
+.EQU $SERIAL_RXINT                  #0x0001     ; Mask: interrupt while one is waiting
 
 ;; Scratch Variables
 .EQU $MESSAGE_SEND_BASE             #0x0000
@@ -61,26 +65,23 @@ BRAN @wait_for_char
 
 :setup_serial
 
-MOVI    r1, #9600
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_BAUD
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SERIAL_SEND_ON
+STOR    ($SERIAL_CTRL, a), r1
 
 RETS
 
 :enable_serial_recv
 
-; When piping data to stdin, an EOF character gets sent which closes stdin
-; This means that we can't trigger any more interrupts manually after the data is piped
-; (stdin is currently the only way to externally trigger an interrupt)
-; If the data is coming in at the same type we are sending data out,
-; it ends up with the program gets stuck waiting for an interrupt and never finishes
-; TODO: Actually that shouldn't be a problem - better investigate this further (
-;   maybe the exception handler routines are conflicting with each other)
-
-MOVI    r1, #0x1
-MOVI    al, $SERIAL_DEVICE_RECV_ENABLED
-STOR    (a), r1
+; The host holds the piped input until the receiver is on and request to send is set. The first help
+; message has been printed by now, so only received characters interrupt until the program ends.
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SERIAL_BOTH_ON
+STOR    ($SERIAL_CTRL, a), r1
+MOVI    r1, $SERIAL_RXINT
+STOR    ($SERIAL_IMASK, a), r1
 
 RETS
 
@@ -107,25 +108,42 @@ MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
 STOR    (a), r1
 
-MOVI    r1, $TRUE
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SERIAL_TXINT
+STOR    ($SERIAL_IMASK, a), r1
 
 :wait_for_print_finish
 
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-LOAD    r1, (a)
-
-CMPI    r1, $TRUE
-BRAN|== @wait_for_print_finish
+; The handler turns the interrupt off when the message has been written. It keeps `a` where it is.
+LOAD    r4, ($SERIAL_IMASK, a)
+ANDI    r4, $SERIAL_TXINT
+BRAN|!= @wait_for_print_finish
 
 RETS
 
 :finish
 
+; Stop taking input, so that only the transmitter interrupts
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, #0
+STOR    ($SERIAL_IMASK, a), r1
+
 BRSR    @print_exit
+
+; The last characters are still leaving: wait for room, which means the last one has started, and then
+; for longer than one character takes (about 11,200 cycles at 9600 baud).
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+:wait_for_last_character
+LOAD    r7, ($SERIAL_STATUS, a)
+ANDI    r7, $SERIAL_TXRDY
+BRAN|== @wait_for_last_character
+MOVI    r7, #1200
+:wait_one_character
+SUBI    r7, #1
+BRAN|!= @wait_one_character
 
 ; Stop the simulator via DEBUG; r7 is scratch after the results are produced.
 MOVI[N] ah, #0x00E1
@@ -151,31 +169,30 @@ RETE
 
 :read_pending_byte
 ; Check if there is something we need to read
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_RECV_PENDING
-LOAD    r1, (a)
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+LOAD    r1, ($SERIAL_STATUS, a)
+ANDI    r1, $SERIAL_RXRDY
 
 ; Return early if not
-CMPI    r1, $FALSE
 RETS|==
 
-; Read pending byte
-MOVI    al, $SERIAL_DEVICE_RECV_DATA
-LOAD    r7, (a)
-
-MOVI    al, $SERIAL_DEVICE_RECV_PENDING
-MOVI    r1, $FALSE
-STOR    (a), r1
+; Read pending byte. SIRCULAR drives only the low half of the word.
+LOAD    r7, ($SERIAL_DATA, a)
+ANDI    r7, #0x00FF
 RETS
 
 :write_pending_byte
-; Check if the device is ready to write
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_PENDING
-LOAD    r1, (a)
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+; Nothing to send unless a message is being printed
+LOAD    r1, ($SERIAL_IMASK, a)
+ANDI    r1, $SERIAL_TXINT
+RETS|==
 
-; Return early if not (there is already a send pending)
-CMPI    r1, $TRUE
+; Return early if the transmit buffer is full
+LOAD    r1, ($SERIAL_STATUS, a)
+ANDI    r1, $SERIAL_TXRDY
 RETS|==
 
 MOVI    ah, $SCRATCH_SEGMENT
@@ -191,9 +208,9 @@ LOAD    r3, (r2, a)
 CMPI    r3, #0
 BRAN|== @stop_send
 
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_DATA
-STOR    (a), r3
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+STOR    ($SERIAL_DATA, a), r3
 
 ; Increment by two because of lack of packing (a word actually is padded to a DW)
 ADDI    r2, #2
@@ -201,17 +218,15 @@ MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
 STOR    (a), r2
 
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_PENDING
-MOVI    r1, $TRUE
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
 
 RETS
 
 :stop_send
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-MOVI    r1, $FALSE
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, #0
+STOR    ($SERIAL_IMASK, a), r1
 
 RETS

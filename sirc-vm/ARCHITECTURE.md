@@ -13,13 +13,12 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
 | `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
 | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
-| `device-sircular` | lib | SIRCULAR's registers in region 5 and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
+| `device-sircular` | lib | SIRCULAR's registers in region 5, its serial channels, and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
 | `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
 | `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
 | `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
 | `device-video` | lib | The current video device (SIRCADA precursor). Hands each frame to a `Frontend` |
-| `device-terminal` | lib | Stdin and stdout terminal device (simulator-only; examples use it as `$SERIAL_DEVICE_SEGMENT`) |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
 | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
 | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
@@ -111,13 +110,9 @@ The VM builds the console's map from `sirc-vm/src/machine.rs`, the one place tha
 region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
 region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, the old video device at the start of
 region 3, SIRCULAR's registers in region 5, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
-ROM region). `--dev-devices` adds the simulator's terminal and debug devices, and `--segment` adds extra RAM, in
+ROM region). `--dev-devices` adds the simulator's debug device, and `--segment` adds extra RAM, in
 region 7 only. A machine with neither a ROM nor a cartridge is refused, since nothing would answer the reset vector.
 The examples boot from `examples/common/boot.sasm` and `rom.sasm` (see `examples/common/README.md`).
-
-Today's map does **not** match the system manual (RAM at 0, terminal at `0x0A`, debug at `0x0B`, video at `0x0C`).
-Direction (E2): an 8-region decoder on A23 to A21 with 32 repeating segments per region, BERR for regions 6 and 7,
-wait states per region, boot overlay, and the debug and terminal devices moved to a `--dev-devices` region.
 
 ### The CPU
 

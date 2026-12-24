@@ -37,7 +37,6 @@ use device_sircular::{
     new_sircular_device,
     serial::Endpoint,
 };
-use device_terminal::{new_terminal_device, new_terminal_device_with_preloaded_stdin};
 #[cfg(feature = "video")]
 use frontend::pad::PadBridge;
 use frontend::{
@@ -168,7 +167,7 @@ pub struct Args {
     #[clap(long, value_parser, value_name = "FILE")]
     rom: Option<PathBuf>,
 
-    /// Map the simulator's own devices, the terminal and the debug device, in region 7
+    /// Map the simulator's own debug device in region 7
     /// .
     #[clap(long)]
     dev_devices: bool,
@@ -308,7 +307,6 @@ fn main() {
             "device_debug",
             "device_ram",
             "device_sircular",
-            "device_terminal",
             "device_video",
             "frontend_window",
             "peripheral_bus",
@@ -518,9 +516,6 @@ fn open_serial(args: &Args) -> Result<SerialEnds, String> {
     if stdio > 1 {
         return Err("only one serial channel can be on stdio".into());
     }
-    if stdio == 1 && args.dev_devices {
-        return Err("--dev-devices has a terminal on stdio already".into());
-    }
     let mut opened: [Option<Box<dyn Endpoint>>; 2] = Default::default();
     let mut unwritten = Vec::new();
     for (slot, end) in opened.iter_mut().zip(ends) {
@@ -563,11 +558,6 @@ fn map_sircle(
         ..Sircle::default()
     };
     if args.dev_devices {
-        machine.terminal = Some(if args.preload_stdin {
-            Box::new(new_terminal_device_with_preloaded_stdin(region.clki_hz()))
-        } else {
-            Box::new(new_terminal_device(region.clki_hz()))
-        });
         machine.debug = Some(Box::new(new_debug_device()));
     }
     for segment in &args.segment {
@@ -788,13 +778,8 @@ mod hardware_tests {
 
     #[test]
     fn standard_input_has_one_reader() {
-        for selection in [
-            &["--serial-a", "stdio", "--serial-b", "stdio"][..],
-            &["--serial-a", "stdio", "--dev-devices"][..],
-        ] {
-            assert!(open_serial(&parse(selection)).is_err(), "{selection:?}");
-        }
-        assert!(open_serial(&parse(&["--serial-a", "loopback", "--dev-devices"])).is_ok());
+        let both = parse(&["--serial-a", "stdio", "--serial-b", "stdio"]);
+        assert!(open_serial(&both).is_err());
     }
 
     #[test]

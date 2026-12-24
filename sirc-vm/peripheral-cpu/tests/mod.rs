@@ -29,7 +29,6 @@ fn init() {
         .modules(vec![
             "device_debug",
             "device_ram",
-            "device_terminal",
             "device_video",
             "peripheral_bus",
             "peripheral_cpu",

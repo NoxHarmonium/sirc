@@ -117,7 +117,7 @@ Usage: sirc_vm [OPTIONS]
 Options:
   -c, --cartridge <FILE>           The cartridge
       --rom <FILE>                 The system ROM
-      --dev-devices                The simulator's terminal and debug device
+      --dev-devices                The simulator's debug device
   -s, --segment <SEGMENT>          Extra RAM in region 7
       --preload-segment <LABEL:FILE>
       --dump-segment <LABEL:FILE>

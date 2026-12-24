@@ -37,7 +37,7 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 # run_traced EXAMPLE TRACE_DIR [env args...]
-# SIRC_PRELOAD_STDIN makes terminal input arrive on the same clock every run, and stdin is closed
+# SIRC_PRELOAD_STDIN makes serial input arrive on the same clock every run, and stdin is closed
 # so that a recipe that does not pipe anything in gets end of input rather than waiting on a keyboard.
 run_traced() {
     local example="$1" trace_dir="$2"

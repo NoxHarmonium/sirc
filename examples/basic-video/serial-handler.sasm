@@ -7,15 +7,16 @@
 .EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
-; Serial
-.EQU $SERIAL_DEVICE_SEGMENT         #0x00E0
-.EQU $SERIAL_DEVICE_BAUD            #0x0000
-.EQU $SERIAL_DEVICE_RECV_ENABLED    #0x0001
-.EQU $SERIAL_DEVICE_RECV_PENDING    #0x0002
-.EQU $SERIAL_DEVICE_RECV_DATA       #0x0003
-.EQU $SERIAL_DEVICE_SEND_ENABLED    #0x0004
-.EQU $SERIAL_DEVICE_SEND_PENDING    #0x0005
-.EQU $SERIAL_DEVICE_SEND_DATA       #0x0006
+; Serial: SIRCULAR channel A, in region 5 (SIRCULAR manual, Registers and Serial Channels). The serial
+; code keeps `a` at the first register, with 0 in `al`, and addresses the registers by their offsets.
+.EQU $SERIAL_SEGMENT                #0x00A0
+.EQU $SERIAL_DATA                   #8
+.EQU $SERIAL_STATUS                 #9
+.EQU $SERIAL_CTRL                   #10
+.EQU $SERIAL_IMASK                  #11
+.EQU $SERIAL_TXRDY                  #0x0002     ; Status: room to send
+.EQU $SERIAL_TXINT                  #0x0002     ; Mask: interrupt while there is room to send
+.EQU $SERIAL_SEND_ON                #0x0052     ; 9600 baud, transmitter on
 
 ;; Scratch Variables
 .EQU $MESSAGE_SEND_BASE             #0x0000
@@ -23,10 +24,10 @@
 
 :setup_serial
 
-MOVI    r1, #9600
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_BAUD
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SERIAL_SEND_ON
+STOR    ($SERIAL_CTRL, a), r1
 
 RETS
 
@@ -43,22 +44,17 @@ MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
 STOR    (a), r1
 
-MOVI    r1, $TRUE
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SERIAL_TXINT
+STOR    ($SERIAL_IMASK, a), r1
 
 :wait_for_print_finish
 
-; Wait for exception (will spin until interrupted)
-WAIT
-
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-LOAD    r1, (a)
-
-CMPI    r1, $TRUE
-BRAN|== @wait_for_print_finish
+; The handler turns the interrupt off when the message has been written. It keeps `a` where it is.
+LOAD    r1, ($SERIAL_IMASK, a)
+ANDI    r1, $SERIAL_TXINT
+BRAN|!= @wait_for_print_finish
 
 RETS
 
@@ -88,13 +84,11 @@ RETE
 
 :write_pending_byte
 
-; Check if the device is ready to write
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_PENDING
-LOAD    r1, (a)
-
-; Return early if not (there is already a send pending)
-CMPI    r1, $TRUE
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+; Return early if the transmit buffer is full
+LOAD    r1, ($SERIAL_STATUS, a)
+ANDI    r1, $SERIAL_TXRDY
 RETS|==
 
 MOVI    ah, $SCRATCH_SEGMENT
@@ -110,9 +104,9 @@ LOAD    r3, (r2, a)
 CMPI    r3, #0
 BRAN|== @stop_send
 
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_DATA
-STOR    (a), r3
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+STOR    ($SERIAL_DATA, a), r3
 
 ; Increment by two because of lack of packing (a word actually is padded to a DW)
 ADDI    r2, #2
@@ -120,17 +114,15 @@ MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
 STOR    (a), r2
 
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_PENDING
-MOVI    r1, $TRUE
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
 
 RETS
 
 :stop_send
-MOVI    ah, $SERIAL_DEVICE_SEGMENT
-MOVI    al, $SERIAL_DEVICE_SEND_ENABLED
-MOVI    r1, $FALSE
-STOR    (a), r1
+MOVI    ah, $SERIAL_SEGMENT
+MOVI    al, #0
+MOVI    r1, #0
+STOR    ($SERIAL_IMASK, a), r1
 
 RETS

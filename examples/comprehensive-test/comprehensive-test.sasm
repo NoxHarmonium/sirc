@@ -7,10 +7,6 @@
 .EQU $TEST_RUNNER_STORAGE           #0x00E3
 .EQU $STACK                         #0x00E4
 
-;; Devices
-; Serial
-.EQU $SERIAL_DEVICE_SEGMENT         #0x00E0
-
 ;; Constants
 .EQU $TEST_RESULT_BASE_OFFSET       #0x000F
 .EQU $TEST_RESULT_LENGTH            #0x00FF
@@ -19,6 +15,11 @@
 
 ;; Variables
 .EQU $TEST_RESULT_OFFSET            #0x0000
+
+; Serial: SIRCULAR channel A, for waiting until the last message has left before stopping
+.EQU $SERIAL_SEGMENT                #0x00A0
+.EQU $SERIAL_STATUS                 #9
+.EQU $SERIAL_TXRDY                  #0x0002
 
 
 ; Exception vector table
@@ -968,6 +969,19 @@
 
 ; Stop the simulator
     ; Stop the simulator via DEBUG; preserve r1-r7 for result checks.
+    ; The last characters are still leaving: wait for room, which means the last one has started, and then
+    ; for longer than one character takes (about 11,200 cycles at 9600 baud).
+    MOVI    ah, $SERIAL_SEGMENT
+    MOVI    al, #0
+:wait_for_last_character
+    LOAD    ll, ($SERIAL_STATUS, a)
+    ANDI    ll, $SERIAL_TXRDY
+    BRAN|== @wait_for_last_character
+    MOVI    ll, #1200
+:wait_one_character
+    SUBI    ll, #1
+    BRAN|!= @wait_one_character
+
     MOVI[N] ah, #0x00E1
     MOVI[N] al, #0x0007
     MOVI[N] ll, #1     ; request data; the address is in a, not l

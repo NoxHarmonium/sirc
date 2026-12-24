@@ -38,7 +38,7 @@ sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS
 | --- | --- |
 | `-c`, `--cartridge FILE` | Cartridge image in region 2. While the boot overlay is set it also answers in region 0 (unless there is a ROM). |
 | `--rom FILE` | System ROM image in region 1. It answers in region 0 while the overlay is set, and a CPU write to it clears the overlay. |
-| `--dev-devices` | Maps the terminal (`0xE0_0000`) and the debug device (`0xE1_0000`) in region 7. |
+| `--dev-devices` | Maps the debug device (`0xE1_0000`) in region 7. |
 | `-s`, `--segment LABEL:ADDRESS:LENGTH` | Extra RAM in region 7, in hexadecimal words. Repeatable. Labels must be unique and not a name already used. |
 | `--preload-segment LABEL:FILE` | Loads a file into `WORKING_MEMORY` or a `--segment` before the first clock. It must fit. |
 | `--dump-segment LABEL:FILE` | Writes the same kind of segment to a file when the simulation ends. |
@@ -66,7 +66,7 @@ program has port 2 in serial mode.
 
 | `END` | The other end of the line |
 | --- | --- |
-| `stdio` | Standard input and output. Only one channel can have it, and not with `--dev-devices`. |
+| `stdio` | Standard input and output. Only one channel can have it. |
 | `loopback` | The channel's own receiver. |
 | `tcp:PORT` | Listens on that port of this computer. Connect with `nc localhost PORT`; `telnet` works for text. |
 | `tcp-connect:HOST:PORT` | Connects there, for example to another `sirc_vm` that is listening, as two consoles joined by a cable. |
@@ -81,9 +81,9 @@ only its sending side still receives, until another client connects.
 
 ## The development devices
 
-`--dev-devices` adds two devices that the SIRCLE hardware does not have. Examples use them to report results.
+`--dev-devices` adds a device that the SIRCLE hardware does not have. Examples use it to report results. To
+print and read text, programs use the [serial channels](#serial-channels).
 
-- **Terminal**, at `0xE0_0000`: serial-style input and output on the host's stdin and stdout.
 - **Debug device**, at `0xE1_0000`:
   - Word `0x7`, the exit register: storing `1` stops the simulation. Other values and reads do nothing. The register dump is
     written first, and the host exit status is zero, so a test must inspect the dump, not the status.

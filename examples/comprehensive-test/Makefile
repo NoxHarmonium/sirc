@@ -4,7 +4,7 @@
 NAME=comprehensive-test
 EXTRA_OBJECTS=serial-handler.o
 include ../common/sircle.mk
-RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --segment scratch:00E20000:FFFF --segment test_runner_storage:00E30000:FFFF --segment stack:00E40000:FFFF --register-dump-file ./comprehensive-test.register-dump
+RUN_ARGS=-vv $(SIRCLE_RUN_ARGS) --segment scratch:00E20000:FFFF --segment test_runner_storage:00E30000:FFFF --segment stack:00E40000:FFFF --register-dump-file ./comprehensive-test.register-dump --serial-a stdio
 
 all: comprehensive-test.bin
 
