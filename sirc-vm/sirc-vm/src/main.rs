@@ -54,6 +54,9 @@ use sirc_vm::machine::{ExtraRam, Sircle};
 use sirc_vm::utils::join::join_within;
 
 #[cfg(feature = "video")]
+use sirc_vm::capture::{parse_input_script, CaptureFrontend};
+
+#[cfg(feature = "video")]
 use device_video::{new_video_device, HEIGHT_PIXELS, WIDTH_PIXELS};
 
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
@@ -195,6 +198,31 @@ pub struct Args {
     #[cfg(feature = "video")]
     #[clap(short, long)]
     enable_video: bool,
+
+    /// Run the video chip with no window, for repeatable runs and pictures of them
+    #[cfg(feature = "video")]
+    #[clap(long, conflicts_with_all = ["enable_video", "pad1", "pad2"])]
+    headless_video: bool,
+
+    /// Stop after this many frames
+    #[cfg(feature = "video")]
+    #[clap(long, requires = "headless_video")]
+    frames: Option<u64>,
+
+    /// Replay controller input on port 1: lines of `FRAME SWITCHES`, the switches in hexadecimal
+    #[cfg(feature = "video")]
+    #[clap(long, value_name = "FILE", requires = "headless_video")]
+    input_script: Option<PathBuf>,
+
+    /// Save pictures (PPM files) into this directory
+    #[cfg(feature = "video")]
+    #[clap(long, value_name = "DIR", requires = "headless_video")]
+    frame_dump: Option<PathBuf>,
+
+    /// How many frames apart the pictures of `--frame-dump` are
+    #[cfg(feature = "video")]
+    #[clap(long, default_value_t = 60, requires = "frame_dump")]
+    frame_every: u64,
 
     /// Map SIRCAS, the sound chip, in region 4
     #[clap(long)]
@@ -412,7 +440,7 @@ fn sample_rate_hz(region: Region) -> u32 {
 /// The answer also says whether the file was made, so that it can be removed if the VM does not start.
 fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     let path = args.audio_wav.as_ref()?;
-    refuse_to_overwrite_an_input(args, path);
+    refuse_to_overwrite_an_input(args, "--audio-wav", path);
     let rate = sample_rate_hz(args.region);
     let (writer, created) = LazyWav::new(path, rate).unwrap_or_else(|error| {
         Args::command()
@@ -425,10 +453,25 @@ fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
     Some((SharedSink(Rc::new(RefCell::new(writer))), created))
 }
 
-/// Stops `--audio-wav` from naming a file the VM reads (the ROM, the cartridge or a preloaded
-/// segment): opening it for writing would empty it before it was read.
-fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
-    let Ok(output) = std::fs::canonicalize(output) else {
+/// What tells one file from another however its path is spelled: a link, or the name in another
+/// case on a filesystem that ignores it, leads to the same one. `None` if there is no file there.
+#[cfg(unix)]
+fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|file| (file.dev(), file.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(path: &std::path::Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// Stops an output from being a file the VM reads (the ROM, the cartridge, a preloaded segment or
+/// the input script): writing it would destroy the input.
+fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::Path) {
+    let Some(identity) = file_identity(output) else {
         return; // It does not exist yet, so it is not one of the inputs.
     };
     let inputs = args
@@ -436,19 +479,72 @@ fn refuse_to_overwrite_an_input(args: &Args, output: &std::path::Path) {
         .iter()
         .chain(args.cartridge.iter())
         .chain(args.preload_segment.iter().map(|segment| &segment.file));
+    #[cfg(feature = "video")]
+    let inputs = inputs.chain(args.input_script.iter());
     for input in inputs {
-        if std::fs::canonicalize(input).is_ok_and(|input| input == output) {
+        if file_identity(input).as_ref() == Some(&identity) {
             Args::command()
                 .error(
                     clap::error::ErrorKind::ValueValidation,
                     format!(
-                        "--audio-wav {} is also an input file, which it would empty",
+                        "{option} {} is also an input file, which it would overwrite",
                         output.display()
                     ),
                 )
                 .exit();
         }
     }
+}
+
+/// The frontend `--headless-video` runs with.
+#[cfg(feature = "video")]
+fn capture_frontend(args: &Args) -> CaptureFrontend {
+    let fail = |message: String| -> ! {
+        Args::command()
+            .error(clap::error::ErrorKind::Io, message)
+            .exit()
+    };
+    let script = args.input_script.as_ref().map_or_else(Vec::new, |path| {
+        std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| parse_input_script(&text))
+            .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())))
+    });
+    if let Some(dir) = &args.frame_dump {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            fail(format!("{}: {e}", dir.display()));
+        }
+        // Only a picture that is there already can be one of the inputs, by any spelling.
+        for entry in std::fs::read_dir(dir)
+            .unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())))
+            .flatten()
+        {
+            let name = entry.file_name();
+            // In any case of letters, as a filesystem may take them for the same name.
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            let is_picture = name.starts_with("frame-")
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|extension| extension == "ppm");
+            if is_picture {
+                refuse_to_overwrite_an_input(args, "--frame-dump", &entry.path());
+            }
+        }
+    }
+    let mut capture = CaptureFrontend::default();
+    capture.script = script;
+    capture.frames = args.frames;
+    capture.dump = args.frame_dump.clone().map(|dir| (dir, args.frame_every));
+    capture
+}
+
+/// The host of `--headless-video`, with what the script holds in its first frame already in port 1:
+/// input is only polled at the end of a frame.
+#[cfg(feature = "video")]
+fn headless_host(args: &Args, pads: [SharedPad; 2]) -> PadBridge {
+    let capture = capture_frontend(args);
+    pads[0].set(Some(capture.held()));
+    PadBridge::new(Box::new(capture), pads)
 }
 
 // TODO: Consider making a generic VM setup function that isn't coupled to command line args
@@ -596,7 +692,12 @@ fn map_sircle(
             HEIGHT_PIXELS as usize,
         )
         .expect("the window could not be opened");
-        let host = PadBridge::new(Box::new(window), pads);
+        let host = PadBridge::new(Box::new(window), pads.clone());
+        machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
+    }
+    #[cfg(feature = "video")]
+    if args.headless_video {
+        let host = headless_host(args, pads);
         machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
     }
 
@@ -697,6 +798,23 @@ mod hardware_tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("--program-file"), "{error}");
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn port_1_holds_the_first_frames_switches_before_the_first_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("input.txt");
+        std::fs::write(&script, "0 880\n1 000\n").unwrap();
+        let args = parse(&[
+            "--headless-video",
+            "--input-script",
+            script.to_str().unwrap(),
+        ]);
+        let pads: [SharedPad; 2] = Default::default();
+        let _host = headless_host(&args, pads.clone());
+        assert_eq!(pads[0].get(), Some(PadButtons(0x880)));
+        assert_eq!(pads[1].get(), None);
     }
 
     #[test]

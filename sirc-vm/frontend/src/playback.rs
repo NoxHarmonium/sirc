@@ -86,7 +86,7 @@ impl PlaybackBuffer {
 
     /// How many samples are waiting.
     #[must_use]
-    pub fn queued(&self) -> usize {
+    pub const fn queued(&self) -> usize {
         self.queue.len()
     }
 

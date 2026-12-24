@@ -105,6 +105,35 @@ with a separate timing harness, six alternating runs of the same workload, did n
 2.97 ms without video and 3.98 ms to 3.95 ms with it. The cause of the difference in the benchmark is not known. How
 the loop compiles is one possibility, not checked; putting the old condition order or loop shape back did not recover it.
 
+## Quiet clocks, the sound chip and compiler options
+
+Taken on 24 December 2026 with a game-like load: `sirc_vm --release` with SIRCADA, SIRCAS and the debug device, no
+window, running a program for 600 frames (10 s of console time; the game demo for 900, 15 s). Best of five runs,
+alternating builds. "Everything" is 128 sprites, four backgrounds, sound, VRAM rewrites, line interrupts and a CPU that
+never sleeps; "idle" is the same program with all of that off and the CPU waiting for the frame.
+
+| Build (each includes the ones above it) | Everything | Idle | Game demo |
+| --- | --- | --- | --- |
+| Before | 9.45 s | 5.10 s | 12.05 s |
+| Sound chip not clocked when it cannot interrupt | 8.04 s | 5.09 s | 10.26 s |
+| Devices skipped on quiet clocks | 7.37 s | 2.76 s | 7.30 s |
+| `codegen-units = 1` | 6.49 s | 2.22 s | 6.44 s |
+| Profile-guided (not adopted) | 5.40 s | 1.63 s | 5.00 s |
+
+- **Quiet clocks.** Idea 4+2 of #677 again, and now a large gain. Then the bus had three devices and the program in the
+  benchmark kept it busy; a whole machine has more devices and a program that spends most of its time asleep.
+- **Profile-guided optimisation** was trained on the same three loads it was measured on, so read its figure as the best
+  case. It needs a training step in the build: `-Cprofile-generate`, run, `llvm-profdata merge`, `-Cprofile-use`.
+- `panic = "abort"` was only measured together with `codegen-units = 1` and added nothing visible. `target-cpu=native`
+  did nothing.
+
+`benches/full_system.rs`, four alternating runs of the build before and after the first three changes, mean:
+
+| Devices on the bus | Before | After | Change |
+| --- | --- | --- | --- |
+| Program RAM, work RAM, debug device | 3.24 ms | 3.01 ms | -7% |
+| The above plus video | 4.10 ms | 3.70 ms | -10% |
+
 ## Where the time goes (E3.4, #579)
 
 Measured on 20 December 2026, on the byte-sieve program (96,103 clocks), with RAM, work RAM and the debug device on the
