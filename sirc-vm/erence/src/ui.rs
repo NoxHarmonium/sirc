@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, WidgetRef, Wrap};
 use ratatui::Frame;
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
-use crate::app::{App, Field, MidiPick, Tab};
+use crate::app::{App, Dialog, Field, MidiPick, Prompt, Tab};
 use crate::browse::Browser;
 
 const GUTTER: usize = 6;
@@ -43,27 +43,29 @@ pub fn draw(f: &mut Frame, app: &App) {
         Tab::Song => draw_song(f, body, app),
     }
     draw_status(f, status, app);
-    if let Some(browser) = &app.browser {
-        draw_browser(f, body, browser);
+    match &app.dialog {
+        Some(Dialog::Browser(browser)) => draw_browser(f, body, browser),
+        Some(Dialog::Midi(pick)) => draw_midi(f, body, pick),
+        Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
+        None => {}
     }
-    if let Some(pick) = &app.midi {
-        draw_midi(f, body, pick);
-    }
-    if let Some(p) = &app.prompt {
-        let w = area.width.saturating_sub(8).clamp(20, 80);
-        let r = Rect::new(
-            area.x + (area.width.saturating_sub(w)) / 2,
-            area.y + area.height / 2 - 1.min(area.height / 2),
-            w,
-            3,
-        );
-        f.render_widget(Clear, r);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} ", p.kind.label()));
-        let text = format!("{}_", p.buf);
-        f.render_widget(Paragraph::new(text).block(block), r);
-    }
+}
+
+/// A line of text being typed, in a box in the middle of the screen.
+fn draw_prompt(f: &mut Frame, area: Rect, prompt: &Prompt) {
+    let w = area.width.saturating_sub(8).clamp(20, 80);
+    let r = Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + area.height / 2 - 1.min(area.height / 2),
+        w,
+        3,
+    );
+    f.render_widget(Clear, r);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} ", prompt.kind.label()));
+    let text = format!("{}_", prompt.buf);
+    f.render_widget(Paragraph::new(text).block(block), r);
 }
 
 /// The parts of a MIDI file, and the channels they are to go into.
@@ -518,10 +520,10 @@ mod tests {
     #[test]
     fn prompt_is_drawn() {
         let mut a = app();
-        a.prompt = Some(crate::app::Prompt {
+        a.dialog = Some(Dialog::Prompt(Prompt {
             kind: crate::app::PromptKind::Save,
             buf: "tune.erence".into(),
-        });
+        }));
         let s = screen(&a, 100, 24);
         assert!(s.contains("Save as"), "{s}");
         assert!(s.contains("tune.erence_"));
@@ -531,12 +533,12 @@ mod tests {
     fn the_midi_picker_lists_parts_and_their_channels() {
         let mut a = app();
         let data = crate::midi::tests::file(500_000, &[&[(0, 96, 0, 60)], &[(0, 96, 0, 72)]]);
-        a.midi = Some(MidiPick {
+        a.dialog = Some(Dialog::Midi(MidiPick {
             file: crate::midi::MidiFile::parse(&data).unwrap(),
             selected: 1,
             assign: [&[1][..], &[], &[0, 1], &[], &[], &[]].map(|p| p.iter().copied().collect()),
             max_rows: 512,
-        });
+        }));
         let s = screen(&a, 100, 24);
         assert!(s.contains("..3...  Track 1"), "{s}");
         assert!(s.contains("1.3...  Track 2"), "{s}");
@@ -575,7 +577,8 @@ mod tests {
     fn the_file_browser_is_drawn_over_the_pattern() {
         let mut a = app();
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        a.browser = Some(Browser::new(crate::app::PromptKind::Open, here).unwrap());
+        let browser = Browser::new(crate::app::PromptKind::Open, here).unwrap();
+        a.dialog = Some(Dialog::Browser(Box::new(browser)));
         let s = screen(&a, 100, 24);
         for text in ["Open: ", "src/", "Tab or / type a path"] {
             assert!(s.contains(text), "{text}: {s}");

@@ -228,14 +228,14 @@ fn prompts_collect_text_and_cancel() {
     a.tab = Tab::Song;
     a.song_field = 0;
     a.handle_key(key(KeyCode::Enter));
-    assert!(a.prompt.is_some());
+    assert!(a.prompt().is_some());
     a.handle_key(key(KeyCode::Backspace));
     type_keys(&mut a, "X");
     a.handle_key(key(KeyCode::Enter));
     assert!(a.song.title.ends_with('X'));
     a.handle_key(key(KeyCode::Enter));
     a.handle_key(key(KeyCode::Esc));
-    assert!(a.prompt.is_none());
+    assert!(a.prompt().is_none());
 }
 
 /// An audio back end that says it is playing, and counts what it is given.
@@ -429,7 +429,7 @@ fn a_midi_file_is_picked_from_and_replaces_the_pattern() {
     type_keys(&mut a, path.to_str().unwrap());
     a.handle_key(key(KeyCode::Enter));
     let assigned = |a: &App| {
-        let pick = a.midi.as_ref().unwrap();
+        let pick = a.midi().unwrap();
         pick.assign
             .clone()
             .map(|c| c.into_iter().collect::<Vec<_>>())
@@ -442,7 +442,7 @@ fn a_midi_file_is_picked_from_and_replaces_the_pattern() {
     assert_eq!(assigned(&a), <[Vec<usize>; CHANNELS]>::default());
     type_keys(&mut a, "24");
     a.handle_key(key(KeyCode::Enter));
-    assert!(a.midi.is_none(), "{}", a.status);
+    assert!(a.midi().is_none(), "{}", a.status);
     assert!(a.dirty);
     assert_eq!(a.song.loop_row, None);
     assert_eq!(a.song.rows[0][0].note, NoteCell::None);
@@ -468,9 +468,9 @@ fn a_midi_import_can_be_cancelled_and_needs_a_part() {
     a.handle_key(key(KeyCode::Enter));
     type_keys(&mut a, "1");
     a.handle_key(key(KeyCode::Enter));
-    assert!(a.status_err && a.midi.is_some(), "{}", a.status);
+    assert!(a.status_err && a.midi().is_some(), "{}", a.status);
     a.handle_key(key(KeyCode::Esc));
-    assert!(a.midi.is_none());
+    assert!(a.midi().is_none());
     assert_eq!(a.song, before);
 }
 
@@ -480,17 +480,17 @@ fn opening_over_unsaved_changes_needs_a_yes() {
     type_keys(&mut a, "z");
     a.handle_key(ctrl('o'));
     a.handle_key(ctrl('o'));
-    assert!(a.prompt.is_none(), "the same key does not answer");
+    assert!(a.prompt().is_none(), "the same key does not answer");
     a.handle_key(key(KeyCode::Char('n')));
     a.handle_key(key(KeyCode::Char('y')));
-    assert!(a.prompt.is_none(), "the question was taken back");
+    assert!(a.prompt().is_none(), "the question was taken back");
     a.handle_key(ctrl('o'));
     a.handle_key(key(KeyCode::Char('y')));
-    assert!(a.browser.is_some());
+    assert!(a.browser().is_some());
 }
 
 fn listed(a: &App) -> Vec<String> {
-    let explorer = &a.browser.as_ref().unwrap().explorer;
+    let explorer = &a.browser().unwrap().explorer;
     explorer.files().iter().map(|f| f.name.clone()).collect()
 }
 
@@ -525,13 +525,13 @@ fn a_midi_file_can_be_found_by_browsing() {
     a.handle_key(key(KeyCode::Right));
     select(&mut a, "Tune.MID");
     a.handle_key(key(KeyCode::Enter));
-    assert!(a.browser.is_none() && a.midi.is_some(), "{}", a.status);
+    assert!(a.browser().is_none() && a.midi().is_some(), "{}", a.status);
     // The next one starts where that one was.
     a.handle_key(key(KeyCode::Esc));
     a.handle_key(ctrl('r'));
-    assert_eq!(a.browser.as_ref().unwrap().explorer.cwd(), &inner);
+    assert_eq!(a.browser().unwrap().explorer.cwd(), &inner);
     a.handle_key(key(KeyCode::Esc));
-    assert!(a.browser.is_none() && a.prompt.is_none());
+    assert!(a.browser().is_none() && a.prompt().is_none());
 }
 
 #[cfg(unix)]
@@ -559,7 +559,8 @@ fn a_path_that_is_not_utf8_is_neither_offered_nor_written_as_text() {
     a.path = Some(dir.join(std::ffi::OsStr::from_bytes(b"a\xFF.erence")));
     for c in ['e', 'w'] {
         a.handle_key(ctrl(c));
-        assert_eq!(a.prompt.take().unwrap().buf, "", "Ctrl-{c}");
+        assert_eq!(a.prompt().unwrap().buf, "", "Ctrl-{c}");
+        a.dialog = None;
     }
     // Saving elsewhere would have to write out where this sample is.
     a.song.instruments[0].source = Source::Sample {
@@ -587,13 +588,13 @@ fn a_path_can_still_be_typed_from_the_browser() {
     a.path = Some(dir.join("song.erence"));
     a.handle_key(ctrl('o'));
     a.handle_key(key(KeyCode::Tab));
-    let prompt = a.prompt.as_ref().unwrap();
+    let prompt = a.prompt().unwrap();
     assert_eq!(prompt.buf, format!("{}/", dir.display()));
-    assert!(a.browser.is_none());
+    assert!(a.browser().is_none());
     a.handle_key(key(KeyCode::Esc));
     a.handle_key(ctrl('o'));
     a.handle_key(key(KeyCode::Char('/')));
-    assert_eq!(a.prompt.as_ref().unwrap().buf, "/");
+    assert_eq!(a.prompt().unwrap().buf, "/");
 }
 
 #[cfg(unix)]
@@ -614,7 +615,7 @@ fn a_directory_that_cannot_be_read_leaves_the_list_as_it_was() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     if stopped {
         assert_eq!(listed(&a), ["../", "locked/"]);
-        assert!(a.browser.as_ref().unwrap().error.is_some());
+        assert!(a.browser().unwrap().error.is_some());
     }
 }
 

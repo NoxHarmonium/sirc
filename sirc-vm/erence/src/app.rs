@@ -88,6 +88,13 @@ pub struct Prompt {
     pub buf: String,
 }
 
+/// The dialog that is open. It takes every key until it is closed, so there is never a second.
+pub enum Dialog {
+    Prompt(Prompt),
+    Browser(Box<Browser>),
+    Midi(MidiPick),
+}
+
 pub struct App {
     pub song: Song,
     pub path: Option<PathBuf>,
@@ -103,9 +110,7 @@ pub struct App {
     pub song_field: usize,
     pub mute: [bool; CHANNELS],
     pub solo: Option<usize>,
-    pub prompt: Option<Prompt>,
-    pub midi: Option<MidiPick>,
-    pub browser: Option<Browser>,
+    pub dialog: Option<Dialog>,
     heard_row: Option<usize>,
     /// Rows put in and taken out that the preview has not been told of.
     moved: Vec<RowMove>,
@@ -143,9 +148,7 @@ impl App {
             song_field: 0,
             mute: [false; CHANNELS],
             solo: None,
-            prompt: None,
-            midi: None,
-            browser: None,
+            dialog: None,
             heard_row: None,
             moved: Vec::new(),
             last_dir: None,
@@ -182,18 +185,36 @@ impl App {
     // Keys
     // -----------------------------------------------------------------------------------------
 
+    #[cfg(test)]
+    pub(crate) fn prompt(&self) -> Option<&Prompt> {
+        match &self.dialog {
+            Some(Dialog::Prompt(prompt)) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser(&self) -> Option<&Browser> {
+        match &self.dialog {
+            Some(Dialog::Browser(browser)) => Some(browser),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn midi(&self) -> Option<&MidiPick> {
+        match &self.dialog {
+            Some(Dialog::Midi(pick)) => Some(pick),
+            _ => None,
+        }
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
-        if self.prompt.is_some() {
-            self.prompt_key(key);
-            return;
-        }
-        if self.browser.is_some() {
-            self.browser_key(key);
-            return;
-        }
-        if self.midi.is_some() {
-            self.midi_key(key);
-            return;
+        match self.dialog {
+            Some(Dialog::Prompt(_)) => return self.prompt_key(key),
+            Some(Dialog::Browser(_)) => return self.browser_key(key),
+            Some(Dialog::Midi(_)) => return self.midi_key(key),
+            None => {}
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // The answer is a different key from the question, so a held key cannot give it. Another

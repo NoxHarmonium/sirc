@@ -40,7 +40,7 @@ impl App {
     }
 
     pub(super) fn open_prompt(&mut self, kind: PromptKind, initial: String) {
-        self.prompt = Some(Prompt { kind, buf: initial });
+        self.dialog = Some(Dialog::Prompt(Prompt { kind, buf: initial }));
     }
 
     /// Looks for an existing file: from where the last one was, or the song's directory, or the
@@ -53,7 +53,7 @@ impl App {
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| PathBuf::from("."));
         match std::path::absolute(&start).and_then(|d| Browser::new(kind, &d)) {
-            Ok(browser) => self.browser = Some(browser),
+            Ok(browser) => self.dialog = Some(Dialog::Browser(Box::new(browser))),
             Err(e) => {
                 self.fail(format!("{}: {e}", start.display()));
                 self.open_prompt(kind, String::new());
@@ -62,22 +62,22 @@ impl App {
     }
 
     pub(super) fn browser_key(&mut self, key: KeyEvent) {
-        let Some(browser) = &mut self.browser else {
+        let Some(Dialog::Browser(browser)) = &mut self.dialog else {
             return;
         };
         let kind = browser.kind;
         match browser.key(key.code) {
             Chosen::Nothing => {}
             Chosen::Cancelled => {
-                self.browser = None;
+                self.dialog = None;
                 self.info("Cancelled");
             }
             Chosen::Type(start) => {
-                self.browser = None;
+                self.dialog = None;
                 self.open_prompt(kind, start);
             }
             Chosen::File(path) => {
-                self.browser = None;
+                self.dialog = None;
                 self.last_dir = path.parent().map(Path::to_path_buf);
                 self.submit_file(kind, &path);
             }
@@ -189,7 +189,9 @@ impl App {
     }
 
     fn finish_prompt(&mut self) {
-        let Some(p) = self.prompt.take() else { return };
+        let Some(Dialog::Prompt(p)) = self.dialog.take() else {
+            return;
+        };
         let text = p.buf.trim().to_string();
         if text.is_empty() {
             return;
@@ -237,19 +239,21 @@ impl App {
         match file {
             Ok(file) => {
                 let parts = file.parts.len();
-                self.midi = Some(MidiPick {
+                self.dialog = Some(Dialog::Midi(MidiPick {
                     file,
                     selected: 0,
                     assign: std::array::from_fn(|c| (c < parts).then_some(c).into_iter().collect()),
                     max_rows: IMPORT_ROWS,
-                });
+                }));
             }
             Err(e) => self.fail(format!("{}: {e}", path.display())),
         }
     }
 
     pub(super) fn midi_key(&mut self, key: KeyEvent) {
-        let Some(pick) = &mut self.midi else { return };
+        let Some(Dialog::Midi(pick)) = &mut self.dialog else {
+            return;
+        };
         match key.code {
             KeyCode::Up => pick.selected = pick.selected.saturating_sub(1),
             KeyCode::Down => pick.selected = (pick.selected + 1).min(pick.file.parts.len() - 1),
@@ -274,7 +278,7 @@ impl App {
             }
             KeyCode::Enter => self.import_midi(),
             KeyCode::Esc => {
-                self.midi = None;
+                self.dialog = None;
                 self.info("Cancelled");
             }
             _ => {}
@@ -283,7 +287,9 @@ impl App {
 
     /// Replaces the pattern with the chosen parts.
     fn import_midi(&mut self) {
-        let Some(pick) = &self.midi else { return };
+        let Some(Dialog::Midi(pick)) = &self.dialog else {
+            return;
+        };
         if pick.assign.iter().all(BTreeSet::is_empty) {
             self.fail("Give a part to a channel first, with 1 to 6");
             return;
@@ -292,7 +298,7 @@ impl App {
             pick.file
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
         let summary = imported.summary();
-        self.midi = None;
+        self.dialog = None;
         self.stop_playback();
         self.song.rows = imported.rows;
         self.song.tick = imported.tick;
@@ -356,9 +362,11 @@ impl App {
     }
 
     pub(super) fn prompt_key(&mut self, key: KeyEvent) {
-        let Some(p) = &mut self.prompt else { return };
+        let Some(Dialog::Prompt(p)) = &mut self.dialog else {
+            return;
+        };
         match key.code {
-            KeyCode::Esc => self.prompt = None,
+            KeyCode::Esc => self.dialog = None,
             KeyCode::Enter => self.finish_prompt(),
             KeyCode::Backspace => {
                 p.buf.pop();
