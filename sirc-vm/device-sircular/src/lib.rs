@@ -232,6 +232,10 @@ impl Device for SircularDevice {
         self.ports.reset();
     }
 
+    fn mapped_at(&mut self, now: Cycle) {
+        self.synced_to = now.0;
+    }
+
     fn lazy_polling(&self) -> bool {
         true
     }

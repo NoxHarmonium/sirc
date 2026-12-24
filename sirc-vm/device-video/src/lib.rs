@@ -16,6 +16,8 @@ mod fetch;
 pub mod iso;
 #[cfg(test)]
 mod iso_demo;
+#[cfg(test)]
+mod lazy_tests;
 mod sprite;
 mod types;
 
@@ -31,7 +33,7 @@ use peripheral_bus::clock::Region;
 use peripheral_bus::device::InterruptLine;
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{
-    device::BusAssertions, device::Device, memory_mapped_device::MemoryMappedDevice,
+    device::BusAssertions, device::Cycle, device::Device, memory_mapped_device::MemoryMappedDevice,
 };
 use std::any::Any;
 use std::collections::VecDeque;
@@ -278,6 +280,8 @@ pub struct VideoDevice {
 
     // Sim
     state: RenderStateMachine,
+    /// The cycle the beam is at: every one before it has been run.
+    synced_to: u64,
 }
 
 /// The palette entry of a background pixel of value `value`, if it is not transparent. The sum wraps to
@@ -521,6 +525,7 @@ pub fn new_video_device(region: Region, mut frontend: Box<dyn Frontend>) -> Vide
         line_visible_clocks: visible_clocks,
         vsync_frequency,
         state: RenderStateMachine::FrontPorch,
+        synced_to: 0,
     }
 }
 
@@ -1221,14 +1226,10 @@ impl VideoDevice {
     }
 }
 
-impl Device for VideoDevice {
-    fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
-        // RSTO resets the chips on the bus. It reaches a mapped device through this flag, not through
-        // `Device::reset`, which the bus does not call. A reset device does nothing else this cycle.
-        if bus_assertions.reset_devices_on_bus {
-            self.reset();
-            return BusAssertions::default();
-        }
+impl VideoDevice {
+    /// Everything the chip does in a cycle before the bus is looked at. Returns the interrupt lines
+    /// it holds.
+    fn render_cycle(&mut self) -> u8 {
         let interrupt_assertion = self.beam_events();
         self.sprite_step();
         if self.line_clock == SCROLL_SAMPLE_CLOCK {
@@ -1386,16 +1387,11 @@ impl Device for VideoDevice {
             };
         }
 
-        let start_of_frame = self.line_clock == 0 && self.line == 0;
-        let bus_io = self.access(bus_assertions, selected);
-        let assertions = BusAssertions {
-            interrupt_assertion,
-            frame_complete: start_of_frame,
-            // A frontend that has asked to stop (the window was closed) ends the simulation.
-            exit_simulation: bus_io.exit_simulation || self.quit_requested,
-            ..bus_io
-        };
+        interrupt_assertion
+    }
 
+    /// Moves the beam on, and at the end of a frame hands it to the frontend.
+    fn advance_beam(&mut self) {
         // PPU runs at half the master clock rate
         self.line_clock += 2;
         if self.line_clock >= self.clocks_per_line {
@@ -1421,9 +1417,89 @@ impl Device for VideoDevice {
                 self.quit_requested = true;
             }
         }
+    }
 
+    /// The first cycle from `now + 1` on which the beam does something that shows outside the chip.
+    fn next_beam_event(&self, now: Cycle) -> Cycle {
+        let line = u64::from(self.clocks_per_line / 2);
+        let frame = line * u64::from(self.total_lines);
+        // Where in the frame the beam is on cycle `now + 1`, and how long until it is at `at`.
+        let next = u64::from(self.line) * line + u64::from(self.line_clock / 2);
+        let until = |at: u64| (at + frame - next) % frame;
+
+        // The first cycle of a frame says that one is complete, and in the cycle before it the frame
+        // is handed to the frontend and the controls are read.
+        let mut wait = until(0).min(until(frame - 1));
+        let interrupts = &self.ppu_registers.interrupt_control;
+        if interrupts.vertical_sync_enable() == 1 {
+            wait = wait.min(until(u64::from(HEIGHT_PIXELS) * line));
+        }
+        let compare = self.ppu_registers.line_compare & LINE_FIELD;
+        if interrupts.line_interrupt_enable() == 1 && compare < self.total_lines {
+            wait = wait.min(until(u64::from(compare) * line));
+        }
+        Cycle(now.0 + 1 + wait)
+    }
+}
+
+impl Device for VideoDevice {
+    fn poll(&mut self, bus_assertions: BusAssertions, selected: bool) -> BusAssertions {
+        self.synced_to += 1;
+        // RSTO resets the chips on the bus. It reaches a mapped device through this flag, not through
+        // `Device::reset`, which the bus does not call. A reset device does nothing else this cycle.
+        if bus_assertions.reset_devices_on_bus {
+            self.reset();
+            return BusAssertions::default();
+        }
+        let interrupt_assertion = self.render_cycle();
+        let start_of_frame = self.line_clock == 0 && self.line == 0;
+        let bus_io = self.access(bus_assertions, selected);
+        let assertions = BusAssertions {
+            interrupt_assertion,
+            frame_complete: start_of_frame,
+            // A frontend that has asked to stop (the window was closed) ends the simulation.
+            exit_simulation: bus_io.exit_simulation || self.quit_requested,
+            ..bus_io
+        };
+        self.advance_beam();
         assertions
     }
+
+    fn mapped_at(&mut self, now: Cycle) {
+        self.synced_to = now.0;
+    }
+
+    fn lazy_polling(&self) -> bool {
+        true
+    }
+
+    // Nothing on the bus reaches the chip in these cycles, but the picture is still drawn in them.
+    fn catch_up_to(&mut self, now: Cycle) {
+        while self.synced_to < now.0 {
+            let _ = self.render_cycle();
+            self.advance_beam();
+            self.synced_to += 1;
+        }
+    }
+
+    /// An access waiting for its second cycle needs the next clock, and so does a request to quit,
+    /// which is held until the simulation ends.
+    fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
+        if self.vram_access.is_some() || self.quit_requested {
+            return Some(now + 1);
+        }
+        Some(self.next_beam_event(now))
+    }
+
+    /// The line compare is a level. The vertical sync is a pulse, on a cycle that is an event.
+    fn held_outputs(&self) -> BusAssertions {
+        let mut held = BusAssertions::default();
+        if self.ppu_registers.status.line_interrupt_pending() == 1 {
+            held.interrupt_assertion = InterruptLine::Irq4.pin();
+        }
+        held
+    }
+
     // A reset puts the registers back as they are at power on: blank, with every writable register
     // zero except CONFIG. The palette, video memory and sprite table are not touched, as the manual
     // leaves their contents undefined at reset. The beam starts again at the top of a frame.

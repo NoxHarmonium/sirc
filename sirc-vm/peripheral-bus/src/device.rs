@@ -343,6 +343,10 @@ pub trait Device {
     fn lazy_polling(&self) -> bool {
         false
     }
+    /// Called once, when the device is put on the bus: `now` is the first cycle it can be polled
+    /// on. A device that counts cycles starts from here, as the bus may already have been running.
+    /// The default does nothing.
+    fn mapped_at(&mut self, _now: Cycle) {}
     /// Brings the device up to date with `now`, on the assumption that nothing happened to it
     /// since it was last polled or caught up except the passing of time.
     ///
