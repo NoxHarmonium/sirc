@@ -167,7 +167,7 @@ fn tabs_and_instrument_editing() {
     a.handle_key(key(KeyCode::F(2)));
     assert_eq!(a.tab, Tab::Instruments);
     let before = a.song.instruments.len();
-    type_keys(&mut a, "n");
+    type_keys(&mut a, "a");
     assert_eq!(a.song.instruments.len(), before + 1);
     assert_eq!(a.inst_sel, before);
     // Wave field: cycle to the next waveform.
@@ -194,7 +194,8 @@ fn deleting_an_instrument_renumbers_notes() {
     };
     a.tab = Tab::Instruments;
     a.inst_sel = 1;
-    type_keys(&mut a, "xy");
+    a.handle_key(key(KeyCode::Delete));
+    type_keys(&mut a, "y");
     assert_eq!(a.song.instruments.len(), 2);
     assert_eq!(a.song.rows[0][0].inst, Some(1));
     assert_eq!(a.song.rows[1][0].inst, None);
@@ -709,7 +710,8 @@ fn the_instrument_tab_copes_with_a_song_that_has_none() {
     ] {
         a.handle_key(key(k));
     }
-    type_keys(&mut a, "cx");
+    type_keys(&mut a, "k");
+    a.handle_key(key(KeyCode::Delete));
     assert!(a.song.instruments.is_empty());
 }
 
@@ -858,16 +860,27 @@ fn deleting_an_instrument_needs_a_yes() {
     let mut a = app();
     a.tab = Tab::Instruments;
     let before = a.song.instruments.len();
-    type_keys(&mut a, "x");
+    a.handle_key(key(KeyCode::Delete));
     assert_eq!(a.song.instruments.len(), before);
     assert!(a.status_err && a.status.contains("press y"), "{}", a.status);
     // Any other key takes the question back, including the one that asked it.
-    type_keys(&mut a, "xy");
-    assert_eq!(a.song.instruments.len(), before);
-    assert!(!a.dirty);
     a.handle_key(key(KeyCode::Delete));
     type_keys(&mut a, "y");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(!a.dirty);
+    a.handle_key(key(KeyCode::Backspace));
+    type_keys(&mut a, "y");
     assert_eq!(a.song.instruments.len(), before - 1);
+}
+
+#[test]
+fn the_old_command_letters_only_play_notes() {
+    let mut a = app();
+    a.tab = Tab::Instruments;
+    let before = a.song.instruments.len();
+    type_keys(&mut a, "ncxiy");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(!a.dirty && a.dialog.is_none());
 }
 
 #[test]

@@ -247,10 +247,12 @@ pub(super) fn instrument_action(key: KeyEvent) -> Option<InstrumentAction> {
         KeyCode::Left => A::Adjust { direction: -1, big },
         KeyCode::Right => A::Adjust { direction: 1, big },
         KeyCode::Enter => A::Edit,
-        KeyCode::Char('n') if !ctrl => A::NewInstrument,
-        KeyCode::Char('c') => A::CopyInstrument,
-        KeyCode::Char('i') => A::ImportSample,
-        KeyCode::Char('x') | KeyCode::Delete => A::DeleteInstrument,
+        // The commands are on keys that are not part of the piano, so that auditioning a note
+        // cannot change the list.
+        KeyCode::Char('a') if !ctrl => A::NewInstrument,
+        KeyCode::Char('k') if !ctrl => A::CopyInstrument,
+        KeyCode::Char('f') if !ctrl => A::ImportSample,
+        KeyCode::Delete | KeyCode::Backspace => A::DeleteInstrument,
         KeyCode::Char('[') => A::OctaveDown,
         KeyCode::Char(']') => A::OctaveUp,
         KeyCode::Char(c) => return piano_key(c).map(A::Audition),
@@ -321,14 +323,22 @@ mod tests {
     }
 
     #[test]
-    fn the_instrument_commands_come_before_the_piano() {
+    fn no_instrument_command_is_on_a_piano_key() {
         use InstrumentAction as A;
-        let key = |c, modifiers| instrument_action(press(KeyCode::Char(c), modifiers));
-        assert_eq!(key('c', KeyModifiers::NONE), Some(A::CopyInstrument));
-        assert_eq!(key('z', KeyModifiers::NONE), Some(A::Audition(0)));
-        assert_eq!(key('n', KeyModifiers::NONE), Some(A::NewInstrument));
-        // With Control it is only the piano key.
-        assert_eq!(key('n', KeyModifiers::CONTROL), Some(A::Audition(9)));
+        let key = |c| instrument_action(press(KeyCode::Char(c), KeyModifiers::NONE));
+        for (c, action) in [
+            ('a', A::NewInstrument),
+            ('k', A::CopyInstrument),
+            ('f', A::ImportSample),
+        ] {
+            assert_eq!(key(c), Some(action));
+            assert_eq!(piano_key(c), None, "{c}");
+        }
+        for c in ('a'..='z').chain('0'..='9') {
+            if piano_key(c).is_some() {
+                assert!(matches!(key(c), Some(A::Audition(_))), "{c}");
+            }
+        }
     }
 
     #[test]
