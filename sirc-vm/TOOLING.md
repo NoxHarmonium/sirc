@@ -47,6 +47,7 @@ sirc_vm [--rom FILE] [--cartridge FILE] [--dev-devices] [--segment LABEL:ADDRESS
 | `--enable-audio` | Maps SIRCAS, the sound chip, in region 4 at `0x0080_0000`: registers at offsets `0x0000` to `0x7FFF`, a window onto its memory at `0x8000` to `0xFFFF`. |
 | `--audio-wav FILE` | Writes what SIRCAS plays to a WAV file: 16-bit stereo at the chip's sample rate (31,960 Hz for NTSC). Needs `--enable-audio`. An existing file is left alone until the first sample is written, and the file cannot be one the VM reads (`--rom`, `--cartridge`, `--preload-segment`). |
 | `--play-audio` | Plays what SIRCAS makes on the default sound output, through `cpal` (needs the `video` feature). Needs `--enable-audio` and `--enable-video`: the window holds the simulation to the console's speed. On Linux, building it needs the ALSA headers (`libasound2-dev`). |
+| `--serial-a END`, `--serial-b END` | What a serial channel is connected to (see [Serial channels](#serial-channels)). With neither, nothing is. |
 | `-d`, `--debug` | Starts the debug adapter. |
 | `--region ntsc\|pal` | The television standard: oscillator and lines in a frame. Default `ntsc`. |
 | `--optional-coprocessors LIST` | `dma`, `math`, `dma,math` or `none` (see [README.md](README.md)). |
@@ -57,6 +58,26 @@ Working memory is always mapped. A cycle to a region with nothing in it signals 
 
 `--force-eager`, `--trace-dir`, `--trace-full` and `--preload-stdin` are for comparing runs; see
 [ARCHITECTURE.md](ARCHITECTURE.md) and `examples/check-lazy-equivalence.sh`.
+
+## Serial channels
+
+SIRCULAR's channels A and B can each be connected to one of these. Channel B has its line only while the
+program has port 2 in serial mode.
+
+| `END` | The other end of the line |
+| --- | --- |
+| `stdio` | Standard input and output. Only one channel can have it, and not with `--dev-devices`. |
+| `loopback` | The channel's own receiver. |
+| `tcp:PORT` | Listens on that port of this computer. Connect with `nc localhost PORT`; `telnet` works for text. |
+| `tcp-connect:HOST:PORT` | Connects there, for example to another `sirc_vm` that is listening, as two consoles joined by a cable. |
+
+Characters cross at the program's baud rate. Input from `stdio` and TCP is held until the program has the
+receiver enabled and request to send set, so piped text is not lost before the program is ready. A program that
+reads too slowly still overruns.
+
+Output never holds up the simulation. Up to 64 KiB waits for a reader that has stopped, and what comes after is
+lost. At the end of a run, `sirc_vm` gives the reader two seconds to take what is left. A TCP client that closes
+only its sending side still receives, until another client connects.
 
 ## The development devices
 
