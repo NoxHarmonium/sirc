@@ -23,6 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: sirc-vm
@@ -38,6 +39,14 @@ jobs:
 
       - name: Formatting
         run: cargo fmt --all -- --check
+
+      # The simulator is to run in a browser (epic E12), so the crates it is made of must not pick up
+      # anything that only builds natively.
+      - name: Check the simulator builds for WebAssembly
+        run: >-
+          cargo check --target wasm32-unknown-unknown --no-default-features
+          -p peripheral_bus -p peripheral_cpu -p device_ram -p device_debug -p device_sircular
+          -p device_video -p device_audio -p frontend -p sirc_vm
 
   test:
     name: sirc-vm - Run Tests (nightly)
