@@ -550,13 +550,14 @@ impl Sircas {
         (self.seq_done & self.seq_int_en) != 0
     }
 
-    /// Whether `IRQ3` could be raised before the CPU next writes a register: a sequence is running,
-    /// or the sequencer tick that starts one is on. While this is false the level can only be
-    /// changed by a register access, so a device that is not being accessed need not be clocked to
-    /// get the line right.
+    /// Whether `IRQ3` could be raised before the CPU next writes a register: an interrupt is enabled
+    /// in `SEQ_INT_EN`, and a sequence is running or the sequencer tick that starts one is on. While
+    /// this is false the level can only be changed by a register access, so a device that is not
+    /// being accessed need not be clocked to get the line right.
     #[must_use]
     pub fn may_change_irq3(&self) -> bool {
-        self.seq_period != 0 || self.chans.iter().any(|c| !matches!(c.ctl, Ctl::Idle))
+        self.seq_int_en != 0
+            && (self.seq_period != 0 || self.chans.iter().any(|c| !matches!(c.ctl, Ctl::Idle)))
     }
 
     /// Backdoor RAM access by 16-bit word index (no timing).

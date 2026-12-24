@@ -340,8 +340,14 @@ fn an_idle_chip_asks_for_no_clock_and_a_busy_one_asks_for_every_cycle() {
     );
     assert_eq!(device.held_outputs().interrupt_assertion, 0);
 
-    // A running sequencer needs the clock: when its sequences end depends on the memory slots.
+    // A running sequencer that cannot interrupt has nothing to tell the bus: it is caught up when
+    // the program next looks.
     device.write_address(u32::from(reg::SEQ_PERIOD), 4);
+    assert_eq!(device.next_event_cycle(Cycle(100)), None);
+
+    // With the interrupt enabled it needs the clock: when its sequences end depends on the memory
+    // slots.
+    device.write_address(u32::from(reg::SEQ_INT_EN), 0x3F);
     assert_eq!(device.next_event_cycle(Cycle(100)), Some(Cycle(101)));
     device.write_address(u32::from(reg::SEQ_PERIOD), 0);
     assert_eq!(device.next_event_cycle(Cycle(100)), None);
