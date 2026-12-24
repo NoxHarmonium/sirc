@@ -86,9 +86,7 @@ impl PlaybackBuffer {
 
     /// How many samples are waiting.
     #[must_use]
-    // `VecDeque::len` is only const from Rust 1.101, so this cannot be while 1.100 is supported.
-    #[allow(clippy::missing_const_for_fn)]
-    pub fn queued(&self) -> usize {
+    pub const fn queued(&self) -> usize {
         self.queue.len()
     }
 
