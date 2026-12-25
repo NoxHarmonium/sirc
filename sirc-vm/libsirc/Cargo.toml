@@ -2,6 +2,7 @@
 name = "libsirc"
 version = "1.0.0"
 edition = "2024"
+rust-version.workspace = true
 
 [lib]
 name = "libsirc"

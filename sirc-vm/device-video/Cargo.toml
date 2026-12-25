@@ -2,6 +2,7 @@
 name = "device_video"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 
 [dependencies]
 peripheral_bus = { path = "../peripheral-bus" }
