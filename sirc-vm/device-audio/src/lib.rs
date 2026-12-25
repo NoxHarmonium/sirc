@@ -7,7 +7,7 @@
 //!
 //! What the chip does with its registers and its memory is the behavioural model in `sirc_umf`,
 //! which counts `CLKI` cycles. This crate puts the model on the bus, and does it lazily
-//! (`sirc-vm/design/lazy-synchronisation.md`): the bus polls the device only when it is addressed,
+//! (`sirc-vm/ARCHITECTURE.md`, Lazy synchronisation): the bus polls the device only when it is addressed,
 //! or when it could raise `IRQ3`, and the model is run forward over the cycles in between when it
 //! is next needed, so the result is the same as clocking it on every cycle.
 

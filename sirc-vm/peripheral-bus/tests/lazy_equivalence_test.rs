@@ -4,7 +4,7 @@
 //! forced onto the eager path, and once lazily. A timer device that implements both a per-clock
 //! `poll` and a closed-form `catch_up_to` sits on the bus. The merged bus state is compared on every
 //! cycle, so a skipped cycle that mattered, a wrong catch up, a late event or a held pin that is not
-//! held shows up as the first cycle that differs. See `sirc-vm/design/lazy-synchronisation.md`.
+//! held shows up as the first cycle that differs. See `sirc-vm/ARCHITECTURE.md`, Lazy synchronisation.
 
 use std::{any::Any, cell::RefCell, rc::Rc};
 

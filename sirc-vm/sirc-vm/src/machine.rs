@@ -18,7 +18,7 @@ use peripheral_bus::{
 pub const WORKING_MEMORY_REGION: u32 = 0;
 pub const SYSTEM_ROM_REGION: u32 = 1;
 pub const CARTRIDGE_REGION: u32 = 2;
-/// Where SIRCADA will be. Until it exists, the old video device is mapped at the start of it.
+/// SIRCADA, the video chip, at the start of its region.
 pub const VIDEO_REGION: u32 = 3;
 /// SIRCAS, the sound chip: one 64K-word segment at the start of its region (SIRCAS manual, Memory
 /// Map and Bus Access).
