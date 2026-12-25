@@ -77,7 +77,7 @@ impl App {
             A::NewInstrument => self.new_instrument(),
             A::CopyInstrument => self.copy_instrument(),
             A::ImportSample => return Some(Effect::Browse(PromptKind::ImportSample)),
-            A::DeleteInstrument => self.delete_instrument(),
+            A::DeleteInstrument => self.ask_to_delete_instrument(),
             A::Audition(semitone) => {
                 let note = i32::from(self.octave) * 12 - 9 + semitone;
                 if (0..=i32::from(MAX_NOTE)).contains(&note) {
@@ -131,12 +131,20 @@ impl App {
         }
     }
 
-    fn delete_instrument(&mut self) {
-        let n = self.song.instruments.len();
-        if n <= 1 {
+    fn ask_to_delete_instrument(&mut self) {
+        if self.song.instruments.len() <= 1 {
             self.fail("A song needs at least one instrument");
             return;
         }
+        let name = &self.song.instruments[self.inst_sel].name;
+        let question = format!("Delete {name}? There is no undo: press y to delete it");
+        self.armed = Some(Confirm::DeleteInstrument);
+        self.fail(question);
+    }
+
+    /// Deletes the selected instrument. There must be another one.
+    pub(super) fn delete_instrument(&mut self) {
+        let n = self.song.instruments.len();
         let gone = self.inst_sel as u8;
         self.song.instruments.remove(self.inst_sel);
         for row in &mut self.song.rows {
@@ -152,6 +160,9 @@ impl App {
         self.cur_inst = self.cur_inst.min((n - 2) as u8);
         self.touch();
         self.info("Instrument deleted; notes that used it now use the previous instrument");
+        // The instrument now selected may have fewer fields.
+        let fields = self.instrument_fields().len();
+        self.inst_field = self.inst_field.min(fields.saturating_sub(1));
     }
 
     fn adjust_instrument(&mut self, dir: i64, big: bool) -> Option<Effect> {

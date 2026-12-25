@@ -167,7 +167,7 @@ fn tabs_and_instrument_editing() {
     a.handle_key(key(KeyCode::F(2)));
     assert_eq!(a.tab, Tab::Instruments);
     let before = a.song.instruments.len();
-    type_keys(&mut a, "n");
+    type_keys(&mut a, "a");
     assert_eq!(a.song.instruments.len(), before + 1);
     assert_eq!(a.inst_sel, before);
     // Wave field: cycle to the next waveform.
@@ -194,7 +194,8 @@ fn deleting_an_instrument_renumbers_notes() {
     };
     a.tab = Tab::Instruments;
     a.inst_sel = 1;
-    type_keys(&mut a, "x");
+    a.handle_key(key(KeyCode::Delete));
+    type_keys(&mut a, "y");
     assert_eq!(a.song.instruments.len(), 2);
     assert_eq!(a.song.rows[0][0].inst, Some(1));
     assert_eq!(a.song.rows[1][0].inst, None);
@@ -709,7 +710,8 @@ fn the_instrument_tab_copes_with_a_song_that_has_none() {
     ] {
         a.handle_key(key(k));
     }
-    type_keys(&mut a, "cx");
+    type_keys(&mut a, "k");
+    a.handle_key(key(KeyCode::Delete));
     assert!(a.song.instruments.is_empty());
 }
 
@@ -851,4 +853,70 @@ fn saving_asks_for_the_write_without_doing_it() {
     type_keys(&mut a, "z");
     assert_eq!(a.update(ctrl('s')), Some(Effect::Save(path.clone())));
     assert!(a.dirty && !path.exists());
+}
+
+#[test]
+fn deleting_an_instrument_needs_a_yes() {
+    let mut a = app();
+    a.tab = Tab::Instruments;
+    let before = a.song.instruments.len();
+    a.handle_key(key(KeyCode::Delete));
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(a.status_err && a.status.contains("press y"), "{}", a.status);
+    // Any other key takes the question back, including the one that asked it.
+    a.handle_key(key(KeyCode::Delete));
+    type_keys(&mut a, "y");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(!a.dirty);
+    a.handle_key(key(KeyCode::Backspace));
+    type_keys(&mut a, "y");
+    assert_eq!(a.song.instruments.len(), before - 1);
+}
+
+#[test]
+fn the_old_command_letters_only_play_notes() {
+    let mut a = app();
+    a.tab = Tab::Instruments;
+    let before = a.song.instruments.len();
+    type_keys(&mut a, "ncxiy");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(!a.dirty && a.dialog.is_none());
+}
+
+#[test]
+fn control_n_starts_a_new_song_and_asks_first_if_there_are_changes() {
+    let path = empty_dir("new-song").join("old.erence");
+    let mut a = App::new(Song::default(), Some(path), Box::new(NullAudio::default()));
+    type_keys(&mut a, "z");
+    a.handle_key(ctrl('n'));
+    assert!(a.path.is_some() && a.dirty, "asked, not done");
+    type_keys(&mut a, "n");
+    assert!(a.path.is_some(), "refused");
+
+    a.handle_key(ctrl('n'));
+    type_keys(&mut a, "y");
+    assert!(a.path.is_none() && !a.dirty);
+    assert_eq!(a.song.rows[0][0].note, NoteCell::None);
+    assert_eq!((a.cur_row, a.cur_ch), (0, 0));
+
+    // With nothing to lose it does not ask.
+    a.cur_row = 3;
+    a.handle_key(ctrl('n'));
+    assert_eq!(a.cur_row, 0);
+}
+
+#[test]
+fn typing_an_instrument_selects_it_for_the_notes_that_follow() {
+    let mut a = app();
+    type_keys(&mut a, "z");
+    a.cur_row = 0;
+    a.field = Field::Inst;
+    type_keys(&mut a, "2");
+    assert_eq!(a.cur_inst, 2);
+    a.cur_row = 1;
+    a.field = Field::Note;
+    type_keys(&mut a, "x");
+    // The note takes instrument 2, which is already in effect, so its column stays empty.
+    assert_eq!(a.song.rows[1][0].inst, None);
+    assert_eq!(a.state_at(2, 0).0, 2);
 }

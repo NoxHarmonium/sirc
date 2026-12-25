@@ -39,7 +39,7 @@ usage:
   erence --new song.erence              write a new empty song and exit
 
 In the editor: F1 pattern, F2 instruments, F3 song, Space plays, F8 plays on the chip's sequencers, Ctrl-S saves, Ctrl-E exports
-assembly, Ctrl-W renders a WAV, Ctrl-O opens, Ctrl-Q quits.";
+assembly, Ctrl-W renders a WAV, Ctrl-N starts a new song, Ctrl-O opens, Ctrl-Q quits.";
 
 fn load(path: &Path) -> Result<Song, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;

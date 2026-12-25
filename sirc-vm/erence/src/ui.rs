@@ -26,7 +26,7 @@ const FG_OFF: Color = Color::Rgb(255, 120, 120);
 /// The message, the background check, the keys that work anywhere, and the tab's own keys, which
 /// wrap onto a second line.
 const STATUS_LINES: u16 = 5;
-const FILE_KEYS: &str = "^R import MIDI  ^S save  ^O open  ^E export  ^W WAV  ^Q quit";
+const FILE_KEYS: &str = "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -172,7 +172,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
             "keys: z-m/q-p notes  1 off  Del clear  Ins/^D add/delete row  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
         }
         Tab::Instruments => {
-            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  n new  c copy  x delete  i import WAV  z-m audition (not x c n)"
+            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
         }
         Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
     };
@@ -568,7 +568,14 @@ mod tests {
     #[test]
     fn the_keys_are_all_visible_in_an_ordinary_terminal() {
         let s = screen(&app(), 80, 24);
-        for keys in ["^R import MIDI", "^Q quit", "Ins/^D", "F8 on the", "chip"] {
+        for keys in [
+            "^N new",
+            "^R import MIDI",
+            "^Q quit",
+            "Ins/^D",
+            "F8 on the",
+            "chip",
+        ] {
             assert!(s.contains(keys), "{keys}: {s}");
         }
     }

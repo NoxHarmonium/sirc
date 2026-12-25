@@ -19,7 +19,7 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | `z s x d c v g b h n j m` | Notes, one octave from C. `q 2 w 3 e r 5 t 6 y 7 u i 9 o 0 p` is the octave above |
 | `1` | Note off (`===`, a `STOP`) |
 | `[` `]` | Octave down / up |
-| `;` `'` | Current instrument down / up |
+| `;` `'` | Current instrument down / up. Typing one in the instrument column selects it too |
 | Arrows, Tab, PgUp/PgDn, Home/End | Move. Left and right step through the note, instrument and fine-pitch fields |
 | Digits | In the instrument field, hex; in the fine field, decimal (`-` makes it negative) |
 | Delete or Backspace | Clear the field |
@@ -31,11 +31,13 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | Ctrl-R | Import notes from a MIDI file |
 
 F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
-file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. F3 holds the song settings: tick
+file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
+one, `f` imports a WAV file and Delete or Backspace deletes, after asking. F3 holds the song settings: tick
 length, speed, master volume, the filter, and each channel's volume, pan, filter routing, portamento and modulation.
 
-Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-Q quits. With unsaved changes, Ctrl-O and Ctrl-Q ask
-first: press `y` to go ahead. An imported sample is saved relative to the song when it is in the song's directory or below, and as an
+Ctrl-N starts a new song, Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-Q quits. With
+unsaved changes, Ctrl-N, Ctrl-O, Ctrl-R and Ctrl-Q ask first: press `y` to go ahead. Deleting an instrument always asks,
+as there is no undo. An imported sample is saved relative to the song when it is in the song's directory or below, and as an
 absolute path otherwise.
 
 Space, F5 and F6 play with ERENCE's own sequencer: it writes each row's notes to the voices as the row comes round, so
@@ -55,7 +57,7 @@ it does not compile. It is then played through the chip's sequencers, and says s
 
 ## Choosing files
 
-Ctrl-O (open), Ctrl-R (import MIDI) and `i` on the instruments tab (import WAV) list the files of the right kind, starting
+Ctrl-O (open), Ctrl-R (import MIDI) and `f` on the instruments tab (import WAV) list the files of the right kind, starting
 where the last one was chosen. Enter opens a directory or chooses a file, Left goes up, and `.` shows hidden files. To
 type or paste a path, press `/` for one from the root or Tab for one that starts in the directory shown.
 
