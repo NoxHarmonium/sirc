@@ -4,7 +4,7 @@ IFS=$'\n\t'
 
 # Runs each example twice, once with every device polled on every clock (SIRC_FORCE_EAGER) and once
 # normally, and compares the per-clock bus traces. They must be identical: lazy polling is only an
-# optimisation. See sirc-vm/design/lazy-synchronisation.md.
+# optimisation. See sirc-vm/ARCHITECTURE.md, Lazy synchronisation.
 #
 # An example's `make run` can start the VM more than once (one per hardware configuration, say).
 # Each start writes its own numbered trace, and the traces are compared in pairs.

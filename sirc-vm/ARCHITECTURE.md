@@ -1,7 +1,7 @@
 # sirc-vm architecture
 
-How the simulator is built today, and where it is going. "Today" statements were checked against the code at the
-time of writing (December 2026, `main` at the merge of PR 534). "Direction" statements come from the roadmap epics
+How the simulator is built today, and where it is going. "Today" statements were written against the code of
+December 2026. "Direction" statements come from the roadmap epics
 (E0 to E13 in the GitHub Project) and may change; check them before relying on them.
 
 ## Crates
@@ -17,8 +17,10 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
 | `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
+| `frontend-web` | cdylib | The console as a web page: a few exported functions, and the page that calls them |
+| `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
 | `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
-| `device-video` | lib | The current video device (SIRCADA precursor). Hands each frame to a `Frontend`. Lazy |
+| `device-video` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
 | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
 | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
@@ -28,8 +30,7 @@ Dependency direction: `peripheral-bus` knows nothing about the CPU. `peripheral-
 Devices depend on the bus only. `sirc-vm` depends on everything. `toolchain` depends on `peripheral-cpu`
 (for instruction encodings) and `sirc-vm`.
 
-Direction: new crates for the audio device (`device-audio`), `sirc-umf` and `erence` (from the
-`claude/sircas-sfx-players` branch), and a window-free core crate that builds for wasm32.
+Direction: a window-free, thread-free core crate (issue 641).
 
 ## The simulation model
 
@@ -46,8 +47,8 @@ The whole machine advances by calling `BusPeripheral::poll_all(assertions)` once
    it is ready, and that is a wait state, not a fault. BPER also counts as activation. Keep this in mind when
    changing the wait-state or address-decoding code (E2).
 
-`sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all`, paced to the video device's vsync rate by
-`utils/frame_reporter.rs`.
+`sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all` and does not keep time: a frontend that shows
+frames to a clock holds each one back until it is due.
 
 ### `BusAssertions`
 
@@ -88,6 +89,36 @@ big endian, and `read_raw_bytes` and `write_raw_bytes` convert between host byte
 
 Constructors are free functions returning the concrete type: `new_ram_device_standard()`, `new_video_device(..)`.
 
+### Lazy synchronisation
+
+A poll is one CLKI cycle, and most devices have nothing to do on most of them. So the bus polls a device only when the
+CPU addresses it with the strobe up, when the device's next event is due, and when the devices are reset (RSTO). Before
+it does, it brings the device up to date. On a clock where nothing can act, the bus does not visit the devices at all.
+The CPU is polled on every clock. A device says what it needs through `Device`:
+
+| Method | Meaning |
+| --- | --- |
+| `next_event_cycle(now)` | The next cycle at which to be polled though not addressed, or `None`. The default, `Some(now + 1)`, is every clock, so a new device is right before it is fast |
+| `catch_up_to(now)` | Only time has passed since the last poll: do that work |
+| `held_outputs()` | Levels held until the next event (an interrupt line), which the bus ORs in on the clocks it skips. They must be what `poll` returns |
+| `mapped_at(now)` | The cycle the device was put on the bus, for one that counts cycles |
+
+- **The promise.** A device that does not ask for every clock promises that, while it is not addressed and not at an
+  event, nothing on the bus but RSTO can change its state. A device that watches the bus asks for every clock, and pays
+  for it alone.
+- **Events.** A device that will raise an interrupt at a known cycle returns that cycle. Waking too early is harmless;
+  too late is a bug.
+- **Determinism.** A device's state is a function of the cycle count and the accesses made to it. Nothing in the chips
+  reads the host's clock. Host input arrives through the frontend once a frame.
+- **Host access.** The debugger and the file loaders bring a segment up to date before reading or writing it
+  (`catch_up_all` when stopped), and a host write asks the device for its next event again.
+- **Equivalence.** The bus can be told to poll everything on every clock (`set_force_eager`). Each device has tests
+  that compare the two, and `examples/check-lazy-equivalence.sh` compares whole bus traces of the examples. It is slow,
+  so it runs after a merge to `main` and by hand.
+
+Ideas not built: running the CPU ahead over plain memory (issue 801) and generating pictures and sound on other threads
+(issue 802). Measurements are in `sirc-vm/benches/performance-notes.md`.
+
 ### The bus and address decoding
 
 `map_region(label, region, writable, device)` maps a device the way the hardware decoder does: A23 to A21 select one of eight
@@ -95,8 +126,7 @@ regions, the device sees only A0 to A15, so its segment repeats through the regi
 it by table lookup. The window is the device's own `address_mask()` (16 bits unless it overrides it), so the host and the guest cannot
 disagree about what repeats: a cartridge is wired to every address line, so its mask makes it fill region 2 and not repeat.
 A device sees `address & address_mask()`. `map_segment(label, address, size, writable, device)` maps an arbitrary range and is still a linear
-scan (`get_segment_for_address`, issue 93); the two cannot overlap. The VM still maps its devices with `map_segment` until
-the map moves (E2.7, E2.10). A write to a read-only segment raises BPER. `run_vm` setup is in
+scan (`get_segment_for_address`, issue 93); the two cannot overlap. A write to a read-only segment raises BPER. `run_vm` setup is in
 `sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and
 `--dump-segment` to put a file into a RAM segment before the first clock and to write one out at the end.
 
@@ -108,8 +138,8 @@ machine's configuration. A device that has state of its own drops it when it see
 
 The VM builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
 region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
-region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, the old video device at the start of
-region 3, SIRCULAR's registers in region 5, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
+region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, SIRCADA at the start of
+region 3, SIRCAS in region 4, SIRCULAR's registers in region 5, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the
 ROM region). `--dev-devices` adds the simulator's debug device, and `--segment` adds extra RAM, in
 region 7 only. A machine with neither a ROM nor a cartridge is refused, since nothing would answer the reset vector.
 The examples boot from `examples/common/boot.sasm` and `rom.sasm` (see `examples/common/README.md`).
@@ -136,14 +166,13 @@ interrupt, or an aborted vector fetch.
   recorded in `FaultMetadataRegister`.
 - Hardware behaviour is documented in the code with the chapter of the manual that specifies it. Follow that.
 
-### Video (current)
+### Video
 
 `device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
 frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-window` crate's `WindowFrontend` is the window for
-`--enable-video`). `tile_data.rs` and `types.rs` define
-formats with `modular-bitfield`. Tests use `insta` snapshots with PNGs. It follows the older design and does not
-match the SIRCADA manual (see the manual's `STATUS.md`). Reference code for sprites and isometric mode exists on
-the branch `claude/video-chip-reference-impl`.
+`--enable-video`). `fetch.rs`, `sprite.rs` and `iso.rs` are the parts of the picture, and `types.rs` defines formats
+with `modular-bitfield`. Tests use `insta` snapshots with PNGs. What it does not yet match in the SIRCADA manual is
+listed in the manual's `STATUS.md`.
 
 ### Toolchain
 
@@ -151,6 +180,15 @@ the branch `claude/video-chip-reference-impl`.
 (object file and linker), `printers/` (token to text, also used by `libsirc`), `utils/` (error formatting with source
 spans). Binaries are `assembler` and `linker`. Programs are `.sasm` files, assembled to `.o`, linked to `.bin` with a
 segment offset.
+
+### The host side
+
+The chips see only the `Frontend` and `AudioSink` traits in the `frontend` crate, which has no dependencies. The desktop
+window is `winit` (window and keyboard), `pixels` (scaling), `cpal` (sound) and `gilrs` (gamepads). A game framework was
+not used because each owns the main loop, and the simulator has to own its clock. These stay out of the core crates, so
+that the core builds for a browser. `pixels` tends to lag behind `wgpu`; if it falls too far, drawing to a `wgpu`
+surface directly is a small change behind the same trait. The web page does not use them: it reads the picture and sound
+out of the module's memory and draws and plays them itself.
 
 ### Debugger
 
@@ -171,18 +209,7 @@ and the DAP thread share state through channels and a mutex.
 
 ## Where it is going
 
-The roadmap is in the GitHub Project "SIRCLE simulator roadmap". Design-relevant intentions:
-
-1. **Lazy synchronisation (E3, issue 527).** Done. A device is polled when the CPU accesses it, at its next scheduled
-   event (`next_event_cycle`) and on reset, and is brought up to date first (`catch_up_to`). One that says nothing is
-   polled on every clock. New devices should keep their state as a function of the cycle count, so that they can ask for
-   fewer. The design is in [design/lazy-synchronisation.md](design/lazy-synchronisation.md).
-2. **Clock model (E2).** The master clock, CLKI (= master / 2) and the NTSC and PAL rates are in `peripheral-bus/src/clock.rs`
-   (`Region`, selected with `--region`), and devices take their timing from it. The CPU already steps one phase per CLKI cycle (an ordinary instruction is six cycles, more with
-   wait states), so there is no divider to add. Still to come: the real address map and devices (E2.3 onward).
-3. **A frontend abstraction (E4).** Window, scaling, input, audio and frame pacing behind a `Frontend` trait
-   (winit, pixels, cpal and gilrs), with a headless implementation for tests. The trait and the headless frontend exist (E4.2); frame pacing is a `FramePacer` the frontends use, and the desktop window (winit and pixels) is
-   `frontend-window` (E4.3). The window also plays sound (cpal) and reads the keyboard and gamepads (gilrs) as the controllers.
-4. **New devices:** SIRCADA (E4), SIRCAS (E5), SIRCULAR with serial and controller ports (E7, E8).
-5. **WebAssembly (E12).** Keep the core free of threads, windows and files. The CPU, bus and video crates already
-   compile for `wasm32-unknown-unknown`. `spin_sleep` is gone: a frontend that shows frames to a clock holds each one back with `frontend::pacing::FramePacer`, and the run loop does not keep time.
+The roadmap is in the GitHub Project "SIRCLE simulator roadmap". The CPU, bus and video crates, the devices and the
+`sirc_vm` library build for `wasm32-unknown-unknown`, and CI checks that they still do (E12). Keep the core free of
+threads, windows and files. Frame pacing is the frontend's job (`frontend::pacing::FramePacer`): the run loop does not
+keep time.

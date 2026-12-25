@@ -8,7 +8,7 @@
 //! The serial channels are in `serial`, what the host can connect to them is in `host`, and the
 //! controller ports are in `ports`.
 //!
-//! The device is lazy (`sirc-vm/design/lazy-synchronisation.md`): it is polled while it is
+//! The device is lazy (`sirc-vm/ARCHITECTURE.md`, Lazy synchronisation): it is polled while it is
 //! addressed, and on the cycles where a character finishes crossing a serial line or the far end of
 //! one is to be asked for the next. `IRQ2` is held while a condition that a channel's mask enables
 //! holds (Interrupts).

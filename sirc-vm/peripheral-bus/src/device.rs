@@ -94,7 +94,7 @@ impl From<InterruptLine> for u8 {
 /// One call to `BusPeripheral::poll_all` is one CLKI cycle. Timestamps are always absolute,
 /// never deltas, so a device can store "the cycle at which something happens". The distance
 /// between two cycles is a plain `u64`, which keeps the two from being mixed up.
-/// See `sirc-vm/design/lazy-synchronisation.md`.
+/// See `sirc-vm/ARCHITECTURE.md`, Lazy synchronisation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Cycle(pub u64);
 
