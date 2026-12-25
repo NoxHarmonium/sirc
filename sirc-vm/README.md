@@ -19,7 +19,8 @@ Duplicate or unknown units are errors. Model-number aliases are not defined yet.
 The maths chip implements user-callable MULU/MULS/DIVU/DIVS with iterative
 word operations, not native host multiplication/division. Ordinary calls take
 48 cycles; early division errors take 12, excluding instruction-fetch waits.
-See the [reference datapath and exact cycle schedule](peripheral-cpu/MATHS.md).
+The datapath and exact cycle schedule are in the
+[SIRC-1 reference manual](../docs/SIRC-1-reference-manual.pdf), section 16.8.2.
 The [square-root example](../examples/maths-square-root/README.md) runs the same
 protected-mode program using hardware or a missing-chip software emulator.
 

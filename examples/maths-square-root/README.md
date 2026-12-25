@@ -57,6 +57,7 @@ shows an alternative trampoline and return-gate structure.
 Hardware and software fixtures intentionally differ in r7 and exception links.
 The emulation path records its last rejected command and adjusted retry PC/SR
 in LR7/LR6. Both must agree on arithmetic outputs, root, iteration count and
-success marker. The hardware uses the [reference iterative datapath](../../sirc-vm/peripheral-cpu/MATHS.md),
+success marker. The hardware uses the reference iterative datapath of the
+[SIRC-1 reference manual](../../docs/SIRC-1-reference-manual.pdf), section 16.8.2,
 with exact clock tests; software emulation takes the cycles of its actual
 instruction stream, rather than pretending to have hardware latency.
