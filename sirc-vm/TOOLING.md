@@ -64,6 +64,19 @@ Working memory is always mapped. A cycle to a region with nothing in it signals 
 `--force-eager`, `--trace-dir`, `--trace-full` and `--preload-stdin` are for comparing runs; see
 [ARCHITECTURE.md](ARCHITECTURE.md) and `examples/check-lazy-equivalence.sh`.
 
+## In a browser
+
+`frontend-web` is the console as a web page: picture, sound, the keyboard and gamepads. It needs the
+`wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and Python to serve it.
+
+```bash
+make -C frontend-web serve ROM=path/to/rom.bin CARTRIDGE=path/to/cartridge.bin
+```
+
+Then open <http://localhost:8000>. Without `ROM` and `CARTRIDGE` the page asks for the files. The keys
+and gamepad buttons are those of the window (see [Controllers](#controllers)). A gamepad the browser
+does not know the layout of may have its buttons in other places. It serves this computer only.
+
 ## Serial channels
 
 SIRCULAR's channels A and B can each be connected to one of these. Channel B has its line only while the
