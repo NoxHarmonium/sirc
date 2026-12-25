@@ -2,6 +2,7 @@
 name = "frontend_window"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 description = "A desktop window for the simulator's frontend: winit for the window, pixels to scale the picture"
 
 [dependencies]

@@ -20,6 +20,11 @@ members = [
     "erence",
 ]
 
+[workspace.package]
+# The oldest Rust that builds every crate, so an older one stops with a message that says so. Each
+# crate takes it with `rust-version.workspace = true`.
+rust-version = "1.101"
+
 [profile.release]
 lto = true
 # One codegen unit lets the compiler inline across the whole of each crate. It is about 10% faster
