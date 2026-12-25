@@ -8,6 +8,7 @@ use super::{Field, Tab};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GlobalAction {
     Quit,
+    NewSong,
     Save,
     Open,
     ImportMidi,
@@ -156,6 +157,7 @@ pub(super) fn global_action(key: KeyEvent) -> Option<GlobalAction> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     Some(match key.code {
         KeyCode::Char('q') if ctrl => A::Quit,
+        KeyCode::Char('n') if ctrl => A::NewSong,
         KeyCode::Char('s') if ctrl => A::Save,
         KeyCode::Char('o') if ctrl => A::Open,
         KeyCode::Char('r') if ctrl => A::ImportMidi,

@@ -194,7 +194,7 @@ fn deleting_an_instrument_renumbers_notes() {
     };
     a.tab = Tab::Instruments;
     a.inst_sel = 1;
-    type_keys(&mut a, "x");
+    type_keys(&mut a, "xy");
     assert_eq!(a.song.instruments.len(), 2);
     assert_eq!(a.song.rows[0][0].inst, Some(1));
     assert_eq!(a.song.rows[1][0].inst, None);
@@ -851,4 +851,43 @@ fn saving_asks_for_the_write_without_doing_it() {
     type_keys(&mut a, "z");
     assert_eq!(a.update(ctrl('s')), Some(Effect::Save(path.clone())));
     assert!(a.dirty && !path.exists());
+}
+
+#[test]
+fn deleting_an_instrument_needs_a_yes() {
+    let mut a = app();
+    a.tab = Tab::Instruments;
+    let before = a.song.instruments.len();
+    type_keys(&mut a, "x");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(a.status_err && a.status.contains("press y"), "{}", a.status);
+    // Any other key takes the question back, including the one that asked it.
+    type_keys(&mut a, "xy");
+    assert_eq!(a.song.instruments.len(), before);
+    assert!(!a.dirty);
+    a.handle_key(key(KeyCode::Delete));
+    type_keys(&mut a, "y");
+    assert_eq!(a.song.instruments.len(), before - 1);
+}
+
+#[test]
+fn control_n_starts_a_new_song_and_asks_first_if_there_are_changes() {
+    let path = empty_dir("new-song").join("old.erence");
+    let mut a = App::new(Song::default(), Some(path), Box::new(NullAudio::default()));
+    type_keys(&mut a, "z");
+    a.handle_key(ctrl('n'));
+    assert!(a.path.is_some() && a.dirty, "asked, not done");
+    type_keys(&mut a, "n");
+    assert!(a.path.is_some(), "refused");
+
+    a.handle_key(ctrl('n'));
+    type_keys(&mut a, "y");
+    assert!(a.path.is_none() && !a.dirty);
+    assert_eq!(a.song.rows[0][0].note, NoteCell::None);
+    assert_eq!((a.cur_row, a.cur_ch), (0, 0));
+
+    // With nothing to lose it does not ask.
+    a.cur_row = 3;
+    a.handle_key(ctrl('n'));
+    assert_eq!(a.cur_row, 0);
 }

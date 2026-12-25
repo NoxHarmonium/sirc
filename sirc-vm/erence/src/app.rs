@@ -98,6 +98,16 @@ pub enum Dialog {
     Midi(MidiPick),
 }
 
+/// Something that loses work, waiting for `y`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    Quit,
+    NewSong,
+    Open,
+    ImportMidi,
+    DeleteInstrument,
+}
+
 pub struct App {
     pub song: Song,
     pub path: Option<PathBuf>,
@@ -122,8 +132,8 @@ pub struct App {
     pub status: String,
     pub status_err: bool,
     pub quit: bool,
-    /// The Ctrl key that is waiting for `y`, because it would discard unsaved changes.
-    armed: Option<char>,
+    /// What has been asked for and is waiting for `y`.
+    armed: Option<Confirm>,
     audio: Box<dyn Audio>,
     play: Option<Playing>,
     pub checker: Checker,
@@ -229,17 +239,12 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // The answer is a different key from the question, so a held key cannot give it. Another
         // Ctrl key takes the question back and does what it always does.
-        if let Some(action) = self.armed.take() {
+        if let Some(confirm) = self.armed.take() {
             if !ctrl {
-                if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
-                    self.info("Cancelled");
-                } else if action == 'q' {
-                    self.quit = true;
-                } else if action == 'r' {
-                    return Some(Effect::Browse(PromptKind::ImportMidi));
-                } else {
-                    return Some(Effect::Browse(PromptKind::Open));
+                if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                    return self.confirmed(confirm);
                 }
+                self.info("Cancelled");
                 return None;
             }
         }
@@ -256,15 +261,53 @@ impl App {
         }
     }
 
+    fn confirmed(&mut self, confirm: Confirm) -> Option<Effect> {
+        match confirm {
+            Confirm::Quit => self.quit = true,
+            Confirm::NewSong => return Some(self.new_song()),
+            Confirm::Open => return Some(Effect::Browse(PromptKind::Open)),
+            Confirm::ImportMidi => return Some(Effect::Browse(PromptKind::ImportMidi)),
+            Confirm::DeleteInstrument => self.delete_instrument(),
+        }
+        None
+    }
+
+    /// Starts again with an empty song that has no file yet.
+    fn new_song(&mut self) -> Effect {
+        self.song = Song::default();
+        self.path = None;
+        self.dirty = false;
+        self.field = Field::Note;
+        self.cur_row = 0;
+        self.cur_ch = 0;
+        self.cur_inst = 0;
+        self.inst_sel = 0;
+        self.inst_field = 0;
+        self.song_field = 0;
+        self.mute = [false; CHANNELS];
+        self.solo = None;
+        self.moved.clear();
+        self.info("New song");
+        Effect::Stop
+    }
+
     fn apply_global(&mut self, action: GlobalAction) -> Option<Effect> {
         use GlobalAction as A;
         match action {
             A::Quit => {
                 if self.dirty {
-                    self.armed = Some('q');
+                    self.armed = Some(Confirm::Quit);
                     self.fail("Unsaved changes: press y to quit without saving");
                 } else {
                     self.quit = true;
+                }
+            }
+            A::NewSong => {
+                if self.dirty {
+                    self.armed = Some(Confirm::NewSong);
+                    self.fail("Unsaved changes: press y to discard them and start a new song");
+                } else {
+                    return Some(self.new_song());
                 }
             }
             A::Save => {
@@ -279,7 +322,7 @@ impl App {
             }
             A::Open => {
                 if self.dirty {
-                    self.armed = Some('o');
+                    self.armed = Some(Confirm::Open);
                     self.fail("Unsaved changes: press y to discard them and open another song");
                 } else {
                     return Some(Effect::Browse(PromptKind::Open));
@@ -287,7 +330,7 @@ impl App {
             }
             A::ImportMidi => {
                 if self.dirty {
-                    self.armed = Some('r');
+                    self.armed = Some(Confirm::ImportMidi);
                     self.fail("Unsaved changes: press y to import a MIDI file over the pattern");
                 } else {
                     return Some(Effect::Browse(PromptKind::ImportMidi));
