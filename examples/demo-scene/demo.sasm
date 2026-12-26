@@ -378,6 +378,7 @@ BRSR    @lib_fill
 BRSR    @lib_video_init         ; Picture off, vertical sync interrupt on
 BRSR    @lib_sound_init
 BRSR    @stress_init
+BRSR    @ambient_init
 BRSR    @demo_init
 
 ; Show the picture
@@ -417,7 +418,8 @@ BRAN    @lib_exit
 
 ;;;;;;; The demo
 ;
-; Two scenes on an isometric height map, taking turns every ten seconds (A skips on, Start quits):
+; Seven scenes taking turns every ten seconds or so (A skips on, Start quits). See README.md for
+; what each tests. The first three are on an isometric height map:
 ;   - towers: the map ripples, and one tower at a time rises from it in a random place
 ;   - swarm: a ball of spheres wanders about over the map at dusk, with clouds drifting through it
 ;   - shadows: the same with half the spheres, and the other sprites are their shadows on the ground
@@ -761,6 +763,7 @@ STOR    (a), r1
 BRSR    @demo_time_scene
 BRSR    @demo_prepare_title
 :demo_scene_run
+BRSR    @ambient_frame          ; The sea and the rain
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
