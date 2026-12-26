@@ -1,0 +1,97 @@
+use super::super::shared::AsmResult;
+use crate::parsers::instruction::{parse_instruction_operands0, parse_instruction_tag};
+use crate::types::instruction::InstructionToken;
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ImmediateInstructionData, Instruction, InstructionData,
+};
+use device_cpu::registers::AddressRegisterName;
+use nom::branch::alt;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
+
+///
+/// Parses operandless meta-instructions.
+///
+/// ```
+/// use toolchain::parsers::opcodes::meta::meta;
+/// use toolchain::types::instruction::InstructionToken;
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData};
+/// use nom_supreme::error::ErrorTree;
+/// use nom_supreme::final_parser::{final_parser, Location};
+///
+/// let parsed_instruction = match final_parser::<&str, InstructionToken, ErrorTree<&str>, ErrorTree<Location>>(meta)("RETS|==") {
+///   Ok(tokens) => tokens,
+///   Err(error) => panic!("Error parsing instruction:\n{}", error),
+/// };
+/// let (op_code, condition_flag) = match parsed_instruction.instruction {
+///     InstructionData::Immediate(inner) => (inner.op_code, inner.condition_flag),
+///     _ => panic!("Incorrect instruction was parsed")
+/// };
+///
+/// assert_eq!(op_code, Instruction::LoadEffectiveAddressFromIndirectImmediate);
+/// assert_eq!(condition_flag, ConditionFlags::Equal);
+/// ```
+pub fn meta(i: &str) -> AsmResult<InstructionToken> {
+    let input_length = i.len();
+    let mut instructions = alt((parse_instruction_tag("RETS"), parse_instruction_tag("NOOP")));
+
+    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+        instructions(i)?;
+    if status_register_update_source.is_some() {
+        let error_string =
+            format!("The [{tag}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
+        return Err(nom::Err::Failure(ErrorTree::from_external_error(
+            i,
+            ErrorKind::Fail,
+            error_string.as_str(),
+        )));
+    }
+    let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
+
+    match (tag.as_str(), operands.as_slice()) {
+        // Returning from a subroutine is just loading the link register into the PC again
+        // TODO: Double check that RETS instruction doesn't have security flaw
+        // category=Hardware
+        // Double check this doesn't provide a way for code running in non system mode to change the program segment (ph)
+        ("RETS", []) => Ok((
+            i,
+            InstructionToken {
+                input_length,
+                instruction: InstructionData::Immediate(ImmediateInstructionData {
+                    op_code: Instruction::LoadEffectiveAddressFromIndirectImmediate,
+                    register: AddressRegisterName::ProgramCounter.to_register_index(),
+                    value: 0x0,
+                    condition_flag,
+                    additional_flags: AddressRegisterName::LinkRegister.to_register_index(),
+                }),
+                ..Default::default()
+            },
+        )),
+        // Pseudo instruction - add zero to register 1 which does nothing
+        // I guess any instruction with condition flag set to "NEVER" would also work
+        ("NOOP", []) => Ok((
+            i,
+            InstructionToken {
+                input_length,
+                instruction: InstructionData::Immediate(ImmediateInstructionData {
+                    op_code: Instruction::AddImmediate,
+                    register: 0x0,
+                    value: 0x0,
+                    additional_flags: 0x0, // No status register update
+                    condition_flag,
+                }),
+                ..Default::default()
+            },
+        )),
+
+        (tag, _modes) => {
+            let error_string =
+                format!("The [{tag}] does not support any addressing modes (e.g. NOOP or RETE)");
+            Err(nom::Err::Failure(ErrorTree::from_external_error(
+                i_after_instruction,
+                ErrorKind::Fail,
+                error_string.as_str(),
+            )))
+        }
+    }
+}

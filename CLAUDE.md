@@ -19,7 +19,7 @@ Directories:
 
 | Path | Contents |
 | --- | --- |
-| `sirc-vm/` | Rust workspace: CPU, bus, devices, assembler and linker, VM binary, debug adapter, C API |
+| `sirc-vm/` | Rust workspace, grouped by role: `apps/`, `frontends/`, `devices/`, `libs/`, `clibs/` (see ARCHITECTURE.md) |
 | `sirc-tiledit/` | C++/Qt/meson tile editor. Uses `libsirc` from the Rust workspace |
 | `vscode-sirc/` | VS Code extension: syntax highlighting and a debug adapter client |
 | `examples/` | Assembly programs with a Makefile each. `make check` runs them and compares the output |

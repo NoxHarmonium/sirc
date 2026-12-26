@@ -3,21 +3,23 @@
 resolver = "2"
 
 members = [
-    "libsirc",
-    "toolchain",
-    "sirc-vm",
-    "peripheral-bus",
-    "peripheral-cpu",
-    "device-debug",
-    "device-audio",
-    "device-ram",
-    "device-sircular",
-    "sirc-umf",
-    "device-video",
-    "frontend",
-    "frontend-window",
-    "frontend-web",
-    "erence",
+    "apps/erence",
+    "apps/sirc-vm",
+    "apps/toolchain",
+    "frontends/frontend-desktop",
+    "frontends/frontend-web",
+    "devices/bus",
+    "devices/generic/device-cpu",
+    "devices/generic/device-debug",
+    "devices/generic/device-ram",
+    "devices/sircle/device-sircada",
+    "devices/sircle/device-sircas",
+    "devices/sircle/device-sircular",
+    "libs/frontend-base",
+    "libs/sirc-debug-info",
+    "libs/sirc-umf",
+    "libs/sircle-machine",
+    "clibs/libsirc",
 ]
 
 [workspace.package]

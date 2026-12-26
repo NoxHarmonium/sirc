@@ -1,0 +1,15 @@
+[package]
+name = "frontend_desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "A desktop window for the simulator's frontend: winit for the window, pixels to scale the picture"
+
+[dependencies]
+frontend_base = { path = "../../libs/frontend-base" }
+winit = "0.30"
+pixels = "0.17"
+pollster = "1.0"
+log = "0.4.21"
+cpal = "0.18.2"
+gilrs = "0.11.2"

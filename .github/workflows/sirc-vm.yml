@@ -45,8 +45,8 @@ jobs:
       - name: Check the simulator builds for WebAssembly
         run: >-
           cargo check --target wasm32-unknown-unknown --no-default-features
-          -p peripheral_bus -p peripheral_cpu -p device_ram -p device_debug -p device_sircular
-          -p device_video -p device_audio -p frontend -p sirc_vm -p frontend_web
+          -p peripheral_bus -p device_cpu -p device_ram -p device_debug -p device_sircular
+          -p device_sircada -p device_sircas -p frontend_base -p sircle_machine -p frontend_web
 
   test:
     name: sirc-vm - Run Tests (nightly)

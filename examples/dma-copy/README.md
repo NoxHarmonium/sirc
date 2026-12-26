@@ -25,7 +25,7 @@ and return with `RETE`. A partly completed hardware DMA fault would need a
 separate recovery policy and cannot safely use this handler.
 
 DMAR/DMAW burst details are covered by the CPU regressions in
-`sirc-vm/peripheral-cpu/tests/exceptions/dma/`: all three address pairs, both
+`sirc-vm/devices/generic/device-cpu/tests/exceptions/dma/`: all three address pairs, both
 directions, zero/short/full bursts, COPI/COPR timing, held requests, partial
 bus faults and segment overflow. This example concentrates on running the same
 DMAT program with different hardware configurations.
