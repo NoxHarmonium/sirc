@@ -46,7 +46,7 @@ jobs:
         run: >-
           cargo check --target wasm32-unknown-unknown --no-default-features
           -p peripheral_bus -p peripheral_cpu -p device_ram -p device_debug -p device_sircular
-          -p device_video -p device_audio -p frontend -p sirc_vm -p frontend_web
+          -p device_video -p device_audio -p frontend -p sircle_machine -p frontend_web
 
   test:
     name: sirc-vm - Run Tests (nightly)
