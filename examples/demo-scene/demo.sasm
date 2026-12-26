@@ -266,8 +266,8 @@
 .EQU $TOWER_HEIGHT              #0x0306      ; and the height of its walls
 .EQU $NEW_TOP                   #0x0307      ; The same for the next frame
 .EQU $NEW_HEIGHT                #0x0308
-.EQU $NEW_X                     #0x0309      ; Screen column of the tower's middle
-.EQU $NEW_COLOUR                #0x030A      ; 0 to 7
+.EQU $NEW_X                     #0x0309      ; The tower's middle, across the ground's plane
+.EQU $NEW_COLOUR                #0x030A      ; The height of the cell it stands on, less 1: 0 to 14
 .EQU $NEW_BOTTOM                #0x030B
 .EQU $CELL_X                    #0x0310      ; Scratch for the noise
 .EQU $CELL_Y                    #0x0311
@@ -283,6 +283,8 @@
 .EQU $LATTICE_FINE              #0x0380
 .EQU $TILE_BUFFER               #0x0400      ; 64 words
 .EQU $WAVE_TABLE                #0x0500      ; 256 values of B2PAL along a sine wave
+.EQU $TERRAIN_COPY              #0x6000      ; The ground's 32x32 map again: video memory is
+                                              ; only readable while the screen is blank
 
 ; Start ends the program, but not before this frame: `make check` holds Start from the beginning
 .EQU $EARLIEST_EXIT             #30
@@ -420,7 +422,8 @@ BRAN    @lib_exit
 ;
 ; Seven scenes taking turns every ten seconds or so (A skips on, Start quits). See README.md for
 ; what each tests. The first three are on an isometric height map:
-;   - towers: the map ripples, and one tower at a time rises from it in a random place
+;   - towers: the map ripples, and one tower at a time rises from one of its cells, moves with it
+;     and takes that cell's colour
 ;   - swarm: a ball of spheres wanders about over the map at dusk, with clouds drifting through it
 ;   - shadows: the same with half the spheres, and the other sprites are their shadows on the ground
 ;   - sunrise: in Mode 3, the sun comes up over a sea and beach (sunrise.sasm)
@@ -536,6 +539,9 @@ MOVI    al, $NEW_COLOUR
 LOAD    r4, (a)
 MOVI    al, $LIB_FRAMES
 LOAD    r5, (a)
+MOVR    r1, r5
+SHFT[N] r1, LSR #1              ; The ground's scroll
+SUBR    r3, r1                  ; The tower's column on the screen
 
 ; The wave moves two steps a frame
 MOVR    r1, r5
@@ -554,13 +560,31 @@ LOAD    r1, (r1, a)
 MOVI    al, $NEXT_PAL
 STOR    (a), r1
 
-; The tower's colours: two words for each of the 8
-SHFT[N] r4, LSL #1
-MOVI    ah, @demo_tower_colours.u
-MOVI    al, @demo_tower_colours.l
-LOAD    r1, (r4, a)
-ADDI    r4, #1
-LOAD    r2, (r4, a)
+; The tower's colours: the light face is the shade its cell has on the cell's middle line, ripple
+; and all, and the dark face three shades down
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NEW_BOTTOM
+LOAD    r1, (a)
+SUBI    r1, #7                  ; The middle line
+SHFT[N] r1, LSL #2
+MOVI    al, $WAVE
+LOAD    r2, (a)
+ADDR    r1, r2
+ANDI    r1, #0x00FF             ; As the line interrupt works it out
+MOVI    al, $WAVE_TABLE
+LOAD    r1, (r1, a)
+SHFT[N] r1, LSR #8              ; The palette offset, 15 to 22
+SUBI    r1, #15
+ADDR    r4, r1                  ; Which shade of demo_gradient
+MOVR    r1, r4
+SUBI    r1, #3
+CMPI    r1, #0
+MOVI|<< r1, #0                  ; Stop at the first shade
+MOVI    ah, @demo_gradient.u
+MOVI    al, @demo_gradient.l
+LOAD    r2, (r4, a)             ; Light
+ADDR    al, r1
+LOAD    r1, (a)                 ; Dark
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, #0x6041
 STOR    (a), r1
@@ -829,7 +853,18 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $LIB_FRAMES
 LOAD    r1, (a)
 ANDI    r1, #0x007F
-BRAN|!= @demo_tower_same
+BRAN|== @demo_tower_new
+; One left over from before another scene is nowhere near the screen
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+SHFT[N] r1, LSR #1
+MOVI    al, $NEW_X
+LOAD    r2, (a)
+SUBR    r2, r1
+SUBI    r2, #16
+CMPI    r2, #240
+BRAN|CS @demo_tower_same
+:demo_tower_new
 BRSR    @demo_new_tower
 :demo_tower_same
 ; height = min(age, 127 - age, 24)
@@ -860,33 +895,53 @@ LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-; A random column (24 to 231), bottom line (80 to 207) and colour
+; A random cell of the ground, near enough the right of the screen to stay on it while it
+; scrolls 64 pixels. Cell (cu, cv) has its top pixel at (16d, 8s), where d = cu - cv and
+; s = cu + cv
 :demo_new_tower
 STOR -(s), lh
 STOR -(s), ll
 BRSR    @lib_random
 MOVR    r3, r1
-ANDI    r3, #0x00FF
-CMPI    r3, #24
-BRAN|<< @demo_x_low
-CMPI    r3, #232
-BRAN|<< @demo_x_done
-SUBI    r3, #48
-BRAN    @demo_x_done
-:demo_x_low
-ADDI    r3, #48
-:demo_x_done
+ANDI    r3, #0x007F
+ADDI    r3, #96                 ; Column 96 to 223
 SHFT[N] r1, LSR #8
-ANDI    r1, #0x007F
-ADDI    r1, #80
+ANDI    r1, #15
+ADDI    r1, #9                  ; s: its top line is 72 to 200
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r2, (a)
+SHFT[N] r2, LSR #1
+ADDR    r3, r2                  ; Across the plane
+ADDI    r3, #8
+SHFT[N] r3, LSR #4              ; d
+MOVR    r2, r1
+ADDR    r2, r3
+ANDI    r2, #1
+ADDR    r1, r2                  ; s and d are both even or both odd
+MOVR    r2, r1
+SHFT[N] r2, LSL #3
+ADDI    r2, #15
 MOVI    al, $NEW_BOTTOM
-STOR    (a), r1
+STOR    (a), r2
+MOVR    r2, r3
+SHFT[N] r2, LSL #4
 MOVI    al, $NEW_X
-STOR    (a), r3
-BRSR    @lib_random
-ANDI    r1, #7
+STOR    (a), r2
+MOVR    r2, r1
+ADDR    r2, r3
+SHFT[N] r2, LSR #1
+ANDI    r2, #31                 ; cu
+SUBR    r1, r3
+SHFT[N] r1, LSR #1
+ANDI    r1, #31                 ; cv
+SHFT[N] r1, LSL #5
+ADDR    r1, r2
+MOVI    al, $TERRAIN_COPY
+LOAD    r2, (r1, a)
+SUBI    r2, #1
 MOVI    al, $NEW_COLOUR
-STOR    (a), r1
+STOR    (a), r2
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -1072,6 +1127,13 @@ SHFT[N] r2, LSL #5
 MOVI    al, $CELL_X
 LOAD    r3, (a)
 ADDR    r2, r3
+MOVI    al, $MAP_KIND
+LOAD    r3, (a)
+CMPI    r3, #0
+BRAN|!= @demo_map_no_copy
+MOVI    al, $TERRAIN_COPY
+STOR    (r2, a), r1
+:demo_map_no_copy
 ADDR    r2, r4
 MOVI    ah, $VIDEO_SEGMENT
 MOVR    al, r2
@@ -2299,16 +2361,6 @@ RETS
 .DQ #0x5A4E5EB3
 .DQ #0x67176F5A
 .DQ #0x77BC7FFF
-; Dark face, light face
-:demo_tower_colours
-.DQ #0x50847D48
-.DQ #0x51807EC4
-.DQ #0x4A407FE8
-.DQ #0x12062B8C
-.DQ #0x02121BBF
-.DQ #0x11162A3F
-.DQ #0x3896615F
-.DQ #0x588E7D98
 ; Four sprite palettes, darkest first
 :demo_sphere_palettes
 .DQ #0x00001440
