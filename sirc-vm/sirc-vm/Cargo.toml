@@ -26,6 +26,7 @@ dap = "0.4.1-alpha1"
 thiserror = "2.0.0"
 serde = "1.0.200"
 sirc_debug_info = { path = "../libs/sirc-debug-info" }
+sircle_machine = { path = "../libs/sircle-machine" }
 line-col = "0.2.1"
 
 [dev-dependencies]

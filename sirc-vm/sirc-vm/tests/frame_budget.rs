@@ -23,7 +23,8 @@ use peripheral_cpu::{
     registers::{AddressRegisterName, RegisterName},
     CpuPeripheral,
 };
-use sirc_vm::{machine::Sircle, utils::cpu_from_bus::cpu_from_bus};
+use sirc_vm::utils::cpu_from_bus::cpu_from_bus;
+use sircle_machine::Sircle;
 
 /// A segment is 64K words and an instruction is two, so this is the longest program there is.
 const MAX_INSTRUCTIONS: u32 = 0x8000 - 2;

@@ -5,6 +5,16 @@
 //! region 2, the chips from region 3 to SIRCULAR in region 5, and, for the simulator only, extra
 //! devices in region 7.
 
+#![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+#![allow(
+    clippy::missing_errors_doc,
+    clippy::too_many_lines,
+    // Not stable yet - try again later
+    clippy::missing_const_for_fn,
+    clippy::missing_panics_doc
+)]
+#![deny(warnings)]
+
 use device_ram::{
     new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_words,
 };

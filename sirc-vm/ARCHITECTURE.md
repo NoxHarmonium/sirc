@@ -23,6 +23,7 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `device-video` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
 | `sirc-debug-info` | lib | The debug information written beside a linked image, shared by the linker and the debugger |
+| `sircle-machine` | lib | SIRCLE's wiring: which memory and chip is where on the bus |
 | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
 | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
 | `libsirc` | cdylib/staticlib | C API (via cargo-c) for `sirc-tiledit` to print assembly data |
@@ -137,7 +138,7 @@ mapped (and that device still answers in its own region), and the device of `rep
 devices on the bus (RSTO) sets it again. The bus knows only regions: what is in them, and which is which, is the
 machine's configuration. A device that has state of its own drops it when it sees `reset_devices_on_bus`.
 
-The VM builds the console's map from `sirc-vm/src/machine.rs`, the one place that says what is in which
+The VM builds the console's map from `libs/sircle-machine`, the one place that says what is in which
 region: working memory (128 KB RAM, 2 cycles) in region 0, the system ROM (`--rom`, 3 cycles, ignores writes) in
 region 1, the cartridge (`--cartridge`, 3 cycles, ignores writes) in region 2, SIRCADA at the start of
 region 3, SIRCAS in region 4, SIRCULAR's registers in region 5, a bus error in 6 and 7, and the boot overlay (cartridge, else ROM, answers in region 0 until a write to the

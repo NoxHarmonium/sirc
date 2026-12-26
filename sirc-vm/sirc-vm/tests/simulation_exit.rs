@@ -13,10 +13,8 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
 };
-use sirc_vm::{
-    machine::{Sircle, DEBUG_ADDRESS},
-    next_trace_path, run_vm_traced, TraceDetail, Vm,
-};
+use sirc_vm::{next_trace_path, run_vm_traced, TraceDetail, Vm};
+use sircle_machine::{Sircle, DEBUG_ADDRESS};
 
 #[test]
 fn protected_mode_store_reaches_debug_exit_through_the_bus() {

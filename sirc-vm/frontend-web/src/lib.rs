@@ -17,7 +17,7 @@ use frontend::pad::{PadButtons, SharedPad};
 use frontend::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
 use peripheral_bus::{clock::Region, device::BusAssertions, new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::new_cpu_peripheral;
-use sirc_vm::machine::Sircle;
+use sircle_machine::Sircle;
 
 /// What the console has made since the page last took it.
 #[derive(Debug, Default)]

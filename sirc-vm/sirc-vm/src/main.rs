@@ -50,8 +50,8 @@ use peripheral_cpu::{
     coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
     new_cpu_peripheral_with_config, CpuConfig,
 };
-use sirc_vm::machine::{ExtraRam, Sircle};
 use sirc_vm::utils::join::join_within;
+use sircle_machine::{ExtraRam, Sircle};
 
 #[cfg(feature = "video")]
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
@@ -339,6 +339,7 @@ fn main() {
             "frontend_window",
             "peripheral_bus",
             "peripheral_cpu",
+            "sircle_machine",
         ])
         .quiet(args.verbose.is_silent())
         .verbosity(args.verbose.log_level().unwrap_or(Level::Error))
@@ -642,7 +643,7 @@ fn open_tcp(
     Ok(Box::new(tcp))
 }
 
-/// SIRCLE's address map (see `sirc_vm::machine`), with what the command line asks for in it.
+/// SIRCLE's address map (see `sircle_machine`), with what the command line asks for in it.
 fn map_sircle(
     args: &Args,
     bus_peripheral: &mut BusPeripheral,

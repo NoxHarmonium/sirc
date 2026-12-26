@@ -16,7 +16,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
 };
-use sirc_vm::machine::{
+use sircle_machine::{
     ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, SIRCULAR_ADDRESS,
     VIDEO_ADDRESS,
 };
