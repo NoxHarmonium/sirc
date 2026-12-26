@@ -1,5 +1,5 @@
+use crate::colour::{ppu_colour_to_rgb, shade_colour};
 use crate::new_headless_video_device;
-use crate::shade_colour;
 use crate::sprite::{SpriteFirstWord, SpriteSecondWord};
 use crate::tile_data::{
     pack_tiles, DIGIT_TILES, PALETTE_1, PALETTE_2, TEST_PATTERNS, TEST_TILEMAP,
@@ -7,8 +7,8 @@ use crate::tile_data::{
 use crate::types::PpuPixel;
 use crate::types::{Backgrounds, PaletteRegister, PaletteSize, TileLine, TilemapEntry};
 use crate::{
-    new_video_device, ppu_colour_to_rgb, unpack_rgb, RenderStateMachine, VideoDevice,
-    HEIGHT_PIXELS, PALETTE_SIZE, WIDTH_PIXELS,
+    new_video_device, unpack_rgb, RenderStateMachine, VideoDevice, HEIGHT_PIXELS, PALETTE_SIZE,
+    WIDTH_PIXELS,
 };
 use frontend_base::{Frame, Frontend};
 use image::ImageFormat;

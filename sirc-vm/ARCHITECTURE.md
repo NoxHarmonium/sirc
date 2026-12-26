@@ -171,11 +171,13 @@ interrupt, or an aborted vector fetch.
 
 ### Video
 
-`devices/sircle/device-sircada/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
+`devices/sircle/device-sircada` models a tile-based picture unit that renders as the clock advances and hands each finished
 frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-desktop` crate's `WindowFrontend` is the window for
-`--enable-video`). `fetch.rs`, `sprite.rs` and `iso.rs` are the parts of the picture, and `types.rs` defines formats
-with `modular-bitfield`. Tests use `insta` snapshots with PNGs. What it does not yet match in the SIRCADA manual is
-listed in the manual's `STATUS.md`.
+`--enable-video`). In `src/`, `lib.rs` has the constants, `VideoDevice` and its constructors; `beam.rs` what happens in each
+cycle of a line and frame; `bus.rs` the CPU's accesses and the `Device` implementation; `background.rs` and `sprite_unit.rs`
+the fetches for each kind of layer; `colour.rs` compositing, shading and pixel packing. `fetch.rs`, `sprite.rs` and `iso.rs`
+are the parts of the picture, and `types.rs` defines formats with `modular-bitfield`. Tests (`tests.rs`, `lazy_tests.rs`) use
+`insta` snapshots with PNGs. What it does not yet match in the SIRCADA manual is listed in the manual's `STATUS.md`.
 
 ### Toolchain
 
