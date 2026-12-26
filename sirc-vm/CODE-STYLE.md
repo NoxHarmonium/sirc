@@ -21,7 +21,7 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
   #![deny(warnings)]
   ```
 
-  New crates copy the header from `peripheral-bus/src/lib.rs`. Do not add crate-wide `allow`s to get a build
+  New crates copy the header from `devices/bus/src/lib.rs`. Do not add crate-wide `allow`s to get a build
   through. Fix the code, or add a narrow `#[allow(...)]` on the item with a reason.
 - Commands, from `sirc-vm/`:
 
@@ -59,12 +59,12 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
   `Result<_, String>`). Bare `unwrap` and `expect` in non-test code need a reason; the open issues about `unwrap`
   are cleanup, not licence. Panics are used today for programmer errors such as an unmapped label. Direction (epic E13, strategy to be confirmed there): libraries use `thiserror` typed errors, `anyhow` only in binary crates, never in `libsirc`. Do not add `anyhow` to a library crate before E13.1 lands.
 - **Logging** uses the `log` macros (`debug!`, `trace!`, `warn!`). No `println!` in library crates.
-  Add new crate names to the `stderrlog` module list in `sirc-vm/src/main.rs` or their logs are dropped.
+  Add new crate names to the `stderrlog` module list in `apps/sirc-vm/src/main.rs` or their logs are dropped.
 - **Avoid `unsafe`.** Today it appears only in the `libsirc` FFI, and in one CPU test module. New `unsafe` needs a `// SAFETY:` comment and a reason in the PR.
 - **Integer casts:** the code does a lot of `u8`, `u16`, `u32` conversion. Use `From`/`try_from` when lossless
   or checkable; where a truncating cast is the intent, use `as` with a narrow
   `#[allow(clippy::cast_possible_truncation)]`.
-- **Data layouts** use `modular-bitfield` (`B10`, `B3`) for hardware registers, as in `device-video/src/types.rs`.
+- **Data layouts** use `modular-bitfield` (`B10`, `B3`) for hardware registers, as in `devices/sircle/device-sircada/src/types.rs`.
 - **Dependencies:** prefer what the workspace already uses (`log`, `thiserror`, `clap`, `nom`, `num`, `postcard`,
   `insta`, `quickcheck`). Say why in the PR when adding one. Do not add a dependency to a crate that must build for
   wasm32 without checking it does (`cargo check -p <crate> --target wasm32-unknown-unknown`).
@@ -72,9 +72,9 @@ the repository wins. For how the code is organised, see [ARCHITECTURE.md](ARCHIT
 ## Tests
 
 - Every behaviour change comes with a test in the same PR. Bug fixes get a test that fails without the fix.
-- **CPU instruction behaviour:** property test in `peripheral-cpu/tests/instructions/` with `quickcheck`, using
+- **CPU instruction behaviour:** property test in `devices/generic/device-cpu/tests/instructions/` with `quickcheck`, using
   helpers from `common.rs`. Name files `<thing>_test.rs`.
-- **Exceptions, faults, bus timing:** cycle-exact expectation tests in `peripheral-cpu/tests/exceptions/` using
+- **Exceptions, faults, bus timing:** cycle-exact expectation tests in `devices/generic/device-cpu/tests/exceptions/` using
   `Expectation` and `run_expectations`. Assert the bus on every phase that matters, not only the end state.
 - **Timing claims** from a manual (cycle counts, wait states, lines per frame) get a test that quotes the figure.
 - **Devices:** test through `BusPeripheral` and the `Device` trait, as hardware would be driven, and test reset.

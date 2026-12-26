@@ -1,0 +1,18 @@
+[package]
+name = "frontend_web"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "The simulator in a browser: the console behind a few functions a web page calls"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Only crates that build for WebAssembly, and no binding generator: the page reads the module's
+# memory itself.
+[dependencies]
+device_debug = { path = "../../devices/generic/device-debug" }
+frontend = { path = "../../libs/frontend-base" }
+peripheral_bus = { path = "../../devices/bus" }
+peripheral_cpu = { path = "../../devices/generic/device-cpu" }
+sircle_machine = { path = "../../libs/sircle-machine" }

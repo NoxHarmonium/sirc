@@ -1,0 +1,10 @@
+[package]
+name = "device_sircular"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+frontend = { path = "../../../libs/frontend-base" }
+peripheral_bus = { path = "../../bus" }
+log = "0.4.21"

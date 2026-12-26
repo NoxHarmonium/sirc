@@ -1,6 +1,6 @@
 # erence
 
-A song written in ERENCE, the tracker-style editor for SIRCAS (`sirc-vm/erence`), played by a program on SIRCLE.
+A song written in ERENCE, the tracker-style editor for SIRCAS (`sirc-vm/apps/erence`), played by a program on SIRCLE.
 
 ```bash
 make check     # export the song, link it with the loader, run it, and check what the chip played

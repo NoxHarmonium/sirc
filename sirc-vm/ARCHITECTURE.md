@@ -39,7 +39,7 @@ Direction: a window-free, thread-free core crate (issue 641).
 ### One poll per clock
 
 The whole machine advances by calling `BusPeripheral::poll_all(assertions)` once per clock
-(`peripheral-bus/src/lib.rs`). It:
+(`devices/bus/src/lib.rs`). It:
 
 1. Polls the bus master (the CPU) with the bus state from the previous poll.
 2. Polls every mapped device with the master's output.
@@ -49,12 +49,12 @@ The whole machine advances by calling `BusPeripheral::poll_all(assertions)` once
    it is ready, and that is a wait state, not a fault. BPER also counts as activation. Keep this in mind when
    changing the wait-state or address-decoding code (E2).
 
-`sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all` and does not keep time: a frontend that shows
+`apps/sirc-vm/src/lib.rs` (`run_vm`, `run_vm_debug`) loops on `poll_all` and does not keep time: a frontend that shows
 frames to a clock holds each one back until it is due.
 
 ### `BusAssertions`
 
-One struct holds every pin and simulator-only signal (`peripheral-bus/src/device.rs`): `address` (A0 to A23), `data`,
+One struct holds every pin and simulator-only signal (`devices/bus/src/device.rs`): `address` (A0 to A23), `data`,
 `op` (BRW), `bus_access_strobe` (BAS), `bus_acknowledge` (BACK), `bus_error` (BERR), `bus_protection_error` (BPER),
 `bus_access_type` (BAT0 to BAT2), `interrupt_assertion`, reset, halt, trace, sync and PROT pins, plus
 simulator-only fields (`device_was_activated`, `exit_simulation`).
@@ -74,7 +74,7 @@ simulator-only fields (`device_was_activated`, `exit_simulation`).
 ### Devices
 
 ```
-trait Device                      // peripheral-bus/src/device.rs
+trait Device                      // devices/bus/src/device.rs
     poll(&mut self, BusAssertions, selected: bool) -> BusAssertions
     reset(), take_reset_request(), dump_diagnostic(), as_any()
 
@@ -119,7 +119,7 @@ The CPU is polled on every clock. A device says what it needs through `Device`:
   so it runs after a merge to `main` and by hand.
 
 Ideas not built: running the CPU ahead over plain memory (issue 801) and generating pictures and sound on other threads
-(issue 802). Measurements are in `sirc-vm/benches/performance-notes.md`.
+(issue 802). Measurements are in `apps/sirc-vm/benches/performance-notes.md`.
 
 ### The bus and address decoding
 
@@ -129,7 +129,7 @@ it by table lookup. The window is the device's own `address_mask()` (16 bits unl
 disagree about what repeats: a cartridge is wired to every address line, so its mask makes it fill region 2 and not repeat.
 A device sees `address & address_mask()`. `map_segment(label, address, size, writable, device)` maps an arbitrary range and is still a linear
 scan (`get_segment_for_address`, issue 93); the two cannot overlap. A write to a read-only segment raises BPER. `run_vm` setup is in
-`sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and
+`apps/sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and
 `--dump-segment` to put a file into a RAM segment before the first clock and to write one out at the end.
 
 `set_boot_overlay(replaces, sources, cleared_by_write_to)` sets up a boot overlay, which is generic: until a write to
@@ -148,7 +148,7 @@ The examples boot from `examples/common/boot.sasm` and `rom.sasm` (see `examples
 
 ### The CPU
 
-`CpuPeripheral` (`peripheral-cpu/src/lib.rs`) is the control unit. Each instruction takes **six phases**, one per
+`CpuPeripheral` (`devices/generic/device-cpu/src/lib.rs`) is the control unit. Each instruction takes **six phases**, one per
 `poll` (more polls if bus wait states or HALT hold the phase, and an optional coprocessor command can span several slots); `phase` counts 0 to 5 and `advance_phase` moves it. At phase 0 the CU chooses who owns the slot
 (`SlotOwner`): a fetched processing-unit instruction, a queued exception-unit command, an automatic fault or
 interrupt, or an aborted vector fetch.
@@ -170,7 +170,7 @@ interrupt, or an aborted vector fetch.
 
 ### Video
 
-`device-video/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
+`devices/sircle/device-sircada/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
 frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-window` crate's `WindowFrontend` is the window for
 `--enable-video`). `fetch.rs`, `sprite.rs` and `iso.rs` are the parts of the picture, and `types.rs` defines formats
 with `modular-bitfield`. Tests use `insta` snapshots with PNGs. What it does not yet match in the SIRCADA manual is
@@ -178,7 +178,7 @@ listed in the manual's `STATUS.md`.
 
 ### Toolchain
 
-`toolchain/src`: `parsers/` (nom, with `opcodes/` one file per instruction family), `types/` (tokens), `data/`
+`apps/toolchain/src`: `parsers/` (nom, with `opcodes/` one file per instruction family), `types/` (tokens), `data/`
 (object file and linker), `printers/` (token to text, also used by `libsirc`), `utils/` (error formatting with source
 spans). Binaries are `assembler` and `linker`. Programs are `.sasm` files, assembled to `.o`, linked to `.bin` with a
 segment offset.
@@ -194,20 +194,20 @@ out of the module's memory and draws and plays them itself.
 
 ### Debugger
 
-`sirc-vm/src/debug_adapter/` implements the Debug Adapter Protocol server (`dap` crate) over TCP; `debugger.rs`
+`apps/sirc-vm/src/debug_adapter/` implements the Debug Adapter Protocol server (`dap` crate) over TCP; `debugger.rs`
 and `debug_map.rs` map PCs to source lines using the linker's debug info. `vscode-sirc` is the client. The VM thread
 and the DAP thread share state through channels and a mutex.
 
 ## How the pieces are tested
 
 - **Unit tests** inline in modules (`#[cfg(test)]`).
-- **Integration tests** in each crate's `tests/` with a `mod.rs`. CPU tests are in `peripheral-cpu/tests/`:
+- **Integration tests** in each crate's `tests/` with a `mod.rs`. CPU tests are in `devices/generic/device-cpu/tests/`:
   `instructions/` (property tests with `quickcheck`) and `exceptions/` (cycle-by-cycle bus expectations built with
   `common.rs`, `run_expectations`). Bus devices in tests are `BusPeripheral` plus stub devices.
 - **Snapshot tests** with `insta` (YAML) in `toolchain` and `device-video`.
 - **Examples** in `examples/*/`: each has a Makefile with `all`, `run`, `debug` and `check`, where `check` diffs a
   register dump (or hex dump) against an `expected` file. CI runs the list in `.github/workflows/sirc-vm.yml`.
-- **Benchmark** `sirc-vm/sirc-vm/benches/byte_sieve.rs` (criterion), notes in `performance-notes.md`.
+- **Benchmark** `sirc-vm/apps/sirc-vm/benches/byte_sieve.rs` (criterion), notes in `performance-notes.md`.
 
 ## Where it is going
 

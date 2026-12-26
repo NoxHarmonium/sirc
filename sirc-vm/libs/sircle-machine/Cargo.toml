@@ -6,14 +6,14 @@ rust-version.workspace = true
 description = "The SIRCLE console: its chips, and which chip and memory is where on the bus"
 
 [dependencies]
-device_audio = { path = "../../device-audio" }
-device_ram = { path = "../../device-ram" }
-device_sircular = { path = "../../device-sircular" }
-device_video = { path = "../../device-video" }
-frontend = { path = "../../frontend" }
+device_audio = { path = "../../devices/sircle/device-sircas" }
+device_ram = { path = "../../devices/generic/device-ram" }
+device_sircular = { path = "../../devices/sircle/device-sircular" }
+device_video = { path = "../../devices/sircle/device-sircada" }
+frontend = { path = "../frontend-base" }
 log = "0.4.21"
-peripheral_bus = { path = "../../peripheral-bus" }
+peripheral_bus = { path = "../../devices/bus" }
 
 [dev-dependencies]
-device_debug = { path = "../../device-debug" }
-peripheral_cpu = { path = "../../peripheral-cpu" }
+device_debug = { path = "../../devices/generic/device-debug" }
+peripheral_cpu = { path = "../../devices/generic/device-cpu" }

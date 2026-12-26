@@ -1,0 +1,10 @@
+[package]
+name = "device_audio"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+frontend = { path = "../../../libs/frontend-base" }
+peripheral_bus = { path = "../../bus" }
+sirc_umf = { path = "../../../libs/sirc-umf" }

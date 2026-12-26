@@ -1,0 +1,15 @@
+[package]
+name = "erence"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "ERENCE: Event Recording, Editing, Notation and Composition Environment (SIRCUMF)"
+
+[dependencies]
+sirc_umf = { path = "../../libs/sirc-umf" }
+frontend = { path = "../../libs/frontend-base" }
+ratatui = { version = "0.30", features = ["unstable-widget-ref"] }
+ratatui-explorer = "0.3"
+crossterm = "0.29"
+cpal = "0.18.2"
+midly = { version = "0.5", default-features = false, features = ["std"] }

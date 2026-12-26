@@ -2,21 +2,21 @@
 <module type="CPP_MODULE" version="4">
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$">
-      <sourceFolder url="file://$MODULE_DIR$/device-debug/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/device-ram/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/device-video/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/peripheral-bus/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/peripheral-bus/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/peripheral-cpu/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/peripheral-cpu/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/sirc-vm/benches" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/sirc-vm/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/sirc-vm/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/toolchain/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/toolchain/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/device-video/tests" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/libsirc/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/libsirc/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/generic/device-debug/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/generic/device-ram/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/sircle/device-sircada/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/bus/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/bus/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/generic/device-cpu/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/generic/device-cpu/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/apps/sirc-vm/benches" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/apps/sirc-vm/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/apps/sirc-vm/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/apps/toolchain/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/apps/toolchain/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/devices/sircle/device-sircada/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/clibs/libsirc/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/clibs/libsirc/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />
