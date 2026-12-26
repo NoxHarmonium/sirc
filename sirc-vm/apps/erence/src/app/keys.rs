@@ -57,6 +57,8 @@ pub(super) enum PatternAction {
     InsertRow,
     DeleteRow,
     AppendRows,
+    /// Append a copy of every row.
+    DuplicateRows,
     ToggleMute,
     ToggleSolo,
     ToggleLoopRow,
@@ -221,6 +223,7 @@ pub(super) fn pattern_action(key: KeyEvent, field: Field) -> Option<PatternActio
         KeyCode::Insert => A::InsertRow,
         KeyCode::Char('d') if ctrl => A::DeleteRow,
         KeyCode::Char('a') if ctrl => A::AppendRows,
+        KeyCode::Char('p') if ctrl => A::DuplicateRows,
         KeyCode::Char('\\') => A::ToggleMute,
         KeyCode::Char('/') => A::ToggleSolo,
         KeyCode::Char('l') => A::ToggleLoopRow,
@@ -372,5 +375,6 @@ mod tests {
         let ctrl = |c| pattern_action(press(KeyCode::Char(c), KeyModifiers::CONTROL), Field::Note);
         assert_eq!(ctrl('d'), Some(PatternAction::DeleteRow));
         assert_eq!(ctrl('a'), Some(PatternAction::AppendRows));
+        assert_eq!(ctrl('p'), Some(PatternAction::DuplicateRows));
     }
 }

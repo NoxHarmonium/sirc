@@ -169,7 +169,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D add/delete row  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from here  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from row  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
@@ -572,7 +572,7 @@ mod tests {
             "^N new",
             "^R import MIDI",
             "^Q quit",
-            "Ins/^D",
+            "Ins/^D/^P",
             "F8 on the",
             "chip",
         ] {

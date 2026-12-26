@@ -24,6 +24,7 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | Digits | In the instrument field, hex; in the fine field, decimal (`-` makes it negative) |
 | Delete or Backspace | Clear the field |
 | Insert, Ctrl-D, Ctrl-A | Insert a row, delete a row, append 16 rows |
+| Ctrl-P | Duplicate the pattern: append a copy of every row |
 | `l` | Loop the song back to this row (press again to remove the loop) |
 | `\` and `/` | Mute / solo the channel |
 | Space, F5, F6, F7 or Esc | Play, play from the top, play from the cursor, stop |

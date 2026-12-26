@@ -97,6 +97,18 @@ impl App {
                 ));
                 self.touch();
             }
+            A::DuplicateRows => {
+                let rows = self.song.rows.len();
+                if rows * 2 > MAX_ROWS {
+                    self.info(format!(
+                        "No room to duplicate {rows} rows: a song holds {MAX_ROWS}"
+                    ));
+                } else {
+                    self.song.rows.extend_from_within(..);
+                    self.touch();
+                    self.info(format!("Duplicated {rows} rows"));
+                }
+            }
             A::ToggleMute => {
                 self.mute[self.cur_ch] = !self.mute[self.cur_ch];
                 let m = self.mute[self.cur_ch];
