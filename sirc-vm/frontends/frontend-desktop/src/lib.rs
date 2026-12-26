@@ -19,7 +19,11 @@
 pub mod audio;
 pub mod input;
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use frontend_base::{
     pacing::FramePacer, pad::PadButtons, Frame, Frontend, FrontendError, InputState, StereoSample,
@@ -43,6 +47,37 @@ const OPEN_ATTEMPTS: u32 = 500;
 
 /// The window is this many times the frame's size to start with.
 const INITIAL_SCALE: u32 = 3;
+
+/// How often the frame rate in the window's title is worked out again.
+const RATE_PERIOD: Duration = Duration::from_secs(1);
+
+/// Counts the frames shown, for the frame rate in the window's title.
+#[derive(Debug, Default)]
+struct FrameRate {
+    /// When the count started. `None` before the first frame.
+    since: Option<Instant>,
+    frames: u32,
+}
+
+impl FrameRate {
+    /// Notes a frame shown at `now`. Once a `RATE_PERIOD`, returns the frames a second since the
+    /// last time.
+    fn frame(&mut self, now: Instant) -> Option<f64> {
+        let Some(since) = self.since else {
+            self.since = Some(now);
+            return None;
+        };
+        self.frames += 1;
+        let elapsed = now.duration_since(since);
+        if elapsed < RATE_PERIOD {
+            return None;
+        }
+        let rate = f64::from(self.frames) / elapsed.as_secs_f64();
+        self.since = Some(now);
+        self.frames = 0;
+        Some(rate)
+    }
+}
 
 /// Converts a frame's `0x00RRGGBB` pixels to the bytes `pixels` wants: red, green, blue, opaque.
 ///
@@ -147,6 +182,7 @@ pub struct WindowFrontend {
     shell: Shell,
     pacer: Option<FramePacer>,
     gamepads: Gamepads,
+    frame_rate: FrameRate,
     /// Whether the window's events have been handled since the last frame was shown.
     pumped: bool,
 }
@@ -200,6 +236,7 @@ impl WindowFrontend {
             shell,
             pacer: None,
             gamepads: Gamepads::open(),
+            frame_rate: FrameRate::default(),
             pumped: false,
         })
     }
@@ -235,6 +272,14 @@ impl Frontend for WindowFrontend {
             self.pump();
         }
         self.pumped = false;
+        // The console's frames that reach the window each second of the host's time, so a figure
+        // below the console's rate means the simulator is not keeping up.
+        if let (Some(rate), Some(window)) = (
+            self.frame_rate.frame(Instant::now()),
+            self.shell.window.as_ref(),
+        ) {
+            window.set_title(&format!("{} - {rate:.1} FPS", self.shell.title));
+        }
         let pixels = self
             .shell
             .pixels
@@ -279,6 +324,21 @@ impl Frontend for WindowFrontend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frame_rate_is_reported_once_a_second() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut rate = FrameRate::default();
+        assert_eq!(rate.frame(at(0)), None);
+        for frame in 1..50 {
+            assert_eq!(rate.frame(at(frame * 20)), None);
+        }
+        assert_eq!(rate.frame(at(1000)), Some(50.0));
+        // The count starts again
+        assert_eq!(rate.frame(at(1500)), None);
+        assert_eq!(rate.frame(at(2000)), Some(2.0));
+    }
 
     #[test]
     fn pixels_become_opaque_rgba_in_order() {
