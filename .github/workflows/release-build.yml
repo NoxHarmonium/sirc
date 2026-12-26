@@ -1,0 +1,49 @@
+name: Release build
+
+# Pull requests build with the dev profile, which is much quicker. This builds what people run with
+# the release profile (optimised, with LTO) once a change reaches main, and by hand on any branch.
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "sirc-vm/**"
+      - "!sirc-vm/**/*.md"
+      - ".github/workflows/release-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "--deny warnings"
+
+jobs:
+  build:
+    name: sirc-vm - Release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: ./sirc-vm
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: sirc-vm
+
+      # Live sound uses cpal, which talks to ALSA on Linux and needs its headers to build.
+      - name: Install the sound library headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config
+
+      - name: Build the programs
+        run: cargo build --release --workspace
+
+      # Sets its own RUSTFLAGS (for SIMD), so it is built as a person would build it.
+      - name: Build the web page
+        run: make -C frontends/frontend-web build
