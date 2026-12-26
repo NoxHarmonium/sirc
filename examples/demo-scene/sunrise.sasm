@@ -1,0 +1,1425 @@
+; The sunrise scene of the demo: Mode 3, a flat sky and sun over an isometric sea and beach.
+;
+;   - background 1: the title, and the sun. It rises by copying its tiles from further down a tall
+;     picture of it, and the sea hides nothing: the sun's cells simply stop at the horizon
+;   - background 2: the sky down to the horizon at line 112, clear below
+;   - background 3 (isometric): sea and sand. Each cell is darkened or lightened by where it is from
+;     the sun's path, using the two bits an isometric layer has for that
+;   - the line interrupt moves the water's lines up and down; the sand's stay put
+;   - sprites: three gulls on layer 1, and their shadows on layer 3, which darken only the ground
+
+.EQU $WRAM_SEGMENT              #0x0000
+.EQU $VIDEO_SEGMENT             #0x0060
+.EQU $PPU_CONFIG                #0x0000
+.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
+.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
+.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
+.EQU $PPU_BG1_TILE_ADDR         #0x0006
+.EQU $PPU_BG2_TILE_ADDR         #0x0007
+.EQU $PPU_BG3_TILE_ADDR         #0x0008
+.EQU $PPU_BG1_SCROLL_X          #0x000A
+.EQU $PPU_BG2_SCROLL_X          #0x000B
+.EQU $PPU_BG3_SCROLL_X          #0x000C
+.EQU $PPU_BG1_SCROLL_Y          #0x000E
+.EQU $PPU_BG2_SCROLL_Y          #0x000F
+.EQU $PPU_BG3_SCROLL_Y          #0x0010
+.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
+.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
+.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
+.EQU $PPU_INTERRUPT_CONTROL     #0x0016
+.EQU $PPU_LINE_COMPARE          #0x0017
+
+.EQU $SUN_MAP                   #0xF000      ; The same map as the title
+.EQU $SKY_MAP                   #0xE400
+.EQU $GROUND_MAP                #0xEC00
+.EQU $FONT_TILES                #0xA000
+.EQU $SUN_TILES                 #0xA400      ; Tile 64 of the font's set: 6 columns of 10
+.EQU $SKY_TILES                 #0xA800
+.EQU $GROUND_TILES              #0x8000      ; The terrain's: tile n is solid colour n
+.EQU $GULL_TILES                #0xC400      ; Sprite tiles 16 to 21
+.EQU $SUNRISE_CONFIG            #0x0882      ; Mode 3, no background 4, sprite shadows
+.EQU $TITLE_PALETTE             #0xC002
+.EQU $SKY_PALETTE               #0x4F02      ; From entry 0x4F
+.EQU $GROUND_PALETTE            #0x2702      ; From entry 0x27
+.EQU $HORIZON                   #112
+.EQU $CELLS                     #127         ; 15 rows of the ground, every other column
+
+.EQU $LIB_FRAMES                #0x0200
+.EQU $SCENE_START               #0x0320
+.EQU $SCENE                     #0x031B
+.EQU $SPRITE_SHADOW             #0x0600
+.EQU $TILE_BUFFER               #0x0400
+.EQU $SUN_HEIGHT                #0x0330      ; Pixels the sun has risen, 0 to 80
+.EQU $SUN_SHOWN                 #0x0331      ; The height in VRAM
+.EQU $KEY                       #0x0332      ; Which of the 16 sets of colours
+.EQU $SHORE                     #0x0333      ; The first line of sand that does not move
+.EQU $TIME                      #0x0334      ; Frames since the scene began
+.EQU $COUNTER                   #0x0335
+.EQU $SPARE                     #0x0336
+.EQU $IRQ_LINE                  #0x0337
+.EQU $SUN_STRIPS                #0x3000      ; 6 columns of 160 rows, 2 words a row
+.EQU $CELL_ADDRESS              #0x3800      ; 256 words each
+.EQU $CELL_DISTANCE             #0x3900      ; Pixels across from the middle of the screen
+.EQU $CELL_ROW                  #0x3A00      ; 0 at the horizon to 14
+.EQU $CELL_TILE                 #0x3B00
+.EQU $CELL_VALUE                #0x3C00      ; The map entry, shaded
+.EQU $WATER                     #0x3D00      ; Background 3's SCRY for lines 112 to 191
+
+;;;;;;; Set-up, while the screen is blank
+
+:sunrise_init
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r1, @sunrise_sky_tiles.l
+MOVI    r2, @sunrise_sky_tiles.u
+MOVI    r3, $SKY_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #240
+BRSR    @lib_memcpy
+MOVI    r1, @sunrise_gull_tiles.l
+MOVI    r2, @sunrise_gull_tiles.u
+MOVI    r3, $GULL_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #384
+BRSR    @lib_memcpy
+
+; White and grey in sprite palette 4
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x60C8
+MOVI    r1, #0x7FFF
+STOR    (a), r1
+MOVI    al, #0x60C9
+MOVI    r1, #0x4A52
+STOR    (a), r1
+
+; The sky: row r of the map is tile r + 1 down to the horizon, then clear
+MOVI    r7, #0
+:sunrise_sky_cell
+MOVR    r1, r7
+SHFT[N] r1, LSR #5              ; Row
+ADDI    r1, #1
+CMPI    r1, #15
+BRAN|CS @sunrise_sky_store
+MOVI    r1, #0
+:sunrise_sky_store
+MOVR    r2, r7
+ADDI    r2, $SKY_MAP
+MOVI    ah, $VIDEO_SEGMENT
+MOVR    al, r2
+STOR    (a), r1
+ADDI    r7, #1
+CMPI    r7, #1024
+BRAN|CS @sunrise_sky_cell
+
+BRSR    @sunrise_make_sun
+BRSR    @sunrise_make_cells
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; A disc 48 across in rows 80 to 127 of a picture 160 rows high, cut into 6 columns 8 pixels wide
+:sunrise_make_sun
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r1, #0                  ; All clear to start with
+MOVI    r3, $SUN_STRIPS
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #1920
+BRSR    @lib_fill
+MOVI    r7, #160                ; Word: column * 320 + row * 2 + half, from row 80
+MOVI    r6, #0                  ; Column * 8 + 4 * half
+MOVI    r5, #80                 ; Row
+:sunrise_sun_word
+MOVI    r4, #0                  ; The word
+MOVI    r3, #4                  ; Pixels to go
+MOVR    r2, r6                  ; x
+:sunrise_sun_pixel
+SHFT[N] r4, LSL #4
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
+MOVR    r3, r2
+SUBI    r3, #24                 ; -24 to 23
+MOVR    r4, r5
+SUBI    r4, #104                ; The middle row
+MOVR    r1, r4
+ADDI    r1, #24
+MOVI    r2, #0
+CMPI    r1, #48
+BRAN|CS @sunrise_sun_near
+BRAN    @sunrise_sun_outside
+:sunrise_sun_near
+BRSR    @demo_distance          ; r3 = distance squared
+MOVI    r2, #0
+CMPI    r3, #576
+BRAN|>= @sunrise_sun_outside
+MOVI    r2, #3
+CMPI    r3, #440
+BRAN|>= @sunrise_sun_outside
+MOVI    r2, #2
+CMPI    r3, #260
+BRAN|>= @sunrise_sun_outside
+MOVI    r2, #1
+:sunrise_sun_outside
+MOVR    r1, r2
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
+ORRR    r4, r1
+ADDI    r2, #1
+SUBI    r3, #1
+BRAN|!= @sunrise_sun_pixel
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SUN_STRIPS
+STOR    (r7, a), r4
+ADDI    r7, #1
+; The other half of the row, then the next row, then the next column
+MOVR    r1, r7
+ANDI    r1, #1
+CMPI    r1, #0
+BRAN|== @sunrise_sun_row
+ADDI    r6, #4
+BRAN    @sunrise_sun_word
+:sunrise_sun_row
+SUBI    r6, #4
+ADDI    r5, #1
+CMPI    r5, #128
+BRAN|CS @sunrise_sun_word
+MOVI    r5, #80
+ADDI    r7, #224                ; Past rows 128 to 159 and the next column's 0 to 79
+ADDI    r6, #8
+CMPI    r6, #48
+BRAN|CS @sunrise_sun_word
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Lists the ground's cells that can be seen. Screen row r, column c (r + c even) is cell
+; ((r + c) / 2, (r - c) / 2), with its top pixel at (16c, 8r).
+:sunrise_make_cells
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r7, #0                  ; Cells listed
+MOVI    r5, #13                 ; r
+:sunrise_cells_row
+MOVR    r6, r5
+ANDI    r6, #1                  ; c starts at 0 or 1, the parity of r
+:sunrise_cells_column
+MOVR    r1, r5
+ADDR    r1, r6
+SHFT[N] r1, LSR #1
+ANDI    r1, #31                 ; cu
+MOVR    r2, r5
+SUBR    r2, r6
+SHFT[N] r2, LSR #1
+ANDI    r2, #31                 ; cv
+SHFT[N] r2, LSL #5
+ADDR    r1, r2
+ADDI    r1, $GROUND_MAP
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_ADDRESS
+STOR    (r7, a), r1
+MOVR    r1, r6
+SHFT[N] r1, LSL #4
+SUBI    r1, #128
+MOVR    r2, r1
+ANDI    r2, #0x8000
+CMPI    r2, #0
+BRAN|== @sunrise_cells_positive
+MOVI    r2, #0
+SUBR    r2, r1
+MOVR    r1, r2
+:sunrise_cells_positive
+MOVI    al, $CELL_DISTANCE
+STOR    (r7, a), r1
+MOVR    r1, r5
+SUBI    r1, #13
+MOVI    al, $CELL_ROW
+STOR    (r7, a), r1
+; One of the row's two tiles, at random
+STOR -(s), r1
+BRSR    @lib_random
+LOAD r2, (s)+
+ANDI    r1, #1
+SHFT[N] r2, LSL #1              ; 2 words a row
+ADDR    r2, r1
+MOVI    ah, @sunrise_rows.u
+MOVI    al, @sunrise_rows.l
+LOAD    r1, (r2, a)
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_TILE
+STOR    (r7, a), r1
+ADDI    r7, #1
+ADDI    r6, #2
+CMPI    r6, #17
+BRAN|CS @sunrise_cells_column
+ADDI    r5, #1
+CMPI    r5, #28
+BRAN|CS @sunrise_cells_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SPARE
+STOR    (a), r7
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; When the scene starts
+
+:sunrise_begin
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SUN_SHOWN
+MOVI    r1, #0xFFFF
+STOR    (a), r1
+MOVI    r1, #0x0600             ; Every sprite hidden
+MOVI    r3, $SPRITE_SHADOW
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #256
+BRSR    @lib_fill
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The sun's cells in the title's map: rows 4 to 13, columns 13 to 18. Written for this scene, cleared
+; for the others. In vertical blanking.
+:sunrise_sun_cells
+STOR -(s), r1
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r4, (a)
+MOVI    r2, #0                  ; Cell: column * 10 + row
+MOVI    r3, #0xF08D             ; Row 4, column 13
+:sunrise_sun_cell
+MOVI    r1, #0
+CMPI    r4, #3
+BRAN|!= @sunrise_sun_write
+MOVR    r1, r2
+ADDI    r1, #0x1040             ; Tile 64 on, palette selection 4, which wraps to entry 0
+:sunrise_sun_write
+MOVI    ah, $VIDEO_SEGMENT
+MOVR    al, r3
+STOR    (a), r1
+ADDI    r3, #32
+ADDI    r2, #1
+CMPI    r3, #0xF1CD
+BRAN|CS @sunrise_sun_cell
+SUBI    r3, #319                ; Back up ten rows and one column right
+CMPI    r2, #60
+BRAN|CS @sunrise_sun_cell
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
+LOAD r1, (s)+
+RETS
+
+;;;;;;; Every frame, outside vertical blanking
+
+:sunrise_update
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_START
+LOAD    r2, (a)
+SUBR    r1, r2
+MOVI    al, $TIME
+STOR    (a), r1
+; The sun: about a pixel every six frames, to 80
+MOVR    r2, r1
+SHFT[N] r2, LSR #3
+MOVR    r3, r1
+SHFT[N] r3, LSR #5
+ADDR    r2, r3
+CMPI    r2, #80
+BRAN|CS @sunrise_height
+MOVI    r2, #80
+:sunrise_height
+MOVI    al, $SUN_HEIGHT
+STOR    (a), r2
+MOVR    r2, r1
+SHFT[N] r2, LSR #5
+CMPI    r2, #15
+BRAN|CS @sunrise_key
+MOVI    r2, #15
+:sunrise_key
+MOVI    al, $KEY
+STOR    (a), r2
+; The tide moves the edge of the moving lines up and down the beach
+SHFT[N] r1, LSL #1
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #5              ; 0 to 7
+ADDI    r1, #172
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SHORE
+STOR    (a), r1
+
+; Each line's offset: a wave that moves, and is taller nearer the viewer
+MOVI    r7, #0
+:sunrise_wave
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TIME
+LOAD    r2, (a)
+SHFT[N] r2, LSL #2
+MOVR    r1, r7
+SHFT[N] r1, LSL #4
+SUBR    r1, r2
+BRSR    @lib_sine
+ADDI    r1, #128                ; 1 to 255
+CMPI    r7, #24
+BRAN|CS @sunrise_wave_far
+SHFT[N] r1, LSR #5              ; 0 to 7, less 4
+SUBI    r1, #4
+BRAN    @sunrise_wave_store
+:sunrise_wave_far
+SHFT[N] r1, LSR #7              ; 0 or 1
+:sunrise_wave_store
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $WATER
+STOR    (r7, a), r1
+ADDI    r7, #1
+CMPI    r7, #80
+BRAN|CS @sunrise_wave
+
+; The light on the ground
+MOVI    r7, #0
+:sunrise_light
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SUN_HEIGHT
+LOAD    r2, (a)                 ; r2 = height
+MOVI    al, $CELL_TILE
+LOAD    r1, (r7, a)             ; r1 = tile
+CMPI    r2, #6
+BRAN|CS @sunrise_dark
+MOVI    al, $CELL_ROW
+LOAD    r3, (r7, a)
+SHFT[N] r3, LSL #2              ; 4 * row
+MOVI    al, $CELL_DISTANCE
+LOAD    r4, (r7, a)             ; r4 = distance
+MOVR    r5, r3
+ADDI    r5, #32                 ; The path's half width: 32 + 4 * row
+CMPR    r4, r5
+BRAN|CS @sunrise_path
+SHFT[N] r2, LSL #1
+ADDR    r5, r2                  ; Beyond this is still dark
+CMPR    r4, r5
+BRAN|CS @sunrise_store
+BRAN    @sunrise_dark
+:sunrise_path
+CMPR    r2, r3                  ; The light reaches down the screen as the sun rises
+BRAN|CS @sunrise_store
+CMPI    r3, #32
+BRAN|>= @sunrise_lit            ; Sand
+; Water glitters: one cell in eight is not lit, a different one every 8 frames
+MOVI    al, $TIME
+LOAD    r3, (a)
+SHFT[N] r3, LSR #3
+MOVR    r4, r7
+SHFT[N] r4, LSL #2
+ADDR    r4, r7                  ; 5 * cell
+ADDR    r4, r3
+SHFT[N] r3, LSL #1
+XORR    r4, r3
+ANDI    r4, #7
+CMPI    r4, #0
+BRAN|== @sunrise_store
+:sunrise_lit
+ORRI    r1, #0x4000             ; Lightened
+BRAN    @sunrise_store
+:sunrise_dark
+ORRI    r1, #0x8000             ; Darkened
+:sunrise_store
+MOVI    al, $CELL_VALUE
+STOR    (r7, a), r1
+ADDI    r7, #1
+CMPI    r7, $CELLS
+BRAN|CS @sunrise_light
+
+; The gulls: across at their own speeds, bobbing, with a shadow on the ground below each
+MOVI    r7, #0                  ; Gull
+:sunrise_gull
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TIME
+LOAD    r3, (a)
+MOVR    r4, r3
+CMPI    r7, #0
+BRAN|== @sunrise_gull_slow
+SHFT[N] r4, LSR #1
+ADDR    r4, r3                  ; One and a half pixels a frame
+CMPI    r7, #1
+BRAN|== @sunrise_gull_slow
+MOVR    r4, r3
+SHFT[N] r4, LSR #2
+ADDR    r4, r3
+:sunrise_gull_slow
+MOVR    r5, r7
+SHFT[N] r5, LSL #7
+ADDR    r4, r5                  ; Spread them out
+ANDI    r4, #0x01FF             ; X wraps at 512, off the screen for half of it
+; Wing: 0, 1, 2, 1
+MOVR    r5, r3
+SHFT[N] r5, LSR #3
+ADDR    r5, r7
+ANDI    r5, #3
+CMPI    r5, #3
+BRAN|!= @sunrise_gull_wing
+MOVI    r5, #1
+:sunrise_gull_wing
+MOVR    r1, r3
+ADDR    r1, r3
+MOVR    r2, r7
+SHFT[N] r2, LSL #6
+ADDR    r1, r2
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #5              ; 0 to 7
+MOVR    r2, r7
+SHFT[N] r2, LSL #4
+ADDR    r1, r2
+ADDR    r1, r2                  ; Each 32 lines below the last
+ADDI    r1, #36                 ; r1 = y
+MOVR    r2, r1
+SHFT[N] r1, LSL #8
+ADDR    r1, r5
+ADDI    r1, #16                 ; Tile 16 + wing
+MOVR    r6, r7
+SHFT[N] r6, LSL #2
+ADDI    r6, $SPRITE_SHADOW
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r6
+STOR    (#1, a), r1
+MOVR    r1, r4
+ORRI    r1, #0x2000             ; Palette 4, layer 1
+STOR    (a), r1
+; The shadow: further down the beach the higher gull, on layer 3 with palette 7
+SHFT[N] r2, LSR #1
+ADDI    r2, #128
+SHFT[N] r2, LSL #8
+ADDR    r2, r5
+ADDI    r2, #19
+ADDI    r6, #2
+MOVR    al, r6
+STOR    (#1, a), r2
+ADDI    r4, #12
+ANDI    r4, #0x01FF
+ORRI    r4, #0x3C00
+STOR    (a), r4
+ADDI    r7, #1
+CMPI    r7, #3
+BRAN|CS @sunrise_gull
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; In vertical blanking. In: r2 = the brightness bits of the fade
+
+:sunrise_vblank
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    r1, $SUNRISE_CONFIG
+ORRR    r1, r2
+MOVI    al, $PPU_CONFIG
+STOR    (a), r1
+MOVI    al, #0
+MOVI    r1, $SUN_MAP
+STOR    ($PPU_BG1_TILEMAP_ADDR, a), r1
+MOVI    r1, $FONT_TILES
+STOR    ($PPU_BG1_TILE_ADDR, a), r1
+MOVI    r1, $TITLE_PALETTE
+STOR    ($PPU_BG1_PALETTE_CONFIG, a), r1
+MOVI    r1, $SKY_MAP
+STOR    ($PPU_BG2_TILEMAP_ADDR, a), r1
+MOVI    r1, $SKY_TILES
+STOR    ($PPU_BG2_TILE_ADDR, a), r1
+MOVI    r1, $SKY_PALETTE
+STOR    ($PPU_BG2_PALETTE_CONFIG, a), r1
+MOVI    r1, $GROUND_MAP
+STOR    ($PPU_BG3_TILEMAP_ADDR, a), r1
+MOVI    r1, $GROUND_TILES
+STOR    ($PPU_BG3_TILE_ADDR, a), r1
+MOVI    r1, $GROUND_PALETTE
+STOR    ($PPU_BG3_PALETTE_CONFIG, a), r1
+MOVI    r1, #0
+STOR    ($PPU_BG1_SCROLL_X, a), r1
+STOR    ($PPU_BG1_SCROLL_Y, a), r1
+STOR    ($PPU_BG2_SCROLL_X, a), r1
+STOR    ($PPU_BG2_SCROLL_Y, a), r1
+STOR    ($PPU_BG3_SCROLL_X, a), r1
+STOR    ($PPU_BG3_SCROLL_Y, a), r1
+; The line interrupt starts at the horizon
+MOVI    r1, $HORIZON
+STOR    ($PPU_LINE_COMPARE, a), r1
+MOVI    r1, #0x0003
+STOR    ($PPU_INTERRUPT_CONTROL, a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $IRQ_LINE
+MOVI    r1, $HORIZON
+STOR    (a), r1
+
+; The ground, as sunrise_update left it: every other cell, so each is redrawn every second frame
+MOVI    ah, $WRAM_SEGMENT
+; Blanking is not long enough for the ground and a moving sun together, and the ground can wait
+MOVI    al, $SUN_HEIGHT
+LOAD    r1, (a)
+MOVI    al, $SUN_SHOWN
+LOAD    r2, (a)
+CMPR    r1, r2
+BRAN|!= @sunrise_ground_done
+MOVI    al, $TIME
+LOAD    r7, (a)
+ANDI    r7, #1
+:sunrise_ground
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_ADDRESS
+LOAD    r1, (r7, a)
+MOVI    al, $CELL_VALUE
+LOAD    r2, (r7, a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVR    al, r1
+STOR    (a), r2
+ADDI    r7, #2
+CMPI    r7, $CELLS
+BRAN|CS @sunrise_ground
+:sunrise_ground_done
+
+; The colours for this stage of the dawn: 48 words a stage
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $KEY
+LOAD    r1, (a)
+MOVR    r2, r1
+SHFT[N] r2, LSL #5
+SHFT[N] r1, LSL #4
+ADDR    r1, r2
+MOVI    r3, @sunrise_keys.l
+ADDR    r1, r3
+MOVI    al, $COUNTER
+STOR    (a), r1
+MOVI    ah, @sunrise_keys.u
+MOVR    al, r1
+MOVI    lh, $VIDEO_SEGMENT
+MOVI    ll, #0x604F
+DMAT    a, l, #16               ; The sky
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $COUNTER
+LOAD    r1, (a)
+ADDI    r1, #16
+MOVI    ah, @sunrise_keys.u
+MOVR    al, r1
+MOVI    ll, #0x6027
+DMAT    a, l, #16               ; The ground
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $COUNTER
+LOAD    r1, (a)
+ADDI    r1, #32
+MOVI    ah, @sunrise_keys.u
+MOVR    al, r1
+MOVI    ll, #0x6000
+DMAT    a, l, #4                ; The sun
+
+; The sun, when it has moved: each column's 80 rows start as far down the picture as it has risen
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SUN_HEIGHT
+LOAD    r1, (a)
+MOVI    al, $SUN_SHOWN
+LOAD    r2, (a)
+CMPR    r1, r2
+BRAN|== @sunrise_vblank_done
+STOR    (a), r1
+MOVI    al, $COUNTER
+MOVI    r1, #0
+STOR    (a), r1
+:sunrise_sun_column
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $COUNTER
+LOAD    r3, (a)
+MOVI    al, $SUN_HEIGHT
+LOAD    r1, (a)
+SHFT[N] r1, LSL #1              ; 2 words a row
+ADDI    r1, $SUN_STRIPS
+MOVR    r2, r3
+SHFT[N] r2, LSL #8
+ADDR    r1, r2
+MOVR    r2, r3
+SHFT[N] r2, LSL #6
+ADDR    r1, r2                  ; + 320 * column
+SHFT[N] r3, LSL #5
+MOVR    r2, r3
+SHFT[N] r2, LSL #2
+ADDR    r3, r2                  ; 160 * column
+ADDI    r3, $SUN_TILES
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r1
+MOVI    lh, $VIDEO_SEGMENT
+MOVR    ll, r3
+DMAT    a, l, #160
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $COUNTER
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+CMPI    r1, #6
+BRAN|CS @sunrise_sun_column
+:sunrise_vblank_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; The line interrupt, entered from demo_line_irq with ah, al and r1 saved
+
+:sunrise_line_irq
+STOR -(s), r2
+STOR -(s), r3
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $IRQ_LINE
+LOAD    r1, (a)                 ; This line
+MOVI    al, $SHORE
+LOAD    r2, (a)
+MOVI    r3, #0
+CMPR    r1, r2
+BRAN|>= @sunrise_irq_still
+MOVR    r2, r1
+SUBI    r2, $HORIZON
+MOVI    al, $WATER
+LOAD    r3, (r2, a)
+MOVR    r2, r1
+ADDI    r2, #1                  ; The next line
+BRAN    @sunrise_irq_set
+:sunrise_irq_still
+MOVI    r2, $HORIZON            ; Done until the next frame
+:sunrise_irq_set
+MOVI    al, $IRQ_LINE
+STOR    (a), r2
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_BG3_SCROLL_Y
+STOR    (a), r3
+MOVI    al, $PPU_LINE_COMPARE
+STOR    (a), r2
+LOAD r3, (s)+
+LOAD r2, (s)+
+LOAD r1, (s)+
+LOAD al, (s)+
+LOAD ah, (s)+
+RETE
+
+;;;;;;; Data made by a script, two words to a line
+:sunrise_keys
+.DQ #0x00000003
+.DQ #0x00040005
+.DQ #0x04260426
+.DQ #0x04270828
+.DQ #0x08480849
+.DQ #0x0C4A0C4A
+.DQ #0x104A106B
+.DQ #0x146B146B
+.DQ #0x00000848
+.DQ #0x08480869
+.DQ #0x08690489
+.DQ #0x048904AA
+.DQ #0x04AA256F
+.DQ #0x1CA62908
+.DQ #0x2D282907
+.DQ #0x24E70000
+.DQ #0x00007DC4
+.DQ #0x75036083
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000024
+.DQ #0x04250426
+.DQ #0x08470847
+.DQ #0x08481049
+.DQ #0x1069146A
+.DQ #0x186B186A
+.DQ #0x1C6A20AB
+.DQ #0x24AB24AA
+.DQ #0x00000C69
+.DQ #0x0C690C8A
+.DQ #0x0C8A08AA
+.DQ #0x08AA08CB
+.DQ #0x08CB3190
+.DQ #0x20C63128
+.DQ #0x35483127
+.DQ #0x2D070000
+.DQ #0x00007DE5
+.DQ #0x752364A3
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000426
+.DQ #0x04270828
+.DQ #0x0C490C49
+.DQ #0x104A186A
+.DQ #0x188A1C8B
+.DQ #0x248B248B
+.DQ #0x2CAB2CCB
+.DQ #0x30EA34EA
+.DQ #0x00001469
+.DQ #0x1469108A
+.DQ #0x108A0CAA
+.DQ #0x0CAA08CB
+.DQ #0x08CB39D1
+.DQ #0x24C73949
+.DQ #0x3D693948
+.DQ #0x31080000
+.DQ #0x00007E25
+.DQ #0x794364A3
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000447
+.DQ #0x08480C49
+.DQ #0x106A146A
+.DQ #0x146B1C8C
+.DQ #0x20AC28AC
+.DQ #0x2CAC30CB
+.DQ #0x38CB3D0B
+.DQ #0x410A4529
+.DQ #0x0000188A
+.DQ #0x188A18AB
+.DQ #0x14AB10CB
+.DQ #0x10CB0CEC
+.DQ #0x0CEC45F2
+.DQ #0x28E74169
+.DQ #0x45A93D68
+.DQ #0x39280000
+.DQ #0x00007E46
+.DQ #0x798368C3
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000848
+.DQ #0x0849106A
+.DQ #0x146B188C
+.DQ #0x1C8D24AD
+.DQ #0x28CD30CD
+.DQ #0x38CC3CEC
+.DQ #0x450B494A
+.DQ #0x4D495169
+.DQ #0x0000208B
+.DQ #0x1C8B1CAC
+.DQ #0x18AC14CC
+.DQ #0x14CC10ED
+.DQ #0x0CED5233
+.DQ #0x2CE84989
+.DQ #0x4DCA4589
+.DQ #0x41480000
+.DQ #0x00007E66
+.DQ #0x79A468C3
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x0000086A
+.DQ #0x0C6B108C
+.DQ #0x188D1CAD
+.DQ #0x20AE2CAE
+.DQ #0x30CE3CCD
+.DQ #0x44ED4D0C
+.DQ #0x512B596A
+.DQ #0x5D8961A8
+.DQ #0x000024AC
+.DQ #0x24AC20CD
+.DQ #0x1CCD18ED
+.DQ #0x14ED150E
+.DQ #0x110E5A53
+.DQ #0x310851A9
+.DQ #0x55EA4D89
+.DQ #0x45680000
+.DQ #0x00007EA7
+.DQ #0x79C46CE3
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000C8B
+.DQ #0x108C148D
+.DQ #0x1CAE20AF
+.DQ #0x28B034CF
+.DQ #0x38EF44EE
+.DQ #0x510E592D
+.DQ #0x616C65AA
+.DQ #0x69C871E7
+.DQ #0x00002CCC
+.DQ #0x28CC24ED
+.DQ #0x20ED1D0D
+.DQ #0x190D152E
+.DQ #0x152E6694
+.DQ #0x352959CA
+.DQ #0x5E0B55AA
+.DQ #0x4D690000
+.DQ #0x00007EC8
+.DQ #0x7DE47103
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000C8C
+.DQ #0x108D18AE
+.DQ #0x20AF24D0
+.DQ #0x2CD138F0
+.DQ #0x41104D2F
+.DQ #0x594E616D
+.DQ #0x698C71CA
+.DQ #0x75E87E27
+.DQ #0x000030CD
+.DQ #0x2CCD28EE
+.DQ #0x24EE210E
+.DQ #0x1D0E192F
+.DQ #0x152F6EB5
+.DQ #0x39295DEA
+.DQ #0x662B59CA
+.DQ #0x51890000
+.DQ #0x00007EE8
+.DQ #0x7E047103
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x000010AE
+.DQ #0x14CF1CF0
+.DQ #0x20F12512
+.DQ #0x2D133932
+.DQ #0x41524D71
+.DQ #0x599061AF
+.DQ #0x69CE720C
+.DQ #0x762A7E69
+.DQ #0x00002CCE
+.DQ #0x28EE250F
+.DQ #0x210F1D2F
+.DQ #0x1D4F1970
+.DQ #0x15706EF6
+.DQ #0x3D49620B
+.DQ #0x6A4C5DEB
+.DQ #0x55A90000
+.DQ #0x00007F0A
+.DQ #0x7E457143
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x000010D0
+.DQ #0x14F11D12
+.DQ #0x25332954
+.DQ #0x31553D74
+.DQ #0x45944DB3
+.DQ #0x59D261F1
+.DQ #0x6A10724E
+.DQ #0x766C7E8B
+.DQ #0x000028EF
+.DQ #0x24EF2110
+.DQ #0x21301D50
+.DQ #0x19701991
+.DQ #0x15917317
+.DQ #0x3D69622B
+.DQ #0x6A6D5E0B
+.DQ #0x55CA0000
+.DQ #0x00007F2C
+.DQ #0x7E867584
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001512
+.DQ #0x19132134
+.DQ #0x25552996
+.DQ #0x31963DB6
+.DQ #0x45D64DF5
+.DQ #0x5A146233
+.DQ #0x6A527290
+.DQ #0x76AE7ECC
+.DQ #0x000020F0
+.DQ #0x21102131
+.DQ #0x1D511971
+.DQ #0x199119B2
+.DQ #0x15D27339
+.DQ #0x4169664C
+.DQ #0x6EAD622C
+.DQ #0x59EA0000
+.DQ #0x00007F4E
+.DQ #0x7EA775C4
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001534
+.DQ #0x19552175
+.DQ #0x29962DB7
+.DQ #0x35D83DF7
+.DQ #0x46174E37
+.DQ #0x56565E75
+.DQ #0x66936EB1
+.DQ #0x76CF7EEE
+.DQ #0x00001D11
+.DQ #0x1D311D52
+.DQ #0x19721992
+.DQ #0x15B215D3
+.DQ #0x15F3735A
+.DQ #0x45896A6C
+.DQ #0x72CE664C
+.DQ #0x5E0B0000
+.DQ #0x00007F70
+.DQ #0x7EE87A04
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001956
+.DQ #0x1D772597
+.DQ #0x29B82DF9
+.DQ #0x36193E39
+.DQ #0x46594E79
+.DQ #0x56985EB7
+.DQ #0x66D56EF3
+.DQ #0x77117F2F
+.DQ #0x00001912
+.DQ #0x19321952
+.DQ #0x197215B3
+.DQ #0x15D315F3
+.DQ #0x1633737B
+.DQ #0x45A96A8D
+.DQ #0x72EF666D
+.DQ #0x5E2B0000
+.DQ #0x00007F92
+.DQ #0x7F097A44
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001977
+.DQ #0x1D9825B9
+.DQ #0x29FA2E3B
+.DQ #0x363B427B
+.DQ #0x4A9B4EBA
+.DQ #0x56FA5EF9
+.DQ #0x67176F35
+.DQ #0x77537F51
+.DQ #0x00001513
+.DQ #0x15531573
+.DQ #0x159315D4
+.DQ #0x16141634
+.DQ #0x165477BC
+.DQ #0x49C96EAD
+.DQ #0x77106A8D
+.DQ #0x624B0000
+.DQ #0x00007FB4
+.DQ #0x7F4A7A65
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001D99
+.DQ #0x21DA29FA
+.DQ #0x2E1B325C
+.DQ #0x3A7C42BC
+.DQ #0x4ADC4EFC
+.DQ #0x573C5F3B
+.DQ #0x67586F56
+.DQ #0x77747F92
+.DQ #0x00001134
+.DQ #0x11541574
+.DQ #0x15B411F5
+.DQ #0x12351655
+.DQ #0x169577DD
+.DQ #0x49C96ECE
+.DQ #0x77306AAE
+.DQ #0x626C0000
+.DQ #0x00007FD6
+.DQ #0x7F6B7EA5
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001DBB
+.DQ #0x21FC2A1C
+.DQ #0x2E5D329E
+.DQ #0x3ABE42FE
+.DQ #0x4B1E4F3E
+.DQ #0x577E5F7D
+.DQ #0x679A6F98
+.DQ #0x77B67FB4
+.DQ #0x00000D35
+.DQ #0x0D751195
+.DQ #0x11D51216
+.DQ #0x12561676
+.DQ #0x16B677FE
+.DQ #0x4DE972EE
+.DQ #0x7B516ECE
+.DQ #0x668C0000
+.DQ #0x00007FF8
+.DQ #0x7FAC7EE5
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+:sunrise_sky_tiles
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x11111111
+.DQ #0x11111111
+.DQ #0x11111111
+.DQ #0x11111111
+.DQ #0x11111111
+.DQ #0x21112111
+.DQ #0x21212121
+.DQ #0x22122212
+.DQ #0x22222222
+.DQ #0x22222222
+.DQ #0x22222222
+.DQ #0x22222222
+.DQ #0x22222222
+.DQ #0x32223222
+.DQ #0x32323232
+.DQ #0x33233323
+.DQ #0x33333333
+.DQ #0x33333333
+.DQ #0x33333333
+.DQ #0x33333333
+.DQ #0x33333333
+.DQ #0x43334333
+.DQ #0x43434343
+.DQ #0x44344434
+.DQ #0x44444444
+.DQ #0x44444444
+.DQ #0x44444444
+.DQ #0x44444444
+.DQ #0x44444444
+.DQ #0x54445444
+.DQ #0x54545454
+.DQ #0x55455545
+.DQ #0x55555555
+.DQ #0x55555555
+.DQ #0x55555555
+.DQ #0x55555555
+.DQ #0x55555555
+.DQ #0x65556555
+.DQ #0x65656565
+.DQ #0x66566656
+.DQ #0x66666666
+.DQ #0x66666666
+.DQ #0x66666666
+.DQ #0x66666666
+.DQ #0x66666666
+.DQ #0x76667666
+.DQ #0x76767676
+.DQ #0x77677767
+.DQ #0x77777777
+.DQ #0x77777777
+.DQ #0x77777777
+.DQ #0x77777777
+.DQ #0x77777777
+.DQ #0x87778777
+.DQ #0x87878787
+.DQ #0x88788878
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x98889888
+.DQ #0x98989898
+.DQ #0x99899989
+.DQ #0x99999999
+.DQ #0x99999999
+.DQ #0x99999999
+.DQ #0x99999999
+.DQ #0x99999999
+.DQ #0xA999A999
+.DQ #0xA9A9A9A9
+.DQ #0xAA9AAA9A
+.DQ #0xAAAAAAAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAAAAAAA
+.DQ #0xBAAABAAA
+.DQ #0xBABABABA
+.DQ #0xBBABBBAB
+.DQ #0xBBBBBBBB
+.DQ #0xBBBBBBBB
+.DQ #0xBBBBBBBB
+.DQ #0xBBBBBBBB
+.DQ #0xBBBBBBBB
+.DQ #0xCBBBCBBB
+.DQ #0xCBCBCBCB
+.DQ #0xCCBCCCBC
+.DQ #0xCCCCCCCC
+.DQ #0xCCCCCCCC
+.DQ #0xCCCCCCCC
+.DQ #0xCCCCCCCC
+.DQ #0xCCCCCCCC
+.DQ #0xDCCCDCCC
+.DQ #0xDCDCDCDC
+.DQ #0xDDCDDDCD
+.DQ #0xDDDDDDDD
+.DQ #0xDDDDDDDD
+.DQ #0xDDDDDDDD
+.DQ #0xDDDDDDDD
+.DQ #0xDDDDDDDD
+.DQ #0xEDDDEDDD
+.DQ #0xEDEDEDED
+.DQ #0xEEDEEEDE
+.DQ #0xEEEEEEEE
+.DQ #0xEEEEEEEE
+.DQ #0xEEEEEEEE
+.DQ #0xEEEEEEEE
+.DQ #0xEEEEEEEE
+.DQ #0xFEEEFEEE
+.DQ #0xFEFEFEFE
+.DQ #0xFFEFFFEF
+:sunrise_gull_tiles
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x98000000
+.DQ #0x08800000
+.DQ #0x00888000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000089
+.DQ #0x00000880
+.DQ #0x00088800
+.DQ #0x00088880
+.DQ #0x00000888
+.DQ #0x00000088
+.DQ #0x00000008
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x08888000
+.DQ #0x88800000
+.DQ #0x88000000
+.DQ #0x80000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000880
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x08800000
+.DQ #0x98888888
+.DQ #0x00988888
+.DQ #0x00000088
+.DQ #0x00000008
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x88888889
+.DQ #0x88888900
+.DQ #0x88000000
+.DQ #0x80000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000008
+.DQ #0x00000888
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x80000000
+.DQ #0x88800000
+.DQ #0x00088888
+.DQ #0x00888008
+.DQ #0x08800000
+.DQ #0x98000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x88888000
+.DQ #0x80088800
+.DQ #0x00000880
+.DQ #0x00000089
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0xFFF00000
+.DQ #0x00FFFFF0
+.DQ #0x00000FFF
+.DQ #0x0000000F
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000FFF
+.DQ #0x0FFFFF00
+.DQ #0xFFF00000
+.DQ #0xF0000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0xFFFFFFFF
+.DQ #0x00FFFFFF
+.DQ #0x0000000F
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0xFFFFFFFF
+.DQ #0xFFFFFF00
+.DQ #0xF0000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000FFF
+.DQ #0x00FFFFFF
+.DQ #0xFFF00000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0xFFF00000
+.DQ #0xFFFFFF00
+.DQ #0x00000FFF
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+:sunrise_rows
+.DQ #0x00010001
+.DQ #0x00020002
+.DQ #0x00030003
+.DQ #0x00040004
+.DQ #0x00050005
+.DQ #0x00060006
+.DQ #0x00070007
+.DQ #0x00080008
+.DQ #0x00090009
+.DQ #0x000A000A
+.DQ #0x000B000C
+.DQ #0x000C000B
+.DQ #0x000D000C
+.DQ #0x000E000D
+.DQ #0x000E000D
