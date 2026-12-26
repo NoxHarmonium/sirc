@@ -4,7 +4,7 @@ use nom_supreme::{
     error::ErrorTree,
     final_parser::{final_parser, Location},
 };
-use sirc_vm::debug_adapter::types::ObjectDebugInfo;
+use sirc_debug_info::ObjectDebugInfo;
 use toolchain::data::object::build_object;
 use toolchain::parsers::shared::parse_tokens;
 use toolchain::types::object::{

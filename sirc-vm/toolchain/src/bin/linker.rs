@@ -18,7 +18,7 @@
 use toolchain::data::linker::link_object;
 
 use clap::Parser;
-use sirc_vm::debug_adapter::debug_map::write_debug_map;
+use sirc_debug_info::write_debug_map;
 
 use std::fs::{read, write};
 use std::io;

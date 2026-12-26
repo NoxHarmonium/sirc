@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use line_col::LineColLookup;
 
-use crate::debug_adapter::types::{ProgramDebugInfo, ProgramPosition};
+use sirc_debug_info::{ProgramDebugInfo, ProgramPosition};
 
 fn flip_map(
     program_to_input_offset_mapping: &BTreeMap<ProgramPosition, usize>,

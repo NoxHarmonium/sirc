@@ -25,7 +25,7 @@ use std::{
 use clap::{CommandFactory, Parser};
 use log::{error, info, Level};
 
-use sirc_vm::debug_adapter::debug_map::read_debug_map;
+use sirc_debug_info::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
 use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 

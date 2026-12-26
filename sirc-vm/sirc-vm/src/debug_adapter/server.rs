@@ -23,9 +23,8 @@ use crate::debug_adapter::types::{
 };
 use crate::utils::lines::{translate_line_column_to_pc, translate_pc_to_line_column};
 
-use super::types::{
-    DebuggerChannels, DebuggerMessage, ProgramDebugInfo, ServerChannels, VmChannels, VmMessage,
-};
+use super::types::{DebuggerChannels, DebuggerMessage, ServerChannels, VmChannels, VmMessage};
+use sirc_debug_info::ProgramDebugInfo;
 
 // TODO: Make debug server options configurable with args or environment variables
 // category=Debugging

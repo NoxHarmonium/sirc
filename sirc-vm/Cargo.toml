@@ -3,6 +3,7 @@
 resolver = "2"
 
 members = [
+    "libs/sirc-debug-info",
     "libsirc",
     "toolchain",
     "sirc-vm",

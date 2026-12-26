@@ -2,9 +2,8 @@ use std::fs::{read, write};
 use std::io;
 use std::path::PathBuf;
 
-use crate::utils::path::add_extension;
-
-use super::types::ProgramDebugInfo;
+use crate::path::add_extension;
+use crate::ProgramDebugInfo;
 
 pub fn write_debug_map(debug_info_map: &ProgramDebugInfo, path: PathBuf) -> Result<(), io::Error> {
     let mut debug_map_path = path;

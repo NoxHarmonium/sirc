@@ -247,7 +247,7 @@ fn transfer_operand_hints_follow_the_direction_of_the_transfer() {
 
 #[test]
 fn linker_writes_the_debug_map_at_the_address_the_program_is_linked_to() {
-    use sirc_vm::debug_adapter::debug_map::read_debug_map;
+    use sirc_debug_info::read_debug_map;
 
     let directory = tempdir().unwrap();
     let (output, object) = assemble(

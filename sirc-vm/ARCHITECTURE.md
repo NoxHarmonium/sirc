@@ -22,13 +22,14 @@ All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 every
 | `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
 | `device-video` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
 | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
+| `sirc-debug-info` | lib | The debug information written beside a linked image, shared by the linker and the debugger |
 | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
 | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
 | `libsirc` | cdylib/staticlib | C API (via cargo-c) for `sirc-tiledit` to print assembly data |
 
 Dependency direction: `peripheral-bus` knows nothing about the CPU. `peripheral-cpu` depends on the bus.
 Devices depend on the bus only. `sirc-vm` depends on everything. `toolchain` depends on `peripheral-cpu`
-(for instruction encodings) and `sirc-vm`.
+(for instruction encodings) and `sirc-debug-info`.
 
 Direction: a window-free, thread-free core crate (issue 641).
 

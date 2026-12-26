@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 
-use sirc_vm::{
-    debug_adapter::types::{ObjectDebugInfo, ProgramDebugInfo},
-    utils::lines::{translate_line_column_to_pc, translate_pc_to_line_column},
-};
+use sirc_debug_info::{ObjectDebugInfo, ProgramDebugInfo};
+use sirc_vm::utils::lines::{translate_line_column_to_pc, translate_pc_to_line_column};
 
 static TEST_SOURCE_FILE_CONTENTS: &str = r"; Reserved space for 128x32 bit exception vectors
 .ORG 0x0000

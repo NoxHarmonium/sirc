@@ -1,0 +1,10 @@
+[package]
+name = "sirc_debug_info"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "The debug information of a linked image, shared by the linker and the debugger"
+
+[dependencies]
+postcard = { version = "1.0.8", features = ["alloc"] }
+serde = { version = "1.0.200", features = ["derive"] }

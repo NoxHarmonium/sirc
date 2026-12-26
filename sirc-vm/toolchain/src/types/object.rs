@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use peripheral_cpu::coprocessors::processing_unit::definitions::INSTRUCTION_SIZE_WORDS;
 use serde::{Deserialize, Serialize};
 
-use sirc_vm::debug_adapter::types::{ObjectDebugInfo, ObjectDebugInfoMap, ProgramDebugInfo};
+use sirc_debug_info::{ObjectDebugInfo, ObjectDebugInfoMap, ProgramDebugInfo};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq)]
 pub enum RefType {
