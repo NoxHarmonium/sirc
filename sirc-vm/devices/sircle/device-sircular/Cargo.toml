@@ -5,6 +5,6 @@ edition = "2021"
 rust-version.workspace = true
 
 [dependencies]
-frontend = { path = "../../../libs/frontend-base" }
+frontend_base = { path = "../../../libs/frontend-base" }
 peripheral_bus = { path = "../../bus" }
 log = "0.4.21"

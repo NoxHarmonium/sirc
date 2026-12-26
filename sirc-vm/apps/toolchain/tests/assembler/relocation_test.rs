@@ -1,5 +1,5 @@
 use super::support::assemble_object;
-use peripheral_cpu::coprocessors::processing_unit::{
+use device_cpu::coprocessors::processing_unit::{
     definitions::InstructionData, encoding::decode_instruction,
 };
 use std::io::ErrorKind;

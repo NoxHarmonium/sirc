@@ -1,16 +1,16 @@
 use super::common::{build_test_instruction, tick};
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAssertions, Device},
-    new_bus_peripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::{Faults, PendingFault},
         processing_unit::encoding::encode_instruction,
     },
     new_cpu_peripheral,
     registers::set_hardware_interrupt_enable,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAssertions, Device},
+    new_bus_peripheral,
 };
 
 #[test]

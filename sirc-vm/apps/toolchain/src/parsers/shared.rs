@@ -23,7 +23,7 @@ use crate::types::shared::{
     LabelToken, NumberToken, NumberType, OriginToken, Token, REF_TOKEN_LOWER_WORD_SUFFIX,
     REF_TOKEN_OFFSET_SUFFIX, REF_TOKEN_UPPER_WORD_SUFFIX,
 };
-use peripheral_cpu::coprocessors::processing_unit::definitions::{ShiftOperand, ShiftType};
+use device_cpu::coprocessors::processing_unit::definitions::{ShiftOperand, ShiftType};
 
 pub type AsmResult<'a, 'b, O> = IResult<&'a str, O, ErrorTree<&'b str>>;
 

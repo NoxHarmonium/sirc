@@ -11,11 +11,11 @@ use nom_supreme::error::ErrorTree;
 use nom_supreme::tag::complete::tag;
 use nom_supreme::ParserExt;
 
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ConditionFlags, ImmediateInstructionData, Instruction, InstructionData, ShiftType,
     StatusRegisterUpdateSource, MAX_SHIFT_COUNT,
 };
-use peripheral_cpu::registers::{AddressRegisterName, RegisterName};
+use device_cpu::registers::{AddressRegisterName, RegisterName};
 
 use super::opcodes;
 use super::shared::{lexeme, parse_comma_sep, parse_number, parse_symbol_reference, AsmResult};

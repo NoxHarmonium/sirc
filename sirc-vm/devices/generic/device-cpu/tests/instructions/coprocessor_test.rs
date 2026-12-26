@@ -1,8 +1,8 @@
 use super::common::{set_up_instruction_test, setup_test};
-use peripheral_bus::device::BusAssertions;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
 };
+use peripheral_bus::device::BusAssertions;
 
 #[test]
 fn old_magic_command_no_longer_terminates_the_simulation() {

@@ -8,31 +8,32 @@ December 2026. "Direction" statements come from the roadmap epics
 
 All crates are in one Cargo workspace (`sirc-vm/Cargo.toml`). Edition 2021 everywhere except `libsirc` (2024).
 
-| Crate | Kind | Role |
-| --- | --- | --- |
-| `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
-| `peripheral-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
-| `device-ram` | lib | RAM devices (standard, with latency, read-only) |
-| `device-sircular` | lib | SIRCULAR's registers in region 5, its serial channels, and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
-| `device-audio` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
-| `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
-| `frontend` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
-| `frontend-web` | cdylib | The console as a web page: a few exported functions, and the page that calls them |
-| `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
-| `frontend-window` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
-| `device-video` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
-| `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
-| `sirc-debug-info` | lib | The debug information written beside a linked image, shared by the linker and the debugger |
-| `sircle-machine` | lib | SIRCLE's wiring: which memory and chip is where on the bus |
-| `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
-| `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
-| `libsirc` | cdylib/staticlib | C API (via cargo-c) for `sirc-tiledit` to print assembly data |
+Crates are grouped by role. `devices/generic/` is not specific to the console and `devices/sircle/` is.
 
-Dependency direction: `peripheral-bus` knows nothing about the CPU. `peripheral-cpu` depends on the bus.
-Devices depend on the bus only. `sirc-vm` depends on everything. `toolchain` depends on `peripheral-cpu`
-(for instruction encodings) and `sirc-debug-info`.
+| Folder | Crate | Kind | Role |
+| --- | --- | --- | --- |
+| `apps/sirc-vm` | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
+| `apps/toolchain` | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
+| `apps/erence` | `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
+| `frontends/frontend-desktop` | `frontend-desktop` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
+| `frontends/frontend-web` | `frontend-web` | cdylib | The console as a web page: a few exported functions, and the page that calls them |
+| `devices/bus` | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
+| `devices/generic/device-cpu` | `device-cpu` | lib | The SIRC-1: control unit (`CpuPeripheral`), processing unit, exception unit, optional coprocessors (DMA, maths), registers |
+| `devices/generic/device-ram` | `device-ram` | lib | RAM devices (standard, with latency, read-only) |
+| `devices/generic/device-debug` | `device-debug` | lib | Simulator-only device for tests: exit the simulation, raise bus errors and interrupts |
+| `devices/sircle/device-sircada` | `device-sircada` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
+| `devices/sircle/device-sircas` | `device-sircas` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
+| `devices/sircle/device-sircular` | `device-sircular` | lib | SIRCULAR's registers in region 5, its serial channels, and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
+| `libs/frontend-base` | `frontend-base` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
+| `libs/sircle-machine` | `sircle-machine` | lib | SIRCLE's chips and wiring: which memory and chip is where on the bus |
+| `libs/sirc-debug-info` | `sirc-debug-info` | lib | The debug information written beside a linked image, shared by the linker and the debugger |
+| `libs/sirc-umf` | `sirc-umf` | lib | The SIRCAS behavioural model, counted in `CLKI` cycles. Also the backend for the SIRCUM FERENCE tools (E10) |
+| `clibs/libsirc` | `libsirc` | cdylib/staticlib | C API (via cargo-c) for `sirc-tiledit` to print assembly data |
 
-Direction: a window-free, thread-free core crate (issue 641).
+Dependency direction: `peripheral-bus` knows nothing about the CPU. `device-cpu` depends on the bus.
+Devices depend on the bus and on libraries, never on an app. `sircle-machine` puts the console's chips on the bus, and
+`sirc-vm` and `frontend-web` both build on it, so the browser build takes in no window, debugger or threads. `toolchain`
+depends on `device-cpu` (for instruction encodings) and `sirc-debug-info`.
 
 ## The simulation model
 
@@ -171,7 +172,7 @@ interrupt, or an aborted vector fetch.
 ### Video
 
 `devices/sircle/device-sircada/src/lib.rs` models a tile-based picture unit that renders as the clock advances and hands each finished
-frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-window` crate's `WindowFrontend` is the window for
+frame to a `Frontend` (`HeadlessFrontend` in tests and benchmarks; the `frontend-desktop` crate's `WindowFrontend` is the window for
 `--enable-video`). `fetch.rs`, `sprite.rs` and `iso.rs` are the parts of the picture, and `types.rs` defines formats
 with `modular-bitfield`. Tests use `insta` snapshots with PNGs. What it does not yet match in the SIRCADA manual is
 listed in the manual's `STATUS.md`.
@@ -185,7 +186,7 @@ segment offset.
 
 ### The host side
 
-The chips see only the `Frontend` and `AudioSink` traits in the `frontend` crate, which has no dependencies. The desktop
+The chips see only the `Frontend` and `AudioSink` traits in the `frontend-base` crate, which has no dependencies. The desktop
 window is `winit` (window and keyboard), `pixels` (scaling), `cpal` (sound) and `gilrs` (gamepads). A game framework was
 not used because each owns the main loop, and the simulator has to own its clock. These stay out of the core crates, so
 that the core builds for a browser. `pixels` tends to lag behind `wgpu`; if it falls too far, drawing to a `wgpu`
@@ -204,7 +205,7 @@ and the DAP thread share state through channels and a mutex.
 - **Integration tests** in each crate's `tests/` with a `mod.rs`. CPU tests are in `devices/generic/device-cpu/tests/`:
   `instructions/` (property tests with `quickcheck`) and `exceptions/` (cycle-by-cycle bus expectations built with
   `common.rs`, `run_expectations`). Bus devices in tests are `BusPeripheral` plus stub devices.
-- **Snapshot tests** with `insta` (YAML) in `toolchain` and `device-video`.
+- **Snapshot tests** with `insta` (YAML) in `toolchain` and `device-sircada`.
 - **Examples** in `examples/*/`: each has a Makefile with `all`, `run`, `debug` and `check`, where `check` diffs a
   register dump (or hex dump) against an `expected` file. CI runs the list in `.github/workflows/sirc-vm.yml`.
 - **Benchmark** `sirc-vm/apps/sirc-vm/benches/byte_sieve.rs` (criterion), notes in `performance-notes.md`.

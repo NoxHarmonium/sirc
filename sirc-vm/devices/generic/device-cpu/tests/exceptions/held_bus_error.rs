@@ -3,14 +3,14 @@
 //! it"), so the extra cycles must not raise a second fault.
 
 use super::common::tick;
-use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::{
         vectors::{BUS_FAULT, BUS_PROTECTION_FAULT},
         ExceptionPriorities,
     },
     new_cpu_peripheral,
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
 
 fn held_error_raises_one_fault(bus_error: bool, bus_protection_error: bool, vector: u8) {
     let mut cpu = new_cpu_peripheral();

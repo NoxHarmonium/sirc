@@ -8,13 +8,7 @@
 //! the one the machine has. The cases with no waits (the manual's first table) have no region of
 //! SIRCLE to run from, so they use plain RAM that never waits.
 
-use device_ram::new_ram_device_with_latency;
-use peripheral_bus::{
-    clock::{Region, CYCLES_PER_LINE},
-    device::{BusAccessType, BusAssertions},
-    new_bus_peripheral, BusPeripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
         encoding::encode_instruction,
@@ -22,6 +16,12 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
     CpuPeripheral,
+};
+use device_ram::new_ram_device_with_latency;
+use peripheral_bus::{
+    clock::{Region, CYCLES_PER_LINE},
+    device::{BusAccessType, BusAssertions},
+    new_bus_peripheral, BusPeripheral,
 };
 use sirc_vm::utils::cpu_from_bus::cpu_from_bus;
 use sircle_machine::Sircle;

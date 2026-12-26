@@ -11,15 +11,15 @@ use crate::{
     },
     types::object::RefType,
 };
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData,
         ShiftOperand, ShiftType,
     },
     registers::AddressRegisterName,
 };
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =

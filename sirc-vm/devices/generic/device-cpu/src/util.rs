@@ -4,7 +4,7 @@
 /// E.g. if bits 3, 2 and 0 were set, the highest active bit is 4 (e.g 0xC would be 0x8)
 ///
 /// ```
-/// use peripheral_cpu::util::find_highest_active_bit;
+/// use device_cpu::util::find_highest_active_bit;
 /// use assert_hex::assert_eq_hex;
 ///
 /// assert_eq_hex!(0x00, find_highest_active_bit(0x00));
@@ -35,7 +35,7 @@ pub fn find_highest_active_bit(bit_field: u8) -> u8 {
 /// Clears bits below `index`; indices at or above the word width clear all bits.
 ///
 /// ```
-/// use peripheral_cpu::util::mask_bits_below_index;
+/// use device_cpu::util::mask_bits_below_index;
 /// assert_eq!(mask_bits_below_index(0b1111, 2), 0b1100);
 /// assert_eq!(mask_bits_below_index(0xff, 0), 0xff);
 /// assert_eq!(mask_bits_below_index(0xff, 8), 0);

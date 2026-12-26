@@ -3,13 +3,13 @@ use crate::parsers::instruction::{
 };
 use crate::parsers::shared::split_shift_definition_data;
 use crate::types::instruction::InstructionToken;
-use nom::branch::alt;
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     Instruction, InstructionData, RegisterInstructionData, ShiftOperand, ShiftType,
     StatusRegisterUpdateSource,
 };
+use nom::branch::alt;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 
 fn tag_to_instruction(tag: &str) -> Instruction {
     match tag {
@@ -46,7 +46,7 @@ use super::super::shared::AsmResult;
 /// ```
 /// use toolchain::parsers::opcodes::arithmetic_register::arithmetic_register;
 /// use toolchain::types::instruction::InstructionToken;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData, ShiftType};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData, ShiftType};
 ///
 /// let (_, parsed_instruction) = arithmetic_register("ADDR|>= r1, r3, RTL #4\n").unwrap();
 /// let (op_code, r1, r2, r3, shift_type, shift_count, condition_flag, additional_flags) = match parsed_instruction.instruction {

@@ -1,11 +1,11 @@
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
         RegisterInstructionData, ShiftOperand, ShiftType,
     },
     registers::{AddressRegisterIndexing, AddressRegisterName, RegisterName, Registers},
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common;
 

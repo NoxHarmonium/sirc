@@ -9,11 +9,11 @@ pub mod exports;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use device_cpu::new_cpu_peripheral;
 use device_debug::new_debug_device;
-use frontend::pad::{PadButtons, SharedPad};
-use frontend::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
+use frontend_base::pad::{PadButtons, SharedPad};
+use frontend_base::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
 use peripheral_bus::{clock::Region, device::BusAssertions, new_bus_peripheral, BusPeripheral};
-use peripheral_cpu::new_cpu_peripheral;
 use sircle_machine::{sample_rate_hz, Audio, Chips, Sircle};
 
 /// What the console has made since the page last took it.

@@ -39,8 +39,8 @@ as a batch register push/pop, also checked with and without the chip.
 
 Rust callers can use `new_cpu_peripheral_with_config(CpuConfig { ... })` with a
 list of boxed `OptionalCoprocessor` implementations, such as
-`peripheral_cpu::coprocessors::dma::DmaCoprocessor::default()` or
-`peripheral_cpu::coprocessors::maths::MathsCoprocessor::default()`. The existing
+`device_cpu::coprocessors::dma::DmaCoprocessor::default()` or
+`device_cpu::coprocessors::maths::MathsCoprocessor::default()`. The existing
 `new_cpu_peripheral()` constructor retains the empty default configuration.
 IDs 0 and 1 are reserved for the mandatory units; duplicate IDs and IDs outside
 2–15 are rejected.

@@ -6,12 +6,7 @@
 //! have their own cycle-exact tests (`dma/` and `maths.rs`); this file covers every other row
 //! and the wait-state formulas in the appendix ("Memory Access").
 
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, BusOperation, Device},
-    reset_unit::ResetUnit,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::ExceptionUnitOpCodes, execution::construct_exception_unit_command,
@@ -27,6 +22,11 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{set_hardware_interrupt_enable, AddressRegisterName, RegisterName},
     CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, BusOperation, Device},
+    reset_unit::ResetUnit,
 };
 use std::collections::BTreeMap;
 

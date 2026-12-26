@@ -1,9 +1,9 @@
 use super::common::{complete_entry, tick};
-use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::{vectors::DOUBLE_FAULT_VECTOR, Faults},
     decode_fault_metadata_register, new_cpu_peripheral, raise_fault,
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
 
 #[test]
 fn nested_faults_keep_original_and_escalating_causes_including_double_fault_handlers() {

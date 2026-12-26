@@ -18,14 +18,14 @@
     clippy::cast_sign_loss
 )]
 
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
         RegisterInstructionData, ShiftOperand, ShiftType,
     },
     registers::{AddressRegisterIndexing, RegisterIndexing, Registers},
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common::{self, TestCpuState};
 
@@ -961,7 +961,7 @@ fn a_false_brsr_neither_branches_nor_links() {
 
 // Chapter 7: the bit positions of the three formats ------------------------------------------
 
-use peripheral_cpu::coprocessors::processing_unit::{
+use device_cpu::coprocessors::processing_unit::{
     definitions::ShortImmediateInstructionData,
     encoding::{decode_instruction, encode_instruction},
 };

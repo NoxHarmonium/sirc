@@ -1,17 +1,17 @@
 use std::cell::RefCell;
 
-use device_debug::new_debug_device;
-use peripheral_bus::{
-    device::{BusAccessType, BusAssertions},
-    new_bus_peripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
         encoding::encode_instruction,
     },
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
+};
+use device_debug::new_debug_device;
+use peripheral_bus::{
+    device::{BusAccessType, BusAssertions},
+    new_bus_peripheral,
 };
 use sirc_vm::{next_trace_path, run_vm_traced, TraceDetail, Vm};
 use sircle_machine::{Sircle, DEBUG_ADDRESS};

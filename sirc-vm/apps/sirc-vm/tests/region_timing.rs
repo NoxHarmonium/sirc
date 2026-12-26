@@ -4,6 +4,14 @@
 //! The cycle count of an instruction is the number of polls from the first request of its own
 //! fetch to the first request of the next one.
 
+use device_cpu::{
+    coprocessors::processing_unit::{
+        definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
+        encoding::encode_instruction,
+    },
+    new_cpu_peripheral,
+    registers::{AddressRegisterName, RegisterName},
+};
 use device_ram::new_ram_device_with_latency;
 use peripheral_bus::{
     device::{BusAccessType, BusAssertions},
@@ -13,14 +21,6 @@ use peripheral_bus::{
         WORKING_MEMORY_CYCLES,
     },
     BusPeripheral,
-};
-use peripheral_cpu::{
-    coprocessors::processing_unit::{
-        definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
-        encoding::encode_instruction,
-    },
-    new_cpu_peripheral,
-    registers::{AddressRegisterName, RegisterName},
 };
 
 const INSTRUCTIONS: usize = 6;

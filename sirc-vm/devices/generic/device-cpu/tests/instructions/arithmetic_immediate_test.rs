@@ -1,12 +1,12 @@
 use assert_hex::assert_eq_hex;
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
         StatusRegisterUpdateSource,
     },
     registers::{set_sr_bit, sr_bit_is_set, RegisterIndexing, Registers, StatusRegisterFields},
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common;
 

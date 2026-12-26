@@ -5,7 +5,7 @@ use log::info;
 /// Runs frames until the closure says to stop.
 ///
 /// The closure runs the machine up to the end of a frame and returns whether the simulation is over.
-/// This loop does not keep time: a frontend that shows frames to a clock (`frontend::pacing`) holds
+/// This loop does not keep time: a frontend that shows frames to a clock (`frontend_base::pacing`) holds
 /// each one back until it is due, and with none (headless, or no video) the simulation runs as fast as
 /// it can.
 pub fn start_loop(mut closure: impl FnMut() -> (bool, u32)) {

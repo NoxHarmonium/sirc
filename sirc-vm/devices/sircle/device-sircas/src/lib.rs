@@ -13,7 +13,7 @@
 
 use std::any::Any;
 
-use frontend::{AudioSink, StereoSample};
+use frontend_base::{AudioSink, StereoSample};
 
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device, InterruptLine};
 use peripheral_bus::memory_mapped_device::{MemoryMapped, MemoryMappedDevice};

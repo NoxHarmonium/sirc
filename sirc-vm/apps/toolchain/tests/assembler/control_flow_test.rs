@@ -1,12 +1,12 @@
-use nom_supreme::{
-    error::ErrorTree,
-    final_parser::{final_parser, Location},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData,
     },
     registers::{AddressRegisterName, RegisterName},
+};
+use nom_supreme::{
+    error::ErrorTree,
+    final_parser::{final_parser, Location},
 };
 use toolchain::{
     parsers::shared::parse_tokens,

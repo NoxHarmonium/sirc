@@ -1,9 +1,5 @@
 use super::common::{complete_entry, tick};
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::{vectors::SEGMENT_OVERFLOW_FAULT, Faults},
         processing_unit::{
@@ -20,6 +16,10 @@ use peripheral_cpu::{
         RegisterName, Registers, StatusRegisterFields,
     },
     CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, Device},
 };
 
 fn immediate(

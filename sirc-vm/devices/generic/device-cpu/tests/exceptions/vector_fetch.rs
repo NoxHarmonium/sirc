@@ -1,5 +1,4 @@
-use peripheral_bus::device::{BusAccessType, BusAssertions, BusOperation, Device};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::{
         definitions::{
             vectors::{
@@ -12,6 +11,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{set_hardware_interrupt_enable, ExceptionLinkRegister, FullAddressRegisterAccess},
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions, BusOperation, Device};
 
 use super::common::tick;
 

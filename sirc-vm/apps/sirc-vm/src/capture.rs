@@ -6,8 +6,8 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use frontend::pad::PadButtons;
-use frontend::{Frame, Frontend, FrontendError, InputState, StereoSample};
+use frontend_base::pad::PadButtons;
+use frontend_base::{Frame, Frontend, FrontendError, InputState, StereoSample};
 
 /// What port 1 holds from each frame on, in frame order.
 pub type InputScript = Vec<(u64, PadButtons)>;

@@ -1,5 +1,5 @@
 use assert_hex::assert_eq_hex;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::ExceptionPriorities,
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,

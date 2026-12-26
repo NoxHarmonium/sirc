@@ -157,7 +157,7 @@ fn copy_chunks_use_the_real_register_window_including_short_and_overlapping_chun
 
 #[test]
 fn copy_advances_both_pairs_atomically_after_acknowledged_words() {
-    use peripheral_cpu::{
+    use device_cpu::{
         coprocessors::exception_unit::definitions::Faults,
         decode_fault_metadata_register,
         registers::{set_sr_bit, StatusRegisterFields},

@@ -27,7 +27,7 @@ use crate::types::{
     Backgrounds, PaletteRegister, PaletteSize, PpuPixel, PpuRegisters, TileLine, TileSize,
     TilemapEntry, TilemapSize, PIXEL_BUFFER_SIZE,
 };
-use frontend::{Frame, Frontend, HeadlessFrontend};
+use frontend_base::{Frame, Frontend, HeadlessFrontend};
 use log::info;
 use peripheral_bus::clock::Region;
 use peripheral_bus::device::InterruptLine;
@@ -1581,7 +1581,7 @@ mod tests {
         new_video_device, ppu_colour_to_rgb, unpack_rgb, RenderStateMachine, VideoDevice,
         HEIGHT_PIXELS, PALETTE_SIZE, WIDTH_PIXELS,
     };
-    use frontend::{Frame, Frontend};
+    use frontend_base::{Frame, Frontend};
     use image::ImageFormat;
     use oxipng::{optimize_from_memory, Options, StripChunks};
     use peripheral_bus::clock::{Region, CYCLES_PER_LINE};
@@ -1869,7 +1869,7 @@ mod tests {
     }
 
     impl Frontend for Recorder {
-        fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), frontend::FrontendError> {
+        fn present_frame(&mut self, frame: Frame<'_>) -> Result<(), frontend_base::FrontendError> {
             self.seen.borrow_mut().frames.push((
                 frame.width(),
                 frame.height(),
@@ -1877,11 +1877,11 @@ mod tests {
             ));
             Ok(())
         }
-        fn push_audio(&mut self, _: &[frontend::StereoSample]) {}
-        fn poll_input(&mut self) -> frontend::InputState {
-            frontend::InputState {
+        fn push_audio(&mut self, _: &[frontend_base::StereoSample]) {}
+        fn poll_input(&mut self) -> frontend_base::InputState {
+            frontend_base::InputState {
                 quit_requested: self.quit,
-                ..frontend::InputState::default()
+                ..frontend_base::InputState::default()
             }
         }
         fn service(&mut self) -> bool {
@@ -1991,14 +1991,14 @@ mod tests {
     // Looking after the window at a breakpoint is not a frame, so the controllers must not change.
     #[test]
     fn servicing_the_host_leaves_the_controllers_as_the_last_frame_had_them() {
-        use frontend::pad::{PadBridge, PadButtons, SharedPad};
+        use frontend_base::pad::{PadBridge, PadButtons, SharedPad};
 
         let pads: [SharedPad; 2] = Default::default();
         pads[0].set(Some(PadButtons::A));
-        let mut host = frontend::HeadlessFrontend::new();
-        host.set_input(frontend::InputState {
+        let mut host = frontend_base::HeadlessFrontend::new();
+        host.set_input(frontend_base::InputState {
             pads: [Some(PadButtons::B), None],
-            ..frontend::InputState::default()
+            ..frontend_base::InputState::default()
         });
         let mut video_device = new_video_device(
             Region::Ntsc,

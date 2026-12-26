@@ -1,5 +1,4 @@
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
         RegisterInstructionData, ShiftOperand, ShiftType,
@@ -9,6 +8,7 @@ use peripheral_cpu::{
         StatusRegisterFields,
     },
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common;
 

@@ -1,7 +1,7 @@
 use super::numeric::{Constants, NumericField, NumericOperand, NumericPlaceholder};
 use crate::data::object::AssemblyError;
 use crate::types::data::RefToken;
-use peripheral_cpu::coprocessors::processing_unit::definitions::InstructionData;
+use device_cpu::coprocessors::processing_unit::definitions::InstructionData;
 
 #[derive(Debug, Clone)]
 pub struct InstructionToken {

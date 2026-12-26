@@ -1,6 +1,5 @@
 use super::common::tick;
-use peripheral_bus::conversion::bytes_to_words;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::Faults,
         processing_unit::{
@@ -14,6 +13,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{set_sr_bit, AddressRegisterName, RegisterName, StatusRegisterFields},
 };
+use peripheral_bus::conversion::bytes_to_words;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Destination {

@@ -77,9 +77,9 @@ fn do_shift(
 /// Should match the hardware as closely as possible.
 ///
 /// ```
-/// use peripheral_cpu::registers::{Registers, sr_bit_is_set, StatusRegisterFields, set_sr_bit};
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{Instruction, ConditionFlags, StatusRegisterUpdateSource};
-/// use peripheral_cpu::coprocessors::processing_unit::stages::fetch_and_decode::decode_and_register_fetch;
+/// use device_cpu::registers::{Registers, sr_bit_is_set, StatusRegisterFields, set_sr_bit};
+/// use device_cpu::coprocessors::processing_unit::definitions::{Instruction, ConditionFlags, StatusRegisterUpdateSource};
+/// use device_cpu::coprocessors::processing_unit::stages::fetch_and_decode::decode_and_register_fetch;
 ///
 /// let mut registers = Registers::default();
 /// // Raw register field 0x4 now names r5 (r1..r7 occupy 0x0..0x6, sr moved to 0x7).

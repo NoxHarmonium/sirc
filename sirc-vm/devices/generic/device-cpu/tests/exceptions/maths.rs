@@ -1,16 +1,16 @@
 use super::optional_machine::Machine;
-use peripheral_bus::{
-    device::{BusAccessType, BusAssertions},
-    memory_mapped_device::new_stub_memory_mapped_device,
-    new_bus_peripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::Faults, maths::MathsCoprocessor,
         processing_unit::definitions::ConditionFlags,
     },
     registers::{set_sr_bit, StatusRegisterFields},
     CpuConfig, CpuPeripheral,
+};
+use peripheral_bus::{
+    device::{BusAccessType, BusAssertions},
+    memory_mapped_device::new_stub_memory_mapped_device,
+    new_bus_peripheral,
 };
 
 const MULU: u16 = 0x3000;
@@ -283,14 +283,14 @@ fn issuing_fetch_waits_extend_total_time_without_changing_arithmetic_steps() {
 
 #[test]
 fn maths_and_dma_dispatch_back_to_back_without_sharing_hidden_state() {
-    use peripheral_bus::conversion::bytes_to_words;
-    use peripheral_cpu::coprocessors::{
+    use device_cpu::coprocessors::{
         dma::DmaCoprocessor,
         processing_unit::{
             definitions::{ImmediateInstructionData, Instruction, InstructionData},
             encoding::encode_instruction,
         },
     };
+    use peripheral_bus::conversion::bytes_to_words;
     const DMAW_ONE_WORD_FROM_A: u16 = 0x2901;
     let mut m = Machine::with_config(
         MULU,

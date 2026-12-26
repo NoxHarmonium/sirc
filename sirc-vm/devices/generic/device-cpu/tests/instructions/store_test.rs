@@ -1,6 +1,4 @@
-use num::FromPrimitive;
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{
             ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
@@ -13,6 +11,8 @@ use peripheral_cpu::{
         Registers, SegmentedAddress,
     },
 };
+use num::FromPrimitive;
+use peripheral_bus::BusPeripheral;
 use quickcheck::{Arbitrary, Gen, TestResult};
 
 use crate::instructions::common;

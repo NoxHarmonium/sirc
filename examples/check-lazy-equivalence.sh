@@ -21,7 +21,7 @@ else
     for MAKEFILE in */Makefile; do
         EXAMPLE="$(dirname "$MAKEFILE")"
         # erence plays a whole song, about 49 million clocks, too long to trace twice on every run.
-        # Lazy polling of the audio device is still compared by audio-sequence and by device-audio's
+        # Lazy polling of the audio device is still compared by audio-sequence and by device-sircas's
         # tests.
         if [ "$EXAMPLE" = erence ]; then
             echo "skip $EXAMPLE (too long; name it to compare it)"

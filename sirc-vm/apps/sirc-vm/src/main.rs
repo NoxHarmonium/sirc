@@ -29,24 +29,24 @@ use sirc_debug_info::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
 use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
+use device_cpu::{
+    coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
+    new_cpu_peripheral_with_config, CpuConfig,
+};
 use device_debug::new_debug_device;
 use device_sircular::{
     host::{Loopback, Stdio, Tcp, Unwritten},
     serial::Endpoint,
 };
 #[cfg(feature = "video")]
-use frontend::pad::PadBridge;
-use frontend::{
+use frontend_base::pad::PadBridge;
+use frontend_base::{
     pad::{PadButtons, SharedPad},
     wav::LazyWav,
     AudioSink, SharedSink, Tee,
 };
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
-use peripheral_cpu::{
-    coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
-    new_cpu_peripheral_with_config, CpuConfig,
-};
 use sirc_vm::utils::join::join_within;
 use sircle_machine::{sample_rate_hz, Audio, Chips, ExtraRam, Sircle};
 
@@ -54,7 +54,7 @@ use sircle_machine::{sample_rate_hz, Audio, Chips, ExtraRam, Sircle};
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
 
 #[cfg(feature = "video")]
-use device_video::{HEIGHT_PIXELS, WIDTH_PIXELS};
+use device_sircada::{HEIGHT_PIXELS, WIDTH_PIXELS};
 
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
     let format_error = || {
@@ -328,14 +328,14 @@ fn main() {
     stderrlog::new()
         .module(module_path!())
         .modules(vec![
-            "device_audio",
+            "device_sircas",
             "device_debug",
             "device_ram",
             "device_sircular",
-            "device_video",
-            "frontend_window",
+            "device_sircada",
+            "frontend_desktop",
             "peripheral_bus",
-            "peripheral_cpu",
+            "device_cpu",
             "sircle_machine",
         ])
         .quiet(args.verbose.is_silent())
@@ -660,7 +660,7 @@ fn map_sircle(
 
     #[cfg(feature = "video")]
     if args.enable_video {
-        let window = frontend_window::WindowFrontend::open(
+        let window = frontend_desktop::WindowFrontend::open(
             "SIRC - Video Device",
             WIDTH_PIXELS as usize,
             HEIGHT_PIXELS as usize,
@@ -721,7 +721,7 @@ fn map_sircle(
         }
         #[cfg(feature = "video")]
         if args.play_audio {
-            match frontend_window::audio::LiveAudio::open(sample_rate_hz(region)) {
+            match frontend_desktop::audio::LiveAudio::open(sample_rate_hz(region)) {
                 Ok(live) => sinks.push(Box::new(live)),
                 Err(error) => Args::command()
                     .error(clap::error::ErrorKind::Io, error.to_string())

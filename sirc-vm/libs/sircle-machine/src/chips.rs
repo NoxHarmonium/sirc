@@ -1,9 +1,9 @@
 //! Making the console's own chips and plugging the host into them.
 
-use device_audio::{new_audio_device, CLKI_PER_FRAME};
+use device_sircada::new_video_device;
+use device_sircas::{new_audio_device, CLKI_PER_FRAME};
 use device_sircular::{controller::new_standard_pad, new_sircular_device, serial::Endpoint};
-use device_video::new_video_device;
-use frontend::{pad::SharedPad, AudioSink, Frontend};
+use frontend_base::{pad::SharedPad, AudioSink, Frontend};
 use peripheral_bus::clock::Region;
 
 use crate::Sircle;
@@ -60,9 +60,9 @@ impl Sircle {
         }
         machine.audio = match chips.audio {
             Audio::Absent => None,
-            Audio::Unheard => Some(Box::new(new_audio_device(device_audio::Policy::default()))),
+            Audio::Unheard => Some(Box::new(new_audio_device(device_sircas::Policy::default()))),
             Audio::Into(sink) => Some(Box::new(
-                new_audio_device(device_audio::Policy::default()).with_output(sink),
+                new_audio_device(device_sircas::Policy::default()).with_output(sink),
             )),
         };
         machine

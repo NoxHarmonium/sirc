@@ -5,13 +5,13 @@ use crate::parsers::instruction::{
 };
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::NumericField;
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ImmediateInstructionData, Instruction, InstructionData,
+};
+use device_cpu::registers::{AddressRegisterName, RegisterName};
 use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
-    ImmediateInstructionData, Instruction, InstructionData,
-};
-use peripheral_cpu::registers::{AddressRegisterName, RegisterName};
 
 ///
 /// Parses meta instructions that encode into exception co-processor COP instructions
@@ -19,7 +19,7 @@ use peripheral_cpu::registers::{AddressRegisterName, RegisterName};
 /// ```
 /// use toolchain::parsers::opcodes::exception::exception;
 /// use toolchain::types::instruction::InstructionToken;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData};
 /// use nom_supreme::error::ErrorTree;
 /// use nom_supreme::final_parser::{final_parser, Location};
 ///

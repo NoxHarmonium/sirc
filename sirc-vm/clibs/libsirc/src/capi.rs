@@ -16,7 +16,7 @@ pub struct CTilemap {
     pub label: *const c_char,
     /// The comment printed above this tilemap data for humans to read
     pub comment: *const c_char,
-    /// The tilemap entries that define how the tiles are laid out (see TilemapEntry type in device-video)
+    /// The tilemap entries that define how the tiles are laid out (see TilemapEntry type in device-sircada)
     ///     pub tile_index: B10, // 10 bits
     ///     pub palette_select: B3, // 3 bits
     ///     pub priority: B1, // 1 bit

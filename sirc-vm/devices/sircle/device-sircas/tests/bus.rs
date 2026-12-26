@@ -7,7 +7,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use device_audio::{new_audio_device, AudioDevice, Policy, RAM_WINDOW};
+use device_sircas::{new_audio_device, AudioDevice, Policy, RAM_WINDOW};
 use peripheral_bus::device::{BusAssertions, BusOperation, Cycle, Device, LEVEL_THREE_INTERRUPT};
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
@@ -431,7 +431,7 @@ fn a_write_to_seq_period_on_a_sample_boundary_does_not_raise_irq3_in_the_same_re
 fn a_bulk_load_that_is_one_word_too_big_for_the_audio_memory_is_refused_and_one_that_fits_is_kept()
 {
     use peripheral_bus::memory_mapped_device::MemoryMappedDevice as _;
-    let words = device_audio::RAM_WORDS;
+    let words = device_sircas::RAM_WORDS;
     let load = |bytes: usize| {
         let (mut bus, _) = bus_with(vec![], new_audio_device(Policy::default()), false);
         let image: Vec<u8> = (0..bytes).map(|byte| (byte % 251) as u8 + 1).collect();

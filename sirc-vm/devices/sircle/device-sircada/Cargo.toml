@@ -1,5 +1,5 @@
 [package]
-name = "device_video"
+name = "device_sircada"
 version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 [dependencies]
 peripheral_bus = { path = "../../bus" }
 log = "0.4.21"
-frontend = { path = "../../../libs/frontend-base" }
+frontend_base = { path = "../../../libs/frontend-base" }
 modular-bitfield = "0.13.0"
 
 [dev-dependencies]

@@ -7,13 +7,13 @@ use crate::parsers::instruction::{
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::types::object::RefType;
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData, ShiftOperand,
     ShiftType,
 };
-use peripheral_cpu::registers::AddressRegisterName;
+use device_cpu::registers::AddressRegisterName;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 
 pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();

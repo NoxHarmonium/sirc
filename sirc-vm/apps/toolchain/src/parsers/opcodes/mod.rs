@@ -20,9 +20,9 @@ pub mod meta;
 pub mod mov;
 pub mod store;
 
+use device_cpu::registers::{AddressRegisterName, RegisterName};
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
-use peripheral_cpu::registers::{AddressRegisterName, RegisterName};
 
 fn address_register_halves(address_register: &AddressRegisterName) -> (RegisterName, RegisterName) {
     match address_register {

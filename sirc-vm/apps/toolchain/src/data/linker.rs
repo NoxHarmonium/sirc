@@ -1,10 +1,8 @@
 use crate::types::object::{ObjectDefinition, RefType};
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, INSTRUCTION_SIZE_WORDS,
 };
-use peripheral_cpu::coprocessors::processing_unit::encoding::{
-    decode_instruction, encode_instruction,
-};
+use device_cpu::coprocessors::processing_unit::encoding::{decode_instruction, encode_instruction};
 use std::io;
 
 #[allow(

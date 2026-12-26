@@ -275,7 +275,7 @@ impl SegmentedAddress for (u16, u16) {
     /// Tag bits are retained internally; CPU bus presentation masks to 24 bits.
     ///
     /// ```
-    /// use peripheral_cpu::registers::SegmentedAddress;
+    /// use device_cpu::registers::SegmentedAddress;
     ///
     /// let segmented_address = (0xCAFE, 0xCAFE);
     /// assert_eq!(segmented_address.to_full_address(), 0xCAFECAFE);
@@ -327,7 +327,7 @@ impl FullAddressRegisterAccess for Registers {
 /// retaining tag bits in the high register.
 ///
 /// ```
-/// use peripheral_cpu::registers::FullAddress;
+/// use device_cpu::registers::FullAddress;
 ///
 /// let full_address = 0xCAFECAFE;
 /// assert_eq!(full_address.to_segmented_address(), (0xCAFE, 0xCAFE));
@@ -346,7 +346,7 @@ impl FullAddress for u32 {
 /// Returns true if the given status register bit is set in a value, otherwise false
 ///
 /// ```
-/// use peripheral_cpu::registers::{sr_bit_is_set_value, StatusRegisterFields};
+/// use device_cpu::registers::{sr_bit_is_set_value, StatusRegisterFields};
 ///
 /// assert_eq!(true, sr_bit_is_set_value(StatusRegisterFields::Overflow, 0x0008));
 /// assert_eq!(false, sr_bit_is_set_value(StatusRegisterFields::Carry, 0x0008));
@@ -362,7 +362,7 @@ pub fn sr_bit_is_set_value(field: StatusRegisterFields, value: u16) -> bool {
 /// status register, otherwise false.
 ///
 /// ```
-/// use peripheral_cpu::registers::{sr_bit_is_set, Registers, StatusRegisterFields};
+/// use device_cpu::registers::{sr_bit_is_set, Registers, StatusRegisterFields};
 ///
 /// let mut registers = Registers {
 ///     sr: 0x0008,
@@ -382,7 +382,7 @@ pub fn sr_bit_is_set(field: StatusRegisterFields, registers: &Registers) -> bool
 /// Sets a register field (flag) in the value.
 ///
 /// ```
-/// use peripheral_cpu::registers::{set_sr_bit_value, sr_bit_is_set_value, Registers, StatusRegisterFields};
+/// use device_cpu::registers::{set_sr_bit_value, sr_bit_is_set_value, Registers, StatusRegisterFields};
 ///
 /// let mut value: u16 = 0;
 ///
@@ -400,7 +400,7 @@ pub fn set_sr_bit_value(field: StatusRegisterFields, value: &mut u16) {
 /// Sets a register field (flag) in the status register.
 ///
 /// ```
-/// use peripheral_cpu::registers::{set_sr_bit, sr_bit_is_set, Registers, StatusRegisterFields};
+/// use device_cpu::registers::{set_sr_bit, sr_bit_is_set, Registers, StatusRegisterFields};
 ///
 /// let mut registers = Registers {
 ///     sr: 0x0000,
@@ -441,7 +441,7 @@ pub fn clear_sr_bit_value(field: StatusRegisterFields, value: &mut u16) {
 /// Clears a register field (flag) in the status register.
 ///
 /// ```
-/// use peripheral_cpu::registers::{clear_sr_bit, sr_bit_is_set, Registers, StatusRegisterFields};
+/// use device_cpu::registers::{clear_sr_bit, sr_bit_is_set, Registers, StatusRegisterFields};
 ///
 /// let mut registers = Registers {
 ///     sr: 0x000C,
@@ -465,7 +465,7 @@ pub fn clear_sr_bit(field: StatusRegisterFields, registers: &mut Registers) {
 /// Note: Hardware interrupt 5 is an NMI and is always enabled (bit 4 is always set)
 ///
 /// ```
-/// use peripheral_cpu::registers::{get_hardware_interrupt_enable, Registers};
+/// use device_cpu::registers::{get_hardware_interrupt_enable, Registers};
 ///
 /// let mut registers = Registers::default();
 ///
@@ -495,7 +495,7 @@ pub fn get_hardware_interrupt_enable(registers: &Registers) -> u8 {
 /// Note: Hardware interrupt 5 is an NMI and cannot be disabled (bit 4 is ignored)
 ///
 /// ```
-/// use peripheral_cpu::registers::{set_hardware_interrupt_enable, Registers};
+/// use device_cpu::registers::{set_hardware_interrupt_enable, Registers};
 ///
 /// let mut registers = Registers::default();
 /// registers.sr = 0b1100_0001 << u8::BITS;
@@ -563,7 +563,7 @@ pub fn register_name_to_index(name: &str) -> u8 {
 /// otherwise false.
 ///
 /// ```
-/// use peripheral_cpu::registers::is_valid_register_range;
+/// use device_cpu::registers::is_valid_register_range;
 ///
 /// assert!(is_valid_register_range(0, 15));
 /// assert!(is_valid_register_range(1, 4));

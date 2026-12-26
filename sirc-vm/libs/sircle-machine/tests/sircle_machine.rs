@@ -1,20 +1,20 @@
 //! The SIRCLE machine configuration: what is in each region, the boot overlay, and a real boot
 //! from the reset vector in a cartridge or a ROM.
 
-use device_debug::new_debug_device;
-use device_ram::new_ram_device_with_latency;
-use device_sircular::{new_sircular_device, ID_VALUE};
-use peripheral_bus::clock::Region;
-use peripheral_bus::{
-    device::BusAssertions, new_bus_peripheral, timing::WORKING_MEMORY_CYCLES, BusPeripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
         encoding::encode_instruction,
     },
     new_cpu_peripheral,
     registers::{AddressRegisterName, RegisterName},
+};
+use device_debug::new_debug_device;
+use device_ram::new_ram_device_with_latency;
+use device_sircular::{new_sircular_device, ID_VALUE};
+use peripheral_bus::clock::Region;
+use peripheral_bus::{
+    device::BusAssertions, new_bus_peripheral, timing::WORKING_MEMORY_CYCLES, BusPeripheral,
 };
 use sircle_machine::{
     ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, SIRCULAR_ADDRESS,
@@ -525,7 +525,7 @@ fn the_video_segment_answers_every_word_of_its_offset_and_nothing_beyond() {
 
 #[test]
 fn the_audio_segment_is_at_0x0080_0000_and_answers_every_word_of_its_offset_and_nothing_beyond() {
-    use device_audio::{new_audio_device, Policy};
+    use device_sircas::{new_audio_device, Policy};
     use peripheral_bus::device::{BusOperation, Device};
     use std::{any::Any, cell::Cell, rc::Rc};
 

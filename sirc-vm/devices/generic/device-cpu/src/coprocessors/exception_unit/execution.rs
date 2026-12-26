@@ -44,8 +44,8 @@ use crate::{raise_fault, registers::StatusRegisterFields};
 /// The third and fourth nibbles are an arbitrary value that is optionally used in the instruction.
 ///
 /// ```
-/// use peripheral_cpu::coprocessors::exception_unit::execution::construct_exception_unit_command;
-/// use peripheral_cpu::coprocessors::exception_unit::definitions::ExceptionUnitOpCodes;
+/// use device_cpu::coprocessors::exception_unit::execution::construct_exception_unit_command;
+/// use device_cpu::coprocessors::exception_unit::definitions::ExceptionUnitOpCodes;
 ///
 /// // Software exception at vector 0x10
 ///  let actual = construct_exception_unit_command(&ExceptionUnitOpCodes::SoftwareException, 0x10);
@@ -123,7 +123,7 @@ pub fn interrupt_flags_to_exception_level(active_interrupt_bitfield: u8) -> u8 {
 ///
 /// ```
 /// use assert_hex::assert_eq_hex;
-/// use peripheral_cpu::coprocessors::exception_unit::execution::hardware_exception_level_to_vector;
+/// use device_cpu::coprocessors::exception_unit::execution::hardware_exception_level_to_vector;
 ///
 /// assert_eq_hex!(0x50 ,hardware_exception_level_to_vector(0x01));
 /// assert_eq_hex!(0x40 ,hardware_exception_level_to_vector(0x02));

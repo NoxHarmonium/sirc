@@ -1,10 +1,8 @@
 use super::common::{build_test_instruction, complete_entry, tick};
+use device_cpu::{coprocessors::processing_unit::encoding::encode_instruction, new_cpu_peripheral};
 use peripheral_bus::{
     conversion::bytes_to_words,
     device::{BusAssertions, Device},
-};
-use peripheral_cpu::{
-    coprocessors::processing_unit::encoding::encode_instruction, new_cpu_peripheral,
 };
 
 #[test]
@@ -58,7 +56,7 @@ fn l5_pulse_inside_halt_is_retained_without_resuming_the_cpu() {
     assert_eq!(cpu.eu_registers.link_registers[5].return_address, 0x0200);
 }
 
-fn return_from_handler(cpu: &mut peripheral_cpu::CpuPeripheral) {
+fn return_from_handler(cpu: &mut device_cpu::CpuPeripheral) {
     // Drive the internal RETE command directly; these tests exercise event
     // selection/queue state, not the already-covered COP instruction encoding.
     cpu.registers.coprocessor_select_register = 0x1a00;

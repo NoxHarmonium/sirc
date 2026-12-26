@@ -1,7 +1,4 @@
-#[cfg(test)]
-use num::FromPrimitive;
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
         RegisterInstructionData, ShiftOperand, ShiftType,
@@ -11,6 +8,9 @@ use peripheral_cpu::{
         SegmentedAddress,
     },
 };
+#[cfg(test)]
+use num::FromPrimitive;
+use peripheral_bus::BusPeripheral;
 use quickcheck::{Arbitrary, Gen, TestResult};
 
 use crate::instructions::common;

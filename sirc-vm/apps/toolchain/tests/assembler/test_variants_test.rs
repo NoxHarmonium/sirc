@@ -1,12 +1,12 @@
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
+    RegisterInstructionData, ShiftType, ShortImmediateInstructionData, StatusRegisterUpdateSource,
+};
+use device_cpu::registers::RegisterName;
 use nom_supreme::{
     error::ErrorTree,
     final_parser::{final_parser, Location},
 };
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
-    ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
-    RegisterInstructionData, ShiftType, ShortImmediateInstructionData, StatusRegisterUpdateSource,
-};
-use peripheral_cpu::registers::RegisterName;
 use toolchain::{parsers::shared::parse_tokens, types::shared::Token};
 
 // Mnemonic family, then the immediate, short immediate and register opcodes

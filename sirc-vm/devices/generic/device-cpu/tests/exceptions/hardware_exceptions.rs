@@ -1,12 +1,12 @@
 use assert_hex::assert_eq_hex;
-use peripheral_bus::device::{BusAssertions, Device};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::{
         definitions::ExceptionUnitOpCodes, execution::construct_exception_unit_command,
     },
     new_cpu_peripheral,
     registers::{set_hardware_interrupt_enable, set_sr_bit, sr_bit_is_set, StatusRegisterFields},
 };
+use peripheral_bus::device::{BusAssertions, Device};
 
 use crate::exceptions::common::{
     expect_exception_handler, expect_main_program_cycle, expectation, run_expectations,

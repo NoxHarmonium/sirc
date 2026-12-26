@@ -2,7 +2,7 @@
 //!
 //! The simulation makes samples at the console's rate (about 32 kHz) in the thread that runs it,
 //! and the sound card asks for them at its own rate, from a thread of its own. A
-//! `frontend::PlaybackBuffer` sits between the two, and `LiveAudio` opens the device and feeds it.
+//! `frontend_base::PlaybackBuffer` sits between the two, and `LiveAudio` opens the device and feeds it.
 //!
 //! The simulation is held to the console's frame rate by the window, so the two clocks agree to
 //! within the drift between them, which the buffer absorbs.
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
-use frontend::{AudioSink, FrontendError, PlaybackBuffer, StereoSample};
+use frontend_base::{AudioSink, FrontendError, PlaybackBuffer, StereoSample};
 use log::warn;
 
 /// The host's default output device, playing what the console makes.

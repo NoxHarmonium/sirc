@@ -1,5 +1,4 @@
-use peripheral_bus::conversion::bytes_to_words;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::{
@@ -19,6 +18,7 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{set_sr_bit, FullAddressRegisterAccess, RegisterName, StatusRegisterFields},
 };
+use peripheral_bus::conversion::bytes_to_words;
 
 use super::common::tick;
 

@@ -1,8 +1,4 @@
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::{
@@ -22,6 +18,10 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::{set_hardware_interrupt_enable, RegisterName, StatusRegisterFields},
     CpuPeripheral, COPROCESSOR_ID_MASK,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAssertions, Device},
 };
 
 fn tick(cpu: &mut CpuPeripheral, data: u16, interrupt: u8) -> BusAssertions {
@@ -258,7 +258,7 @@ fn id_zero_calls_finish_in_six_cycles_with_empty_csr_and_normal_event_selection(
                             let mut cpu = new_cpu_peripheral();
                             set_hardware_interrupt_enable(&mut cpu.registers, 1);
                             if trace == 1 {
-                                peripheral_cpu::registers::set_sr_bit(
+                                device_cpu::registers::set_sr_bit(
                                     StatusRegisterFields::TraceMode,
                                     &mut cpu.registers,
                                 );
@@ -496,7 +496,7 @@ fn wait_uses_dispatch_priority_and_enable_rules_for_pending_and_new_irqs() {
 
 #[test]
 fn wait_l5_wake_preserves_level_seven_queue_and_level_six_conflicts() {
-    use peripheral_cpu::coprocessors::exception_unit::definitions::vectors::LEVEL_FIVE_HARDWARE_EXCEPTION_CONFLICT;
+    use device_cpu::coprocessors::exception_unit::definitions::vectors::LEVEL_FIVE_HARDWARE_EXCEPTION_CONFLICT;
     for current_level in [0, 6, 7] {
         for overrun in [false, true] {
             let mut cpu = new_cpu_peripheral();
@@ -564,7 +564,7 @@ fn assert_invalid_command(cpu: &mut CpuPeripheral, command: u16) {
         cpu.eu_registers.link_registers[7].return_address,
         u32::from(command)
     );
-    let metadata = peripheral_cpu::decode_fault_metadata_register(
+    let metadata = device_cpu::decode_fault_metadata_register(
         cpu.eu_registers.link_registers[7].return_status_register,
     );
     assert_eq!(
@@ -586,7 +586,7 @@ fn reserved_eu_operations_fault_without_accessing_their_payload_vectors() {
             for register_call in [false, true] {
                 let mut cpu = new_cpu_peripheral();
                 // A command fault must also cancel any deferred trace.
-                peripheral_cpu::registers::set_sr_bit(
+                device_cpu::registers::set_sr_bit(
                     StatusRegisterFields::TraceMode,
                     &mut cpu.registers,
                 );

@@ -1,10 +1,10 @@
 use super::support::{Machine, BACKWARD, DMAR, DMAT, DMAW, FAULT_LINK, FAULT_METADATA_LINK};
-use peripheral_bus::device::{BusAccessType, BusAssertions};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::Faults,
     decode_fault_metadata_register,
     registers::{set_sr_bit, StatusRegisterFields},
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions};
 
 fn until_request(m: &mut Machine, index: usize) -> BusAssertions {
     for _ in 0..2000 {
@@ -43,8 +43,8 @@ fn berr_and_bper_keep_only_acknowledged_words_and_completed_chunk_advances() {
         (DMAT | 8),
     ] {
         let copy = command == (DMAT | 8);
-        let write = command & peripheral_cpu::COPROCESSOR_OPCODE_ID_MASK
-            == DMAW & peripheral_cpu::COPROCESSOR_OPCODE_ID_MASK;
+        let write = command & device_cpu::COPROCESSOR_OPCODE_ID_MASK
+            == DMAW & device_cpu::COPROCESSOR_OPCODE_ID_MASK;
         let backward = !copy && command & BACKWARD != 0;
         let failing_indices = if copy {
             vec![0, 3, 6, 7, 10, 13, 14, 15]

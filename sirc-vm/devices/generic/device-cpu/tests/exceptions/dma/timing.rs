@@ -1,11 +1,11 @@
 use super::support::{
     dma_cycle_plan, dma_cycles, Machine, BACKWARD, DMAR, DMAT, DMAW, RESERVED_DMA_OPCODE,
 };
-use peripheral_bus::device::{BusAccessType, BusAssertions};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::ConditionFlags,
     registers::{set_sr_bit, StatusRegisterFields},
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions};
 
 /// The figures the manual gives: 12 cycles for a zero-count command and for DMAT of up to two
 /// words, and 594 cycles for DMAT of 255 words (appendix B).

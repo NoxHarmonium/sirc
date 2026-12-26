@@ -19,8 +19,7 @@
     clippy::cast_sign_loss
 )]
 
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{
             ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
@@ -37,6 +36,7 @@ use peripheral_cpu::{
         StatusRegisterFields,
     },
 };
+use peripheral_bus::BusPeripheral;
 
 use super::common;
 

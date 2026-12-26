@@ -1,9 +1,9 @@
 pub use super::super::optional_machine::Machine;
-use peripheral_bus::device::{BusAccessType, BusAssertions};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{dma::DmaCoprocessor, processing_unit::definitions::ConditionFlags},
     CpuConfig,
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions};
 
 // Raw ISA command encodings: default pair is a; magnitude is ORed in by tests.
 // Keep these independent of the implementation to catch encoding regressions.

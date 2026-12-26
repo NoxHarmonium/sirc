@@ -186,7 +186,7 @@ fn create_test_export() -> Box<TestHarness> {
     // I'm guessing that there won't be many tiles that are exact duplicates, but it will reduce the amount of storage
     // for fully transparent areas by a lot.
     // Then it can export a proper data structure in asm for basic_video asm example and maybe render something
-    // TODO: Do we need to duplicate all these types with the device-video types? Can we use them somehow?
+    // TODO: Do we need to duplicate all these types with the device-sircada types? Can we use them somehow?
     harness.export = CTilemapExport {
         tilesets_comment: harness.tilesets_comment.as_ptr(),
         tilesets: harness.tilesets.as_ptr(),

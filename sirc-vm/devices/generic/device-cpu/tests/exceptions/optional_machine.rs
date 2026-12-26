@@ -1,8 +1,4 @@
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, BusOperation, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::{
         definitions::{
             ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
@@ -11,6 +7,10 @@ use peripheral_cpu::{
         encoding::encode_instruction,
     },
     new_cpu_peripheral_with_config, CpuConfig, CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, BusOperation, Device},
 };
 use std::collections::BTreeMap;
 

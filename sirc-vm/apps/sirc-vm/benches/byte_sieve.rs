@@ -1,10 +1,10 @@
 use std::{cell::RefCell, fs, path::PathBuf, time::Duration};
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, SamplingMode};
+use device_cpu::new_cpu_peripheral;
 use device_debug::new_debug_device;
 use device_ram::new_ram_device_standard;
 use peripheral_bus::new_bus_peripheral;
-use peripheral_cpu::new_cpu_peripheral;
 use sirc_vm::{run_vm, Vm};
 
 static PROGRAM_SEGMENT: &str = "PROGRAM";

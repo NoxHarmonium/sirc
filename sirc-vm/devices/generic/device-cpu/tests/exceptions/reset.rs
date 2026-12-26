@@ -1,10 +1,5 @@
 use assert_hex::assert_eq_hex;
-use peripheral_bus::{
-    device::{BusAssertions, Device},
-    memory_mapped_device::new_stub_memory_mapped_device,
-    new_bus_peripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::{Faults, PendingFault},
     coprocessors::processing_unit::{
         definitions::{ConditionFlags, ImmediateInstructionData, Instruction, InstructionData},
@@ -13,6 +8,11 @@ use peripheral_cpu::{
     new_cpu_peripheral,
     registers::FullAddressRegisterAccess,
     CpuPeripheral, CYCLES_PER_INSTRUCTION,
+};
+use peripheral_bus::{
+    device::{BusAssertions, Device},
+    memory_mapped_device::new_stub_memory_mapped_device,
+    new_bus_peripheral,
 };
 
 fn set_up_reset_test() -> peripheral_bus::BusPeripheral {

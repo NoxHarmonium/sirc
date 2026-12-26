@@ -21,7 +21,7 @@ pub mod input;
 
 use std::{fmt, sync::Arc, time::Duration};
 
-use frontend::{
+use frontend_base::{
     pacing::FramePacer, pad::PadButtons, Frame, Frontend, FrontendError, InputState, StereoSample,
 };
 use input::{key_button, Gamepads};

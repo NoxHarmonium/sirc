@@ -1,14 +1,14 @@
 use super::support::{Machine, DMAR, DMAT, DMAW, FAULT_METADATA_LINK, RESERVED_PAIR};
-use peripheral_bus::{
-    device::{BusAccessType, BusAssertions, Device},
-    memory_mapped_device::{new_stub_memory_mapped_device, MemoryMapped, MemoryMappedDevice},
-    new_bus_peripheral,
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{dma::DmaCoprocessor, exception_unit::definitions::Faults},
     decode_fault_metadata_register,
     registers::{set_sr_bit, StatusRegisterFields},
     CpuPeripheral, COPROCESSOR_ID_LENGTH, COPROCESSOR_OPCODE_ID_LENGTH,
+};
+use peripheral_bus::{
+    device::{BusAccessType, BusAssertions, Device},
+    memory_mapped_device::{new_stub_memory_mapped_device, MemoryMapped, MemoryMappedDevice},
+    new_bus_peripheral,
 };
 use std::any::Any;
 

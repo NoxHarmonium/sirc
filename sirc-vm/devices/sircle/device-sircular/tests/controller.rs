@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use device_sircular::controller::{frame, new_standard_pad};
 use device_sircular::{new_sircular_device, reg, SircularDevice};
-use frontend::pad::{PadButtons, SharedPad};
+use frontend_base::pad::{PadButtons, SharedPad};
 use peripheral_bus::memory_mapped_device::MemoryMapped;
 
 fn pad(buttons: Option<PadButtons>) -> SharedPad {

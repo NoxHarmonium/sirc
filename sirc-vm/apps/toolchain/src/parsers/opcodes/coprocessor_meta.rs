@@ -5,13 +5,13 @@ use crate::parsers::instruction::{
 };
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::NumericField;
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ImmediateInstructionData, Instruction, InstructionData,
+};
+use device_cpu::registers::AddressRegisterName;
 use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
-    ImmediateInstructionData, Instruction, InstructionData,
-};
-use peripheral_cpu::registers::AddressRegisterName;
 
 const DMA_COPROCESSOR_ID: u16 = 0x2;
 const MATHS_COPROCESSOR_ID: u16 = 0x3;

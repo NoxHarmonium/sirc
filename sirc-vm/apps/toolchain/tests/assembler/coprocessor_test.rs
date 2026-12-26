@@ -1,9 +1,9 @@
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ConditionFlags, Instruction, InstructionData, ShiftOperand, ShiftType,
+};
 use nom_supreme::{
     error::ErrorTree,
     final_parser::{final_parser, Location},
-};
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
-    ConditionFlags, Instruction, InstructionData, ShiftOperand, ShiftType,
 };
 use toolchain::parsers::shared::parse_tokens;
 use toolchain::types::shared::Token;

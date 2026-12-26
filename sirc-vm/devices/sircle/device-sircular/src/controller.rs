@@ -5,7 +5,7 @@
 //! switches; a rising edge of clock shifts the next bit to data, and the serial input of the last
 //! register is held high, so the bits after the frame read 1.
 
-use frontend::pad::{PadButtons, SharedPad};
+use frontend_base::pad::{PadButtons, SharedPad};
 
 use crate::ports::PortDevice;
 

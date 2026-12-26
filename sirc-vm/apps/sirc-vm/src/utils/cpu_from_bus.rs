@@ -1,5 +1,5 @@
+use device_cpu::CpuPeripheral;
 use peripheral_bus::BusPeripheral;
-use peripheral_cpu::CpuPeripheral;
 
 /// Gets a reference to the CPU from the Bus
 ///

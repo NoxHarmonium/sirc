@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 clap = { version = "4.5.4", features = ["derive"] }
-peripheral_cpu = { path = "../../devices/generic/device-cpu" }
+device_cpu = { path = "../../devices/generic/device-cpu" }
 sirc_debug_info = { path = "../../libs/sirc-debug-info" }
 nom = "7.1.3"
 nom-supreme = "0.8.0"

@@ -8,9 +8,9 @@ use super::debug_adapter::types::{
     DebuggerMessage, ResumeCondition, VmMessage, VmPauseReason, VmState,
 };
 use super::{utils::cpu_from_bus::cpu_from_bus, DebugState};
+use device_cpu::registers::{FullAddressRegisterAccess, ADDRESS_MASK};
+use device_cpu::CpuPeripheral;
 use peripheral_bus::BusPeripheral;
-use peripheral_cpu::registers::{FullAddressRegisterAccess, ADDRESS_MASK};
-use peripheral_cpu::CpuPeripheral;
 
 pub fn handle_debug_message(message: DebuggerMessage, debug_state: &mut DebugState) {
     match message {
@@ -157,12 +157,12 @@ pub fn yield_to_debugger(bus_peripheral: &mut BusPeripheral, debug_state: &mut D
 mod tests {
     use super::*;
     use crate::debug_adapter::server::create_server_channels;
+    use device_cpu::new_cpu_peripheral;
     use peripheral_bus::{
         device::{BusAssertions, Cycle, Device},
         memory_mapped_device::{MemoryMapped, MemoryMappedDevice},
         new_bus_peripheral,
     };
-    use peripheral_cpu::new_cpu_peripheral;
     use std::{any::Any, cell::RefCell, collections::HashSet, rc::Rc};
 
     /// A lazy device that notes every time it is told to catch up.

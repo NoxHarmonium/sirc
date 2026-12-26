@@ -8,13 +8,13 @@ use crate::parsers::{
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::types::object::RefType;
-use nom::branch::alt;
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData, ShiftOperand,
     ShiftType, StatusRegisterUpdateSource,
 };
+use nom::branch::alt;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 
 ///
 /// Parses the ALU move instructions: `MOVI` loads an immediate value into a register and `MOVR`
@@ -25,7 +25,7 @@ use peripheral_cpu::coprocessors::processing_unit::definitions::{
 ///
 /// ```
 /// use toolchain::parsers::opcodes::mov::mov;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData};
 ///
 /// let (_, parsed_instruction) = mov("MOVI|== r2, #0x1234\n").unwrap();
 /// let (op_code, register, value, condition_flag) = match parsed_instruction.instruction {

@@ -1,8 +1,4 @@
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::{
@@ -25,6 +21,10 @@ use peripheral_cpu::{
         StatusRegisterFields,
     },
     CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAssertions, Device},
 };
 
 fn tick(cpu: &mut CpuPeripheral, data: u16, force_trace: bool, irq: u8) -> BusAssertions {

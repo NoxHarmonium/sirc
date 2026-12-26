@@ -29,9 +29,9 @@ fn init() {
         .modules(vec![
             "device_debug",
             "device_ram",
-            "device_video",
+            "device_sircada",
             "peripheral_bus",
-            "peripheral_cpu",
+            "device_cpu",
         ])
         .quiet(false)
         .verbosity(log::Level::Info)

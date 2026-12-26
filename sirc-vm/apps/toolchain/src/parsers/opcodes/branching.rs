@@ -9,15 +9,15 @@ use crate::{
     },
     types::object::RefType,
 };
-use nom::error::FromExternalError;
-use nom::{branch::alt, error::ErrorKind};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ImmediateInstructionData, Instruction, InstructionData,
     },
     registers::AddressRegisterName,
 };
+use nom::error::FromExternalError;
+use nom::{branch::alt, error::ErrorKind};
+use nom_supreme::error::ErrorTree;
 
 fn tag_to_alias_instruction(tag: &str) -> Instruction {
     match tag {
@@ -35,7 +35,7 @@ use super::super::shared::AsmResult;
 /// ```
 /// use toolchain::parsers::opcodes::branching::branching;
 /// use toolchain::types::instruction::InstructionToken;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData};
 /// use nom_supreme::error::ErrorTree;
 /// use nom_supreme::final_parser::{final_parser, Location};
 ///

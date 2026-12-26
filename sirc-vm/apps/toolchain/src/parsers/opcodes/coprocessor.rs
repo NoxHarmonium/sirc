@@ -4,13 +4,13 @@ use crate::parsers::instruction::{
 };
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
-use nom::branch::alt;
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData, ShiftOperand,
     ShiftType,
 };
+use nom::branch::alt;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 
 fn reject_status_update<'a>(input: &'a str, tag: &str) -> AsmResult<'a, 'a, InstructionToken> {
     let error_string = format!(

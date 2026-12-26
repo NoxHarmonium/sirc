@@ -1,9 +1,5 @@
 use super::common::{build_rete_instruction, complete_entry, tick};
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::{vectors::ALIGNMENT_FAULT, Faults},
@@ -16,6 +12,10 @@ use peripheral_cpu::{
         set_hardware_interrupt_enable, set_sr_bit, FullAddressRegisterAccess, StatusRegisterFields,
     },
     CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, Device},
 };
 
 #[test]

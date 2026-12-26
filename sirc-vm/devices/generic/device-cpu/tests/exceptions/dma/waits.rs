@@ -1,6 +1,6 @@
 use super::support::{dma_cycles, Machine, DMAR, DMAT, DMAW, FAULT_METADATA_LINK};
+use device_cpu::coprocessors::exception_unit::definitions::Faults;
 use peripheral_bus::device::{BusAccessType, BusAssertions, BusOperation};
-use peripheral_cpu::coprocessors::exception_unit::definitions::Faults;
 
 fn request_at(m: &mut Machine, index: usize) -> BusAssertions {
     for _ in 0..2000 {

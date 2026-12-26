@@ -4,10 +4,10 @@ use crate::types::object::{ObjectDefinition, SymbolDefinition, SymbolRef};
 use crate::types::shared::Token;
 use crate::utils::source::line_column;
 
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     INSTRUCTION_SIZE_BYTES, INSTRUCTION_SIZE_WORDS,
 };
-use peripheral_cpu::coprocessors::processing_unit::encoding::encode_instruction;
+use device_cpu::coprocessors::processing_unit::encoding::encode_instruction;
 use sirc_debug_info::ObjectDebugInfo;
 
 use sha2::{Digest, Sha256};

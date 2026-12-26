@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use frontend::pad::PadButtons;
+use frontend_base::pad::PadButtons;
 
 use crate::Console;
 

@@ -1,13 +1,13 @@
 use super::super::shared::AsmResult;
 use crate::parsers::instruction::{parse_instruction_operands0, parse_instruction_tag};
 use crate::types::instruction::InstructionToken;
+use device_cpu::coprocessors::processing_unit::definitions::{
+    ImmediateInstructionData, Instruction, InstructionData,
+};
+use device_cpu::registers::AddressRegisterName;
 use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
-    ImmediateInstructionData, Instruction, InstructionData,
-};
-use peripheral_cpu::registers::AddressRegisterName;
 
 ///
 /// Parses operandless meta-instructions.
@@ -15,7 +15,7 @@ use peripheral_cpu::registers::AddressRegisterName;
 /// ```
 /// use toolchain::parsers::opcodes::meta::meta;
 /// use toolchain::types::instruction::InstructionToken;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, RegisterInstructionData};
 /// use nom_supreme::error::ErrorTree;
 /// use nom_supreme::final_parser::{final_parser, Location};
 ///

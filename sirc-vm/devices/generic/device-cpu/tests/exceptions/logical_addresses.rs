@@ -1,9 +1,5 @@
 use super::common::{build_rete_instruction, tick};
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::{Faults, PendingFault},
         processing_unit::{
@@ -16,6 +12,10 @@ use peripheral_cpu::{
         AddressRegisterName, FullAddress, FullAddressRegisterAccess, Registers, SegmentedAddress,
         SegmentedRegisterAccess,
     },
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, Device},
 };
 
 #[test]
@@ -56,7 +56,7 @@ fn tagged_vectors_and_saved_return_pcs_survive_entry_rete_and_fetch_waits() {
             }
             2 => {
                 cpu.eu_registers.pending_hardware_exceptions = 1;
-                peripheral_cpu::registers::set_hardware_interrupt_enable(&mut cpu.registers, 1);
+                device_cpu::registers::set_hardware_interrupt_enable(&mut cpu.registers, 1);
                 (0x50, Some(1))
             }
             _ => {
@@ -216,8 +216,8 @@ fn exception_link_transfers_preserve_tagged_addresses() {
 #[test]
 fn changing_only_an_address_tag_still_requires_supervisor_mode() {
     let mut cpu = new_cpu_peripheral();
-    peripheral_cpu::registers::set_sr_bit(
-        peripheral_cpu::registers::StatusRegisterFields::ProtectedMode,
+    device_cpu::registers::set_sr_bit(
+        device_cpu::registers::StatusRegisterFields::ProtectedMode,
         &mut cpu.registers,
     );
     cpu.registers.ah = 0xab12;

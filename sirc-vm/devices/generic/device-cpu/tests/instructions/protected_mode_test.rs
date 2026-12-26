@@ -1,5 +1,4 @@
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::Faults,
         processing_unit::definitions::{
@@ -13,6 +12,7 @@ use peripheral_cpu::{
     },
     CpuPeripheral, CYCLES_PER_INSTRUCTION,
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common;
 

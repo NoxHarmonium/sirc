@@ -10,12 +10,12 @@
 use std::{fs, hint::black_box, path::PathBuf, time::Duration};
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, SamplingMode, Throughput};
+use device_cpu::new_cpu_peripheral;
 use device_debug::new_debug_device;
 use device_ram::{new_ram_device_standard, new_ram_device_with_latency};
-use device_video::new_headless_video_device;
+use device_sircada::new_headless_video_device;
 use peripheral_bus::clock::Region;
 use peripheral_bus::{device::BusAssertions, new_bus_peripheral, BusPeripheral};
-use peripheral_cpu::new_cpu_peripheral;
 
 const REGION: Region = Region::Ntsc;
 const MAX_CLOCKS: u64 = 100_000_000;

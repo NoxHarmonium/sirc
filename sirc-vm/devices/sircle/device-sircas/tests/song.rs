@@ -12,8 +12,8 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use device_audio::{new_audio_device, Policy, CLKI_PER_FRAME, RAM_WINDOW};
-use frontend::{AudioSink, StereoSample};
+use device_sircas::{new_audio_device, Policy, CLKI_PER_FRAME, RAM_WINDOW};
+use frontend_base::{AudioSink, StereoSample};
 use peripheral_bus::device::{BusAssertions, BusOperation, Device};
 use peripheral_bus::new_bus_peripheral;
 use sirc_umf::compile::{compile, render, RenderOpts};

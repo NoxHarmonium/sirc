@@ -1,9 +1,5 @@
 use assert_hex::assert_eq_hex;
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::{
             definitions::{
@@ -28,6 +24,10 @@ use peripheral_cpu::{
         FullAddressRegisterAccess, RegisterName, SegmentedAddress, StatusRegisterFields,
     },
     FaultMetadataRegister,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, Device},
 };
 
 // TODO: Make sure that all test files have the same suffix
@@ -1614,7 +1614,7 @@ fn cpu_store_to_readonly_segment_dispatches_bper_with_write_metadata() {
             let cpu = bus
                 .bus_master
                 .as_any()
-                .downcast_mut::<peripheral_cpu::CpuPeripheral>()
+                .downcast_mut::<device_cpu::CpuPeripheral>()
                 .unwrap();
             if writable {
                 assert_eq!(cpu.eu_registers.current_exception_level, 0);

@@ -2,11 +2,11 @@ use super::support::{
     dma_cycles, Machine, DMAR, DMAT, DMAW, FAULT_LINK, L1_VECTOR, L5_CONFLICT_VECTOR, L5_VECTOR,
     LEVEL_FIVE_PIN, RETE, TRACE_VECTOR,
 };
-use peripheral_bus::device::{BusAccessType, BusAssertions};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::exception_unit::definitions::Faults,
     registers::{set_hardware_interrupt_enable, set_sr_bit, StatusRegisterFields},
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions};
 
 #[test]
 fn irq_and_trace_wait_until_the_entire_command_retires_then_keep_normal_priority() {

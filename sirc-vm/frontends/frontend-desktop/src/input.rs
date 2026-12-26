@@ -1,6 +1,6 @@
 //! The host's keyboard and gamepads as the console's controllers (the table is in `TOOLING.md`).
 
-use frontend::pad::PadButtons;
+use frontend_base::pad::PadButtons;
 use gilrs::{Axis, Button, GamepadId, Gilrs};
 use log::warn;
 use winit::keyboard::KeyCode;

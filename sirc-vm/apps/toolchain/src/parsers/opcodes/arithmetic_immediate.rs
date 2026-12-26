@@ -4,14 +4,14 @@ use crate::parsers::instruction::{
 use crate::parsers::shared::split_shift_definition_data;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
-use nom::branch::alt;
-use nom::error::{ErrorKind, FromExternalError};
-use nom_supreme::error::ErrorTree;
-use peripheral_cpu::coprocessors::processing_unit::definitions::{
+use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, ShiftOperand, ShiftType,
     ShortImmediateInstructionData, StatusRegisterUpdateSource,
 };
-use peripheral_cpu::registers::RegisterName;
+use device_cpu::registers::RegisterName;
+use nom::branch::alt;
+use nom::error::{ErrorKind, FromExternalError};
+use nom_supreme::error::ErrorTree;
 
 fn tag_to_instruction_long(tag: &String) -> Instruction {
     match tag.as_str() {
@@ -63,7 +63,7 @@ use super::super::shared::AsmResult;
 /// ```
 /// use toolchain::parsers::opcodes::arithmetic_immediate::arithmetic_immediate;
 /// use toolchain::types::instruction::InstructionToken;
-/// use peripheral_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, ImmediateInstructionData, ShiftType};
+/// use device_cpu::coprocessors::processing_unit::definitions::{ConditionFlags, Instruction, InstructionData, ImmediateInstructionData, ShiftType};
 ///
 ///
 /// let (_, parsed_instruction) = arithmetic_immediate("ADDI|!= r2, #123, LSL #2\n").unwrap();

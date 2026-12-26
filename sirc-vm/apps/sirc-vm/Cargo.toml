@@ -6,21 +6,21 @@ rust-version.workspace = true
 
 [features]
 default = ["video"]
-video = ["dep:device_video", "dep:frontend_window"]
+video = ["dep:device_sircada", "dep:frontend_desktop"]
 
 [dependencies]
 clap = { version = "4.5.4", features = ["derive", "env"] }
 clap-verbosity-flag = "3.0.0"
-device_audio = { path = "../../devices/sircle/device-sircas" }
+device_sircas = { path = "../../devices/sircle/device-sircas" }
 device_debug = { path = "../../devices/generic/device-debug" }
 device_ram = { path = "../../devices/generic/device-ram" }
 device_sircular = { path = "../../devices/sircle/device-sircular" }
-device_video = { path = "../../devices/sircle/device-sircada", optional = true }
-frontend = { path = "../../libs/frontend-base" }
-frontend_window = { path = "../../frontends/frontend-desktop", optional = true }
+device_sircada = { path = "../../devices/sircle/device-sircada", optional = true }
+frontend_base = { path = "../../libs/frontend-base" }
+frontend_desktop = { path = "../../frontends/frontend-desktop", optional = true }
 log = "0.4.21"
 peripheral_bus = { path = "../../devices/bus" }
-peripheral_cpu = { path = "../../devices/generic/device-cpu" }
+device_cpu = { path = "../../devices/generic/device-cpu" }
 stderrlog = "0.6.0"
 dap = "0.4.1-alpha1"
 thiserror = "2.0.0"

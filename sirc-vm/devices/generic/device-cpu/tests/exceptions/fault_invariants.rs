@@ -25,11 +25,7 @@
 
 use std::collections::HashMap;
 
-use peripheral_bus::{
-    conversion::bytes_to_words,
-    device::{BusAccessType, BusAssertions, BusOperation, Device},
-};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::{
             vectors::{
@@ -46,6 +42,10 @@ use peripheral_cpu::{
     decode_fault_metadata_register, new_cpu_peripheral,
     registers::{set_sr_bit, AddressRegisterName, RegisterName, Registers, StatusRegisterFields},
     CpuPeripheral,
+};
+use peripheral_bus::{
+    conversion::bytes_to_words,
+    device::{BusAccessType, BusAssertions, BusOperation, Device},
 };
 
 use super::common::build_rete_instruction;

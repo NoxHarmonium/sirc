@@ -1,12 +1,12 @@
 [package]
-name = "frontend_window"
+name = "frontend_desktop"
 version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
 description = "A desktop window for the simulator's frontend: winit for the window, pixels to scale the picture"
 
 [dependencies]
-frontend = { path = "../../libs/frontend-base" }
+frontend_base = { path = "../../libs/frontend-base" }
 winit = "0.30"
 pixels = "0.17"
 pollster = "1.0"

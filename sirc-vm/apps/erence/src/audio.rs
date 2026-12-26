@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
-use frontend::{PlaybackBuffer, StereoSample};
+use frontend_base::{PlaybackBuffer, StereoSample};
 use sirc_umf::song::{Song, CHANNELS};
 use sirc_umf::OUTPUT_RATE_HZ;
 

@@ -6,7 +6,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use frontend::{Frame, Frontend, FrontendError, InputState, StereoSample};
+use frontend_base::{Frame, Frontend, FrontendError, InputState, StereoSample};
 use peripheral_bus::device::{BusAssertions, BusOperation, Device, InterruptLine};
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 

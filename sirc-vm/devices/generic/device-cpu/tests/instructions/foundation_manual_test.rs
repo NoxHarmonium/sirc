@@ -1,13 +1,13 @@
 //! The register model and data representation chapters of the architecture reference (E1.13):
 //! the 4-bit register numbers, and the 24-bit address an address register pair forms.
 
-use peripheral_bus::BusPeripheral;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::processing_unit::definitions::{
         ConditionFlags, ImmediateInstructionData, Instruction, InstructionData,
     },
     registers::{AddressRegisterIndexing, RegisterIndexing, RegisterName, Registers},
 };
+use peripheral_bus::BusPeripheral;
 
 use crate::instructions::common;
 

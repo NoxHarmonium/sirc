@@ -1,11 +1,11 @@
 use super::common::tick;
-use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{optional::CoprocessorFault, shared::ExecutionPhase},
     new_cpu_peripheral_with_config,
     registers::Registers,
     CpuConfig, OptionalCoprocessor,
 };
+use peripheral_bus::device::{BusAccessType, BusAssertions, Device};
 
 struct Probe {
     id: u8,

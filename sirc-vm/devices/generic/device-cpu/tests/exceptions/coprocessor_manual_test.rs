@@ -14,8 +14,7 @@
 //!
 //! The expected outcome of each of the 16 x 16 commands is worked out from those rules alone.
 
-use peripheral_bus::conversion::bytes_to_words;
-use peripheral_cpu::{
+use device_cpu::{
     coprocessors::{
         exception_unit::definitions::Faults,
         processing_unit::{
@@ -30,6 +29,7 @@ use peripheral_cpu::{
     registers::{set_sr_bit, RegisterName, StatusRegisterFields},
     CpuPeripheral,
 };
+use peripheral_bus::conversion::bytes_to_words;
 
 use super::common::tick;
 
@@ -90,7 +90,7 @@ struct Observed {
     fault: Option<Faults>,
     csr_at_end: u16,
     cpu: CpuPeripheral,
-    before: peripheral_cpu::registers::Registers,
+    before: device_cpu::registers::Registers,
 }
 
 fn issue(
