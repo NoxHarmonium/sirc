@@ -31,18 +31,19 @@ DMA copies in vertical blanking.
 | Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | none |
 | Sunrise | 3 (two orthogonal over one isometric) | Isometric **darken and lighten** bits; a line interrupt that scrolls single lines (the water); sprite shadows that darken only the ground; palette fades through 16 stages of dawn; a picture moved by copying tiles | Sea: filtered noise, its volume following the tide |
 | Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | Rain: steady filtered noise |
-| Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
+| Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag; the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
 | Ocean | 1 | **16 by 16 background tiles**; a map **two screens tall**; **8 by 8 sprites**; sprites **flipped both ways**; a line interrupt every eight lines for a depth gradient | none |
 
 In the ray tracer the two squares in the top right are warnings: the right one lights when a line has had too many
-sprites, the left one when the sound chip has missed a tick.
+sprites, the left one when the sound chip has missed a tick. The two numbers in the top left are screen lines read from
+the chip: the top one is where the mode changes (143), and the bottom one is where that frame's work in vertical
+blanking ended. The blank runs from line 240 to line 261, so a bottom number below 240 means it ran over.
 
 ## Not covered yet
 
 - Music. The sea and the rain use one voice (voice 5), leaving five voices and both effect channels.
 - Effect channels playing audible sounds, the sequencer interrupt and portamento.
 - Raised ground on an offset second isometric layer (the towers only use the offset to hold one tower).
-- Reading the current line number from its register.
 - More than 128 sprites in a frame, by rewriting the sprite table part way down.
 - PAL.
 - The serial ports and a second controller.

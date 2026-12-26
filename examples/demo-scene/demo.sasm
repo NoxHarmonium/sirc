@@ -788,6 +788,7 @@ BRSR    @demo_time_scene
 BRSR    @demo_prepare_title
 :demo_scene_run
 BRSR    @ambient_frame          ; The sea and the rain
+BRSR    @ray_numbers            ; The ray tracer's line numbers
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
