@@ -56,7 +56,12 @@ sprites, the left one when the sound chip has missed a tick.
 | `sound.sasm` | The ray tracer's sound chip load |
 | `ambient.sasm` | The sea and rain noise |
 | `lib.sasm` | General routines: copying, set-up, controllers, sine, random numbers, faults |
-| `font.sasm` | The title letters, rendered from a font that is not in the repository |
+| `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |
 | `start.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
 
 The assembler has no include directive, so each file declares the constants it uses.
+
+## Font
+
+The title letters are from THE JACATRA by Ryal Docallisme (docallisme@gmail.com), which is donationware: free for
+personal use. Commercial use needs the author's permission, so `font.sasm` is not covered by the repository's licence.
