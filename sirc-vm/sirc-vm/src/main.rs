@@ -29,12 +29,9 @@ use sirc_debug_info::read_debug_map;
 use sirc_vm::debug_adapter::server::{create_server_channels, start_server};
 use sirc_vm::{next_trace_path, run_vm, run_vm_debug, run_vm_traced, TraceDetail, Vm};
 
-use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
 use device_sircular::{
-    controller::new_standard_pad,
     host::{Loopback, Stdio, Tcp, Unwritten},
-    new_sircular_device,
     serial::Endpoint,
 };
 #[cfg(feature = "video")]
@@ -51,13 +48,13 @@ use peripheral_cpu::{
     new_cpu_peripheral_with_config, CpuConfig,
 };
 use sirc_vm::utils::join::join_within;
-use sircle_machine::{ExtraRam, Sircle};
+use sircle_machine::{sample_rate_hz, Audio, Chips, ExtraRam, Sircle};
 
 #[cfg(feature = "video")]
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
 
 #[cfg(feature = "video")]
-use device_video::{new_video_device, HEIGHT_PIXELS, WIDTH_PIXELS};
+use device_video::{HEIGHT_PIXELS, WIDTH_PIXELS};
 
 fn segment_arg_parser(s: &str) -> Result<SegmentArg, String> {
     let format_error = || {
@@ -430,12 +427,6 @@ fn main() {
 
 type WavCapture = SharedSink<LazyWav>;
 
-/// The rate SIRCAS makes samples at: its clock divided by the 336 cycles of a sample period, rounded
-/// to a whole number of Hz (31,960 for NTSC).
-fn sample_rate_hz(region: Region) -> u32 {
-    (region.clki_hz() + CLKI_PER_FRAME / 2) / CLKI_PER_FRAME
-}
-
 /// The WAV file `--audio-wav` asks for, at the rate the chip makes samples (its clock divided by the
 /// 336 cycles of a sample period, rounded to a whole number of Hz).
 /// The answer also says whether the file was made, so that it can be removed if the VM does not start.
@@ -649,41 +640,23 @@ fn map_sircle(
     bus_peripheral: &mut BusPeripheral,
 ) -> (Option<WavCapture>, Vec<Unwritten>) {
     let region = args.region;
-    let mut machine = Sircle {
-        rom: args.rom.as_ref().map(read_image),
-        cartridge: args.cartridge.as_ref().map(read_image),
-        ..Sircle::default()
-    };
-    if args.dev_devices {
-        machine.debug = Some(Box::new(new_debug_device()));
-    }
-    for segment in &args.segment {
-        machine.extra_ram.push(ExtraRam {
-            label: segment.label.clone(),
-            address: segment.offset,
-            size: segment.length,
-            writable: segment.writeable,
-        });
-    }
     // Each port has a pad whose switches the host sets; an unset one is an empty port.
     let pads: [SharedPad; 2] = Default::default();
     pads[0].set(args.pad1);
     pads[1].set(args.pad2);
-    let mut sircular = new_sircular_device(region.clki_hz());
-    for (port, pad) in pads.iter().enumerate() {
-        sircular.connect(port, Box::new(new_standard_pad(pad.clone())));
-    }
     let (serial, serial_output) = open_serial(args).unwrap_or_else(|message| {
         Args::command()
             .error(clap::error::ErrorKind::InvalidValue, message)
             .exit()
     });
-    for (channel, end) in serial.into_iter().enumerate() {
-        if let Some(end) = end {
-            sircular.connect_serial(channel, end);
-        }
-    }
-    machine.sircular = Some(Box::new(sircular));
+    // Without the window there is nothing to add afterwards, and no second user of the pads.
+    #[cfg_attr(not(feature = "video"), allow(unused_mut, clippy::redundant_clone))]
+    let mut chips = Chips {
+        region,
+        pads: pads.clone(),
+        serial,
+        ..Chips::default()
+    };
 
     #[cfg(feature = "video")]
     if args.enable_video {
@@ -693,15 +666,27 @@ fn map_sircle(
             HEIGHT_PIXELS as usize,
         )
         .expect("the window could not be opened");
-        let host = PadBridge::new(Box::new(window), pads.clone());
-        machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
+        chips.video = Some(Box::new(PadBridge::new(Box::new(window), pads.clone())));
     }
     #[cfg(feature = "video")]
     if args.headless_video {
-        let host = headless_host(args, pads);
-        machine.video = Some(Box::new(new_video_device(region, Box::new(host))));
+        chips.video = Some(Box::new(headless_host(args, pads)));
     }
 
+    // Extra RAM is all that a machine needs to say whether the file options fit its RAM.
+    let ram = Sircle {
+        extra_ram: args
+            .segment
+            .iter()
+            .map(|segment| ExtraRam {
+                label: segment.label.clone(),
+                address: segment.offset,
+                size: segment.length,
+                writable: segment.writeable,
+            })
+            .collect(),
+        ..Sircle::default()
+    };
     // Check the file options against the RAM there will be, before anything is mapped.
     let preloads: Vec<(&SegmentFileArg, Vec<u8>)> = args
         .preload_segment
@@ -717,18 +702,19 @@ fn map_sircle(
                 .map(|file| (file.label.as_str(), 0)),
         );
     for (label, bytes) in checks {
-        if let Err(message) = machine.check_ram_file(label, bytes) {
+        if let Err(message) = ram.check_ram_file(label, bytes) {
             Args::command()
                 .error(clap::error::ErrorKind::InvalidValue, message)
                 .exit();
         }
     }
+    let extra_ram = ram.extra_ram;
+
     // The WAV file is made only now that the options have been checked, so that a command line that
     // is refused does not leave an empty file behind.
     let opened = open_audio_wav(args);
     let wav = opened.as_ref().map(|(wav, _)| wav.clone());
     if args.enable_audio {
-        let device = new_audio_device(device_audio::Policy::default());
         let mut sinks: Vec<Box<dyn AudioSink>> = Vec::new();
         if let Some(wav) = &wav {
             sinks.push(Box::new(wav.clone()));
@@ -742,11 +728,21 @@ fn map_sircle(
                     .exit(),
             }
         }
-        machine.audio = Some(Box::new(if sinks.is_empty() {
-            device
+        chips.audio = if sinks.is_empty() {
+            Audio::Unheard
         } else {
-            device.with_output(Box::new(Tee(sinks)))
-        }));
+            Audio::Into(Box::new(Tee(sinks)))
+        };
+    }
+
+    let mut machine = Sircle {
+        rom: args.rom.as_ref().map(read_image),
+        cartridge: args.cartridge.as_ref().map(read_image),
+        extra_ram,
+        ..Sircle::with_chips(chips)
+    };
+    if args.dev_devices {
+        machine.debug = Some(Box::new(new_debug_device()));
     }
     if let Err(message) = machine.map_onto(bus_peripheral) {
         // Only a file that was not there before is taken away again: one that was is untouched.

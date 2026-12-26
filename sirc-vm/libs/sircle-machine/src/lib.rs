@@ -15,6 +15,10 @@
 )]
 #![deny(warnings)]
 
+mod chips;
+
+pub use chips::{sample_rate_hz, Audio, Chips};
+
 use device_ram::{
     new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_words,
 };

@@ -3,15 +3,17 @@ name = "sircle_machine"
 version = "0.1.0"
 edition = "2021"
 rust-version.workspace = true
-description = "The SIRCLE console: which chip and memory is where on the bus"
+description = "The SIRCLE console: its chips, and which chip and memory is where on the bus"
 
 [dependencies]
+device_audio = { path = "../../device-audio" }
 device_ram = { path = "../../device-ram" }
+device_sircular = { path = "../../device-sircular" }
+device_video = { path = "../../device-video" }
+frontend = { path = "../../frontend" }
 log = "0.4.21"
 peripheral_bus = { path = "../../peripheral-bus" }
 
 [dev-dependencies]
-device_audio = { path = "../../device-audio" }
 device_debug = { path = "../../device-debug" }
-device_sircular = { path = "../../device-sircular" }
 peripheral_cpu = { path = "../../peripheral-cpu" }

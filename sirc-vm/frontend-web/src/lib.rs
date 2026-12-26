@@ -9,15 +9,12 @@ pub mod exports;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use device_audio::{new_audio_device, CLKI_PER_FRAME};
 use device_debug::new_debug_device;
-use device_sircular::{controller::new_standard_pad, new_sircular_device};
-use device_video::new_video_device;
 use frontend::pad::{PadButtons, SharedPad};
 use frontend::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
 use peripheral_bus::{clock::Region, device::BusAssertions, new_bus_peripheral, BusPeripheral};
 use peripheral_cpu::new_cpu_peripheral;
-use sircle_machine::Sircle;
+use sircle_machine::{sample_rate_hz, Audio, Chips, Sircle};
 
 /// What the console has made since the page last took it.
 #[derive(Debug, Default)]
@@ -91,24 +88,19 @@ impl Console {
         let region = Region::Ntsc;
         let output: Rc<RefCell<Output>> = Rc::default();
         let pads: [SharedPad; 2] = Default::default();
-        let mut sircular = new_sircular_device(region.clki_hz());
-        for (port, pad) in pads.iter().enumerate() {
-            sircular.connect(port, Box::new(new_standard_pad(pad.clone())));
-        }
-        let audio = new_audio_device(device_audio::Policy::default())
-            .with_output(Box::new(Speaker(output.clone())));
+        let chips = Chips {
+            region,
+            pads: pads.clone(),
+            video: Some(Box::new(Screen(output.clone()))),
+            audio: Audio::Into(Box::new(Speaker(output.clone()))),
+            ..Chips::default()
+        };
         let machine = Sircle {
             rom,
             cartridge,
-            video: Some(Box::new(new_video_device(
-                region,
-                Box::new(Screen(output.clone())),
-            ))),
-            audio: Some(Box::new(audio)),
-            sircular: Some(Box::new(sircular)),
             // Programs made for the simulator use it, as they do with `--dev-devices`.
             debug: Some(Box::new(new_debug_device())),
-            ..Sircle::default()
+            ..Sircle::with_chips(chips)
         };
         let mut cpu = new_cpu_peripheral();
         cpu.reset();
@@ -119,7 +111,7 @@ impl Console {
             assertions: BusAssertions::default(),
             pads,
             output,
-            sample_rate_hz: (region.clki_hz() + CLKI_PER_FRAME / 2) / CLKI_PER_FRAME,
+            sample_rate_hz: sample_rate_hz(region),
         })
     }
 
