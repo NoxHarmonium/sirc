@@ -2975,7 +2975,7 @@ fn a_reset_abandons_an_access_in_progress() {
 
 #[test]
 fn a_palette_offset_and_a_texel_that_pass_255_wrap_to_the_start_of_the_palette() {
-    use crate::palette_entry;
+    use crate::colour::palette_entry;
     assert_eq!(palette_entry(255, 1), Some(0));
     assert_eq!(palette_entry(254, 2), Some(0));
     assert_eq!(palette_entry(10, 3), Some(13));
