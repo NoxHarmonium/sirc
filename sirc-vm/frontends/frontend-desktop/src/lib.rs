@@ -2,8 +2,8 @@
 //!
 //! The simulation owns the main loop and the window is serviced from inside it, so this uses winit's
 //! `pump_app_events`, which handles whatever events are waiting and returns, rather than `run_app`,
-//! which never does. Events are taken in on every `present_frame`, `poll_input` and `service`, so a
-//! window that is not being shown frames (a paused debugger) still sees a close. This must be used
+//! which never does. Events are taken in on every `poll_input` and `service`, and by
+//! `present_frame` if neither has been called since the last frame, so a window that is not being shown frames (a paused debugger) still sees a close. This must be used
 //! from the main thread on macOS and Windows, as winit requires.
 //!
 //! Frames are held to the console's rate with a `FramePacer`, and are not synchronised to the display
@@ -147,6 +147,8 @@ pub struct WindowFrontend {
     shell: Shell,
     pacer: Option<FramePacer>,
     gamepads: Gamepads,
+    /// Whether the window's events have been handled since the last frame was shown.
+    pumped: bool,
 }
 
 impl fmt::Debug for WindowFrontend {
@@ -198,10 +200,12 @@ impl WindowFrontend {
             shell,
             pacer: None,
             gamepads: Gamepads::open(),
+            pumped: false,
         })
     }
 
     fn pump(&mut self) {
+        self.pumped = true;
         let _ = self
             .event_loop
             .pump_app_events(Some(Duration::ZERO), &mut self.shell);
@@ -224,7 +228,13 @@ impl Frontend for WindowFrontend {
         if let Some(pacer) = self.pacer.as_mut() {
             pacer.wait();
         }
-        self.pump();
+        // Once a frame is enough, and more costs speed: on macOS, calling twice a frame has taken
+        // about 6 ms a call, which held a 60 Hz console to 40. `poll_input` usually has made this
+        // frame's call already.
+        if !self.pumped {
+            self.pump();
+        }
+        self.pumped = false;
         let pixels = self
             .shell
             .pixels
