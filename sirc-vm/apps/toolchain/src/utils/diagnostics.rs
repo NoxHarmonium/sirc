@@ -194,11 +194,12 @@ fn operand_hint(statement: &str) -> Option<String> {
                 return Some(format!("there is no register `{word}`, use `r1` to `r7`"));
             }
         }
+        // Corrections keep the whole operand, so that nothing is dropped to make them parse
         if operand.starts_with(|c: char| c.is_ascii_digit())
-            && is_fixed_by(index, &format!("#{word}"))
+            && is_fixed_by(index, &format!("#{operand}"))
         {
             return Some(format!(
-                "immediate number values must be prefixed with `#`: `#{word}`"
+                "immediate number values must be prefixed with `#`: `#{operand}`"
             ));
         }
         if let Some(number) = operand.strip_prefix('#') {
@@ -231,7 +232,8 @@ fn operand_hint(statement: &str) -> Option<String> {
                 return Some(format!("did you mean {}?", quoted_list(&suggestions)));
             }
         }
-        if !REGISTER_NAMES.contains(&word)
+        if argument.is_empty()
+            && !REGISTER_NAMES.contains(&word)
             && word.starts_with(|c: char| c.is_ascii_alphabetic())
             && is_fixed_by(index, &format!("@{word}"))
         {
@@ -358,7 +360,8 @@ pub fn diagnose(source: &str, tree: &ParseErrorTree) -> Diagnostic {
                 Some("use `[A]`, `[S]` or `[N]`".to_string()),
             );
         }
-        if rest.starts_with(|c: char| c.is_ascii_uppercase()) {
+        // After a suffix the mnemonic is complete, so only the space is missing
+        if !matched.contains(['|', '[']) && rest.starts_with(|c: char| c.is_ascii_uppercase()) {
             known.push(matched);
             let (message, hint) = unknown_word(word, &known);
             return diagnostic(start, message, hint);
