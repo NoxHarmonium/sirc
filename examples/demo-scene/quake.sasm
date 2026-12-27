@@ -1,8 +1,8 @@
 ; The eighth scene: an earthquake, in Mode 2. The back layer is the terrain. The front layer holds
 ; the blocks that rise, which lie unseen on the ground until it is scrolled up; cliff tiles rewritten
 ; under them fill the gap, and cracks open by rewriting two tiles of the ground. The trees are sprites, on layer 1 or, to be
-; hidden by a block, on layer 2 between the backgrounds. Birds take the first 40 sprites and trees
-; the other 88, so the table is full. quake.py drew it all.
+; hidden by a block, on layer 2 between the backgrounds. Birds take the first 32 sprites and trees
+; the other 96. quake.py drew it all.
 ;
 ; The video memory is the ocean's: quake_scene borrows it, and calls ocean_init to put it back.
 
@@ -32,7 +32,7 @@
 .EQU $TREE_TILES                #0xDE00      ; After the ground's 22 tiles
 .EQU $SPRITE_SHADOW             #0x0600      ; demo.sasm's sprite table
 .EQU $SPRITE_HIDDEN             #0x0600
-.EQU $TREE_SPRITES              #0x0650      ; After the birds
+.EQU $TREE_SPRITES              #0x0640      ; After the birds
 .EQU $SPRITE_LAYER_S2           #0x0200
 .EQU $PALETTE                   #0x6020      ; 16 entries, borrowed and put back
 .EQU $QUAKE_PALETTE             #0x2002
@@ -326,7 +326,7 @@ ADDI    ll, $SPRITE_SHADOW
 STOR    (#0, l), r4
 STOR    (#1, l), r2
 ADDI    r5, #4
-CMPI    r5, #160                ; 40 birds
+CMPI    r5, #128                ; 32 birds
 BRAN|<< @quake_bird
 LOAD ll, (s)+
 LOAD lh, (s)+
