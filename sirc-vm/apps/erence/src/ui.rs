@@ -380,13 +380,13 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
 
     let pattern = app.pattern();
     let height = usize::from(area.height);
-    let rows_visible = height.saturating_sub(3).max(1);
+    let rows_visible = height.saturating_sub(4).max(1);
     let top = app
         .cur_row
         .saturating_sub(rows_visible / 2)
         .min(pattern.len().saturating_sub(rows_visible));
 
-    let mut lines: Vec<Line> = vec![pattern_title(app)];
+    let mut lines: Vec<Line> = vec![pattern_title(app), note_entry_line(app)];
     // Header: channel numbers and mute marks.
     let mut head = vec![Span::raw(" ".repeat(GUTTER))];
     let mute = app.effective_mute();
@@ -448,6 +448,22 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(spans));
     }
     f.render_widget(Paragraph::new(lines), area);
+}
+
+/// What a note typed on the pattern screen will play.
+fn note_entry_line(app: &App) -> Line<'static> {
+    let name = app
+        .song
+        .instruments
+        .get(usize::from(app.cur_inst))
+        .map_or("", |i| i.name.as_str());
+    Line::from(Span::styled(
+        format!(
+            "Instrument {:02X} {name} · Octave {}",
+            app.cur_inst, app.octave
+        ),
+        Style::default().fg(FG_INST),
+    ))
 }
 
 /// Which pattern is on screen, where the order plays it, and what is being heard. All of it fits
@@ -539,13 +555,8 @@ fn draw_instruments(f: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default()
         };
-        let cur = if i == usize::from(app.cur_inst) {
-            '*'
-        } else {
-            ' '
-        };
         items.push(Line::from(Span::styled(
-            format!("{cur}{i:02X} {}", inst.name),
+            format!(" {i:02X} {}", inst.name),
             style,
         )));
     }

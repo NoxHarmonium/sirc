@@ -170,7 +170,7 @@ struct Loaded {
 
 impl Loaded {
     fn new(song: &Song, mute: [bool; CHANNELS]) -> Result<Self, String> {
-        let image = compile::compile(song, mute)?;
+        let image = compile::compile_with_all_instruments(song, mute)?;
         let data = image
             .seq_pc
             .iter()

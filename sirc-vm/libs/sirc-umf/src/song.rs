@@ -174,6 +174,36 @@ impl WaveKind {
         Self::Clap,
     ];
 
+    /// The name shown to the user, and given to a new instrument of this kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sine => "Sine",
+            Self::Saw => "Saw",
+            Self::Square => "Square",
+            Self::Triangle => "Triangle",
+            Self::Pulse => "Pulse",
+            Self::Noise => "Noise",
+            Self::Organ => "Organ",
+            Self::Kick => "Kick",
+            Self::Snare => "Snare",
+            Self::Hat => "Hat",
+            Self::OpenHat => "Open hat",
+            Self::Clap => "Clap",
+        }
+    }
+
+    /// Attack, decay, sustain and release of a new instrument. A drum holds its full level and
+    /// lets the sample shape the hit.
+    #[must_use]
+    pub const fn default_adsr(self) -> [u8; 4] {
+        if self.is_drum() {
+            [0, 0, 255, 8]
+        } else {
+            [0, 4, 200, 8]
+        }
+    }
+
     /// A one-shot hit of fixed length, not a looped cycle. See [`crate::drum`].
     #[must_use]
     pub const fn is_drum(self) -> bool {
@@ -257,12 +287,6 @@ pub struct Instrument {
 impl Instrument {
     #[must_use]
     pub fn wave(name: &str, kind: WaveKind) -> Self {
-        // A drum holds its full level and lets the sample shape the hit.
-        let adsr = if kind.is_drum() {
-            [0, 0, 255, 8]
-        } else {
-            [0, 4, 200, 8]
-        };
         Self {
             name: name.to_string(),
             source: Source::Wave {
@@ -273,9 +297,25 @@ impl Instrument {
             },
             loop_en: !kind.is_drum(),
             loop_start: 0,
-            adsr,
+            adsr: kind.default_adsr(),
             div: 1,
         }
+    }
+
+    /// Change the kind of a generated sound. The envelope and name follow it unless they have
+    /// been changed from the old kind's. A sample is left alone.
+    pub fn set_wave(&mut self, to: WaveKind) {
+        let Source::Wave { kind, .. } = &mut self.source else {
+            return;
+        };
+        let from = std::mem::replace(kind, to);
+        if self.adsr == from.default_adsr() {
+            self.adsr = to.default_adsr();
+        }
+        if self.name == from.label() {
+            self.name = to.label().to_string();
+        }
+        self.loop_en = !to.is_drum();
     }
 
     /// The bytes written to audio memory.
@@ -1047,5 +1087,18 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(loaded.instruments, song.instruments);
         assert!(!loaded.instruments[0].loops());
+    }
+
+    #[test]
+    fn envelope_and_name_follow_the_kind_unless_changed() {
+        let mut inst = Instrument::wave("Sine", WaveKind::Sine);
+        inst.set_wave(WaveKind::Kick);
+        assert_eq!(inst, Instrument::wave("Kick", WaveKind::Kick));
+        inst.set_wave(WaveKind::Sine);
+        assert_eq!(inst, Instrument::wave("Sine", WaveKind::Sine));
+        inst.name = "Lead".into();
+        inst.adsr = [1, 2, 3, 4];
+        inst.set_wave(WaveKind::Snare);
+        assert_eq!((inst.name.as_str(), inst.adsr), ("Lead", [1, 2, 3, 4]));
     }
 }
