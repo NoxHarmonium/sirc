@@ -273,3 +273,16 @@ pub fn organ(len: usize, amp: f64) -> Vec<i8> {
         .map(|v| (amp * v / peak.max(f64::EPSILON)).round() as i8)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_organ_peaks_at_its_amplitude_and_starts_at_zero() {
+        let wave = organ(64, 100.0);
+        assert_eq!(wave.len(), 64);
+        assert_eq!(wave.iter().map(|v| v.unsigned_abs()).max(), Some(100));
+        assert_eq!(wave[0], 0);
+    }
+}
