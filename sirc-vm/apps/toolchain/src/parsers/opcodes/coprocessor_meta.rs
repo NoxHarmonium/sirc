@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use super::numeric_field;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
@@ -190,13 +191,6 @@ pub fn coprocessor_meta(i: &str) -> AsmResult<InstructionToken> {
         {
             reject_symbol_operand(i_after_instruction, tag.as_str())
         }
-        modes => {
-            let error_string = format!("Invalid addressing mode for {tag}: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, tag.as_str()),
     }
 }

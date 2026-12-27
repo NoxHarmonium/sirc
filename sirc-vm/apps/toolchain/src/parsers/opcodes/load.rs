@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use super::{direct_register_aliases_address_register, reject_aliased_address_register_write};
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
@@ -240,14 +241,7 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                 "Invalid addressing mode for LOAD: LOAD only reads memory. Use MOVR to copy one register to another.",
             ),
         )),
-        modes => {
-            let error_string = format!("Invalid addressing mode for LOAD: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, "LOAD"),
     }
 }
 

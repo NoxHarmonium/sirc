@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use crate::parsers::{
     data::override_ref_token_type_if_implied,
     instruction::{
@@ -172,13 +173,6 @@ pub fn mov(i: &str) -> AsmResult<InstructionToken> {
                 "Invalid addressing mode for MOVR:. Cannot use a shift with direct register -> direct register moves. Use SHFT instruction instead.",
             )))
         }
-        (tag, modes) => {
-            let error_string = format!("Invalid addressing mode for {tag}: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        (tag, _) => invalid_operands(i_after_instruction, tag),
     }
 }

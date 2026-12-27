@@ -134,7 +134,7 @@ fn bad_constants_report_original_source_locations() {
         "Undefined constant $LATER",
         "1:10",
     );
-    assert_assembly_error(".EQU $N #2\n.ORG $N\n", "parsing", "2:");
+    assert_assembly_error(".EQU $N #2\n.ORG $N\n", "expected a number", "2:");
 }
 
 #[test]

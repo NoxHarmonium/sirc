@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
 };
@@ -132,13 +133,6 @@ pub fn coprocessor(i: &str) -> AsmResult<InstructionToken> {
         ("COPR", [AddressingMode::DirectRegister(_), AddressingMode::DirectRegister(_), ..]) => {
             reject_hidden_destination(i_after_instruction, tag.as_str(), "COPR rS")
         }
-        modes => {
-            let error_string = format!("Invalid addressing mode for {tag}: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, tag.as_str()),
     }
 }

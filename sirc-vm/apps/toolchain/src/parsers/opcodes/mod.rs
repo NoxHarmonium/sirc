@@ -96,3 +96,51 @@ fn numeric_field<'a>(
         ))),
     }
 }
+
+/// One example of each operand form that an instruction accepts, without the mnemonic.
+/// A test assembles every example, so this cannot drift from the parsers without failing.
+pub fn operand_examples(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "ADDI" | "ADCI" | "SUBI" | "SBCI" | "ANDI" | "ORRI" | "XORI" | "CMNI" | "CNCI" | "CMPI"
+        | "CPCI" | "TSAI" | "TSOI" | "TSXI" => &["r1, #1", "r1, #1, LSL #1"],
+        "SHFT" => &["r1, LSL #1", "r1, LSL r2"],
+        "ADDR" | "ADCR" | "SUBR" | "SBCR" | "ANDR" | "ORRR" | "XORR" => {
+            &["r1, r2", "r1, r2, r3", "r1, r2, r3, LSL #1"]
+        }
+        "CMNR" | "CNCR" | "CMPR" | "CPCR" | "TSAR" | "TSOR" | "TSXR" => {
+            &["r1, r2", "r1, r2, LSL #1"]
+        }
+        "BRAN" | "BRSR" => &["#2", "@label"],
+        "COPI" => &["#1"],
+        "COPR" => &["r1"],
+        "DMAR" | "DMAW" => &["a, #1"],
+        "DMAT" => &["a, l, #1"],
+        "EXCP" => &["#64"],
+        "ETFR" => &["#1", "a, #1", "r7, #1"],
+        "ETTR" => &["#1", "#1, a", "#1, r7"],
+        "LDEA" => &["a, (#1, s)", "a, (r1, s)", "a, -(#1, s)", "a, -(r1, s)"],
+        "LDEL" => &["a, (#1, s)", "a, (r1, s)", "a, (#1, s)+", "a, (r1, s)+"],
+        "LJMP" => &["a", "a, #1", "a, r1"],
+        "LJSR" => &["a", "a, #1", "a, r1", "(#1, s)+", "(r1, s)+"],
+        "LOAD" => &["r1, (#1, a)", "r1, (r2, a)", "r1, (#1, a)+", "r1, (r2, a)+"],
+        "STOR" => &["(#1, a), r1", "(r2, a), r1", "-(#1, a), r1", "-(r2, a), r1"],
+        "MOVI" => &["r1, #1"],
+        "MOVR" => &["r1, r2"],
+        _ => &[],
+    }
+}
+
+fn invalid_operands<'a, O>(input: &'a str, tag: &str) -> Result<O, nom::Err<ErrorTree<&'a str>>> {
+    let examples = operand_examples(tag);
+    let error_string = if examples.is_empty() {
+        format!("Invalid addressing mode for {tag}: it takes no operands")
+    } else {
+        let forms = examples.join(&format!("\n  {tag} "));
+        format!("Invalid addressing mode for {tag}\nexpected a form like:\n  {tag} {forms}")
+    };
+    Err(nom::Err::Failure(ErrorTree::from_external_error(
+        input,
+        ErrorKind::Fail,
+        error_string.as_str(),
+    )))
+}

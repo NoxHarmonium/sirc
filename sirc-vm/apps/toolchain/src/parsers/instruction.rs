@@ -232,14 +232,9 @@ fn parse_shift_definition(i: &str) -> AsmResult<ShiftDefinitionData> {
              value: shift_count, ..
          }| {
             if shift_count > MAX_SHIFT_COUNT {
-                let error_string = format!(
-                "Shift definitions can only be in the range of 0-{MAX_SHIFT_COUNT}, got {shift_count}"
-            );
-                Err(nom::Err::Failure(ErrorTree::from_external_error(
-                    i.to_owned(),
-                    ErrorKind::Fail,
-                    error_string.as_str(),
-                )))
+                Err(format!(
+                    "Shift definitions can only be in the range of 0-{MAX_SHIFT_COUNT}, got {shift_count}"
+                ))
             } else {
                 Ok(ShiftDefinitionData::Immediate(
                     shift_type,
@@ -411,6 +406,8 @@ fn parse_shift_type(i: &str) -> AsmResult<ShiftType> {
     )(i)
 }
 
+pub const MISSING_WHITESPACE: &str = "Expected whitespace between mnemonic and operands";
+
 pub fn parse_instruction_tag(
     instruction_tag: &'static str,
 ) -> impl FnMut(&str) -> AsmResult<(String, ConditionFlags, Option<StatusRegisterUpdateSource>)> + 'static
@@ -432,7 +429,7 @@ pub fn parse_instruction_tag(
             return Err(nom::Err::Error(ErrorTree::from_external_error(
                 i,
                 ErrorKind::Space,
-                "Expected whitespace between mnemonic and operands",
+                MISSING_WHITESPACE,
             )));
         }
         let (i, _) = space0(i)?;

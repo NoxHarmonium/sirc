@@ -1,3 +1,4 @@
+use super::invalid_operands;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
 };
@@ -290,13 +291,6 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                 }
             }
         }
-        _ => {
-            let error_string = format!("The [{tag}] opcode only supports immediate->register addressing mode (e.g. ADDI y1, #1)");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, tag.as_str()),
     }
 }

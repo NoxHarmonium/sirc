@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
@@ -143,13 +144,6 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        modes => {
-            let error_string = format!("Invalid addressing mode for LJMP: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, "LJMP"),
     }
 }
