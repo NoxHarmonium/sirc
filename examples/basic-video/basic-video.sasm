@@ -336,7 +336,7 @@ RETE
 ; is about to come into view (34 columns ahead of the left edge) is copied over one that has gone past.
 ; A layer's table entry says where it is: eight words.
 ;   0  scroll / 8 when the last column was written
-;   1  where the next column is in the cartridge (a word address, with the packing allowed for)
+;   1  where the next column is in the cartridge (a word address)
 ;   2  the tilemap column it goes in, 0 to 63
 ;   3  the picture column it is, 0 to the width of the picture
 ;   4  the width of the picture in columns
@@ -369,7 +369,7 @@ MOVI ah, $PROGRAM_SEGMENT
 LOAD r4, (r1, a)
 MOVI ah, $VIDEO_DEVICE_SEGMENT
 STOR (r3, a), r4
-ADDI r1, #2
+ADDI r1, #1
 ADDI r3, #32
 SUBI r5, #1
 BRAN|>> @stream_column_loop
@@ -453,7 +453,6 @@ STOR (a), r1
 STOR (#2, a), r1
 STOR (#3, a), r1
 MOVI r1, @columns_b1_trees.l
-ADDI r1, #1
 STOR (#1, a), r1
 STOR (#5, a), r1
 MOVI r1, #68
@@ -476,7 +475,6 @@ STOR (a), r1
 STOR (#2, a), r1
 STOR (#3, a), r1
 MOVI r1, @columns_b2_mountains.l
-ADDI r1, #1
 STOR (#1, a), r1
 STOR (#5, a), r1
 MOVI r1, #34
@@ -499,7 +497,6 @@ STOR (a), r1
 STOR (#2, a), r1
 STOR (#3, a), r1
 MOVI r1, @columns_b3_far_mountains.l
-ADDI r1, #1
 STOR (#1, a), r1
 STOR (#5, a), r1
 MOVI r1, #34
@@ -522,7 +519,6 @@ STOR (a), r1
 STOR (#2, a), r1
 STOR (#3, a), r1
 MOVI r1, @columns_b4_sky.l
-ADDI r1, #1
 STOR (#1, a), r1
 STOR (#5, a), r1
 MOVI r1, #34
@@ -674,10 +670,6 @@ RETS
     CMPI r5, #0
     RETS|==
 
-    ; Align source pointer because the toolchain packs words in the binary as double words where the higher word is always zero.
-    ; A fix for that is in the works
-    ; The destination pointer doesn't need the same treatment
-    ADDI r1, #1
     ; Set lower byte to zero and use register displacement addressing to reduce number of instructions
     MOVI al, #0
 
@@ -692,10 +684,7 @@ RETS
     STOR (r3, a), r6
 
     ; Increment pointers
-    ; Add 2 to the source pointer because the toolchain packs words in the binary as double words where the higher word is always zero.
-    ; A fix for that is in the works
-    ; The destination pointer doesn't need the same treatment
-    ADDI r1, #2
+    ADDI r1, #1
     ADDI r3, #1
     SUBI r5, #1
     BRAN|>> @memcpy_loop

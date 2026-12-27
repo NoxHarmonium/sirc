@@ -31,7 +31,8 @@ pub struct SymbolRef {
     pub name: String,
     pub offset: u32,
     pub ref_type: RefType,
-    pub data_only: bool,
+    /// The width in bytes of the data directive holding the reference, or `None` for an instruction
+    pub data_size: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Default)]

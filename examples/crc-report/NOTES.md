@@ -27,6 +27,8 @@ make sense, not as findings about the manual.
   @crc_buffer`). This is consistent with the notation table in Chapter 11
   ("`@label` ... an absolute low-word address" for non-branch contexts) but
   isn't spelled out with a worked example anywhere.
+- Since this was written the assembler has been changed to pack data: `.DW` is one word, `.DQ` two, and a vector table
+  entry is `.DQ @label`. The finding below describes the old behaviour.
 - Data directives `.DW`, `.DB`, and `.DQ` exist (revealed by the parser's
   error grammar) but none are documented in `docs/reference/`. Empirically,
   each one -- regardless of which of the three is used -- reserves a full

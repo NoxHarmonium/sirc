@@ -4,8 +4,8 @@
 ; Reached only via EXCP from the main program in crc-report.sasm, which runs
 ; in protected mode throughout (see the comment above :main there). Two user
 ; trap vectors are wired into the vector table by crc-report.sasm's own
-; .ORG/.DW block at word addresses 0x100/0x101 (vector 0x80) and 0x102/0x103
-; (vector 0x81) -- see the comment there for why a single ".DW @label" is a
+; .ORG/.DQ block at word addresses 0x100/0x101 (vector 0x80) and 0x102/0x103
+; (vector 0x81) -- see the comment there for why a single ".DQ @label" is a
 ; complete vector-table entry.
 ; -
 ; Calling convention (this program's own design; the manual leaves calling

@@ -1,7 +1,7 @@
 use crate::types::data::{DataToken, DataType, DB_VALUE, DQ_VALUE, DW_VALUE};
 use crate::types::numeric::{Constants, NumericOperand};
-use crate::types::object::{ObjectDefinition, SymbolDefinition, SymbolRef};
-use crate::types::shared::Token;
+use crate::types::object::{ObjectDefinition, RefType, SymbolDefinition, SymbolRef};
+use crate::types::shared::{NumberType, Token};
 use crate::utils::source::line_column;
 
 use device_cpu::coprocessors::processing_unit::definitions::{
@@ -12,71 +12,81 @@ use sirc_debug_info::ObjectDebugInfo;
 
 use sha2::{Digest, Sha256};
 
-use crate::types::shared::NumberToken;
 use std::collections::HashMap;
 
-#[allow(clippy::cast_possible_truncation)]
-fn inject_data_value(
-    data: DataToken,
-    program: &mut [[u8; 4]],
-    program_offset: usize,
-    symbol_refs: &mut Vec<SymbolRef>,
-    offset: u32,
-    placeholders: &Constants,
-) {
-    match data.value {
-        DataType::Value(NumberToken { value, .. }) => {
-            // TODO: Make packing smaller data sizes in assembled binaries more efficient
-            // category=Toolchain
-            // E.g. put 4 DBs in one 32 bit chunk
-            // TODO: Clean up the data packing code in the Assembler
-            // category=Refactoring
-            let bytes: [u8; 4] = match data.size_bytes {
-                DB_VALUE => [0x0, 0x0, 0x0, value as u8],
-                DW_VALUE => {
-                    let word_bytes = u16::to_be_bytes(value as u16);
-                    [0x0, 0x0, word_bytes[0], word_bytes[1]]
-                }
-                DQ_VALUE => u32::to_be_bytes(value),
-                _ => panic!("Unsupported data size bytes {}", data.size_bytes),
-            };
+/// The first byte address past the 24 bit word address space.
+const ADDRESS_SPACE_BYTES: u64 = 0x0100_0000 * 2;
 
-            program[program_offset] = bytes;
+/// The bytes a data directive puts in the program. A label reference leaves zeros for the linker.
+fn encode_data(data: &DataToken, placeholders: &Constants) -> Result<Vec<u8>, String> {
+    let width = usize::from(data.size_bytes);
+    let number = match &data.value {
+        DataType::Value(number) => number.clone(),
+        DataType::PlaceHolder(reference) => {
+            NumericOperand::Constant(reference.clone()).resolve(placeholders)?
         }
         DataType::SymbolRef(symbol_ref) => {
-            program[program_offset] = [0x0, 0x0, 0x0, 0x0];
-            symbol_refs.push(SymbolRef {
-                name: symbol_ref.name,
-                offset,
-                ref_type: symbol_ref.ref_type,
-                data_only: true,
-            });
-        }
-        DataType::PlaceHolder(placeholder_name) => {
-            let resolved_value = placeholders
-                .get(&placeholder_name.name)
-                .unwrap_or_else(|| panic!("Constant was validated before data injection"));
-            let resolved_value = &resolved_value.value;
-            // Truncate per data.size_bytes, same as the DataType::Value arm above -- the
-            // placeholder's resolved value is an arbitrary u32 regardless of which directive
-            // size uses it, so DB/DW must mask down rather than writing the full 4 bytes.
-            let bytes: [u8; 4] = match data.size_bytes {
-                DB_VALUE => [0x0, 0x0, 0x0, *resolved_value as u8],
-                DW_VALUE => {
-                    let word_bytes = u16::to_be_bytes(*resolved_value as u16);
-                    [0x0, 0x0, word_bytes[0], word_bytes[1]]
-                }
-                DQ_VALUE => u32::to_be_bytes(*resolved_value),
-                _ => panic!("Unsupported data size bytes {}", data.size_bytes),
+            // A full address is 24 bits and an offset or half address is 16.
+            let minimum = if symbol_ref.ref_type == RefType::FullAddress {
+                DQ_VALUE
+            } else {
+                DW_VALUE
             };
-            program[program_offset] = bytes;
+            if data.size_bytes < minimum {
+                return Err(format!(
+                    "Label [{}] does not fit; use .DQ for a full address, or .DW with .l, .u or .r",
+                    symbol_ref.name
+                ));
+            }
+            return Ok(vec![0; width]);
+        }
+    };
+
+    // Either sign may be used, so long as the bits fit: .DB takes -128..255.
+    if data.size_bytes < DQ_VALUE {
+        let value = if matches!(number.number_type, NumberType::SignedDecimal) {
+            i64::from(number.value.cast_signed())
+        } else {
+            i64::from(number.value)
+        };
+        let bits = 8 * u32::from(data.size_bytes);
+        let (minimum, maximum) = (-(1_i64 << (bits - 1)), (1_i64 << bits) - 1);
+        if !(minimum..=maximum).contains(&value) {
+            return Err(format!(
+                "Value {value} does not fit in {width} byte(s); expected {minimum}..{maximum}"
+            ));
         }
     }
+    Ok(number.value.to_be_bytes()[4 - width..].to_vec())
 }
 
-fn ensure_program_size(program: &mut Vec<[u8; 4]>, min_size: usize) {
-    if min_size > program.len() {
-        program.resize(min_size, [0x0, 0x0, 0x0, 0x0]);
+/// The image being assembled, which remembers which bytes have been written.
+#[derive(Default)]
+struct Program {
+    bytes: Vec<u8>,
+    used: Vec<bool>,
+}
+
+impl Program {
+    fn write(&mut self, address: u32, bytes: &[u8]) -> Result<(), String> {
+        let start = address as usize;
+        let end = start + bytes.len();
+        if end as u64 > ADDRESS_SPACE_BYTES {
+            return Err("Address is past the end of the 24 bit address space".into());
+        }
+        if end > self.bytes.len() {
+            self.bytes.resize(end, 0);
+            self.used.resize(end, false);
+        }
+        if self.used[start..end].contains(&true) {
+            return Err(format!(
+                "Overlaps code or data already placed at word address 0x{:X}; check .ORG",
+                address / 2
+            ));
+        }
+        self.bytes[start..end].copy_from_slice(bytes);
+        self.used[start..end].fill(true);
+        Ok(())
     }
 }
 
@@ -84,6 +94,14 @@ fn ensure_program_size(program: &mut Vec<[u8; 4]>, min_size: usize) {
 pub struct AssemblyError {
     pub input_offset: usize,
     pub message: String,
+}
+
+fn bind_labels(symbols: &mut Vec<SymbolDefinition>, pending: &mut Vec<String>, offset: u32) {
+    symbols.extend(
+        pending
+            .drain(..)
+            .map(|name| SymbolDefinition { name, offset }),
+    );
 }
 
 pub fn build_object(
@@ -105,8 +123,13 @@ pub fn try_build_object(
     let mut label_positions = HashMap::new();
     let mut symbol_refs: Vec<SymbolRef> = vec![];
     let mut placeholders = Constants::new();
+    // The next free byte. Addresses the CPU sees are words, so this is twice the word address.
     let mut offset: u32 = 0x0;
-    let mut program: Vec<[u8; 4]> = vec![];
+    // Labels take the address of whatever comes next, which is only known once it has been aligned.
+    let mut pending_labels: Vec<String> = vec![];
+    // Set while the last word holds one .DB byte, so the next .DB can take the other half.
+    let mut half_word = false;
+    let mut program = Program::default();
     let mut debug_info = ObjectDebugInfo {
         original_filename,
         original_input,
@@ -117,33 +140,36 @@ pub fn try_build_object(
         let file_position = token
             .input_length()
             .map_or(0, |length| original_input_length - length);
-        let program_offset: usize = offset as usize / 4;
-
-        ensure_program_size(&mut program, program_offset + 1);
+        let at_token = |message| AssemblyError {
+            input_offset: file_position,
+            message,
+        };
 
         match token {
             Token::Instruction(data) => {
+                // Instructions start on an even word, so an odd run of data is padded.
+                offset = offset.next_multiple_of(INSTRUCTION_SIZE_BYTES);
+                half_word = false;
+                bind_labels(&mut symbols, &mut pending_labels, offset);
+
                 if let Some(symbol_ref) = &data.symbol_ref {
                     symbol_refs.push(SymbolRef {
                         name: symbol_ref.name.clone(),
                         offset,
                         ref_type: symbol_ref.ref_type,
-                        data_only: false,
+                        data_size: None,
                     });
                 }
 
                 let instruction =
                     data.resolve_numeric_operands(&placeholders, original_input_length)?;
 
-                debug_info.program_to_input_offset_mapping.insert(
-                    // TODO: Improve error handling in assembler
-                    // category=Refactoring
-                    // Maybe remove this unwrap
-                    (u32::try_from(program_offset).unwrap()) * INSTRUCTION_SIZE_WORDS,
-                    file_position,
-                );
-
-                program[program_offset] = encode_instruction(&instruction);
+                program
+                    .write(offset, &encode_instruction(&instruction))
+                    .map_err(at_token)?;
+                debug_info
+                    .program_to_input_offset_mapping
+                    .insert(offset / INSTRUCTION_SIZE_WORDS, file_position);
 
                 offset += INSTRUCTION_SIZE_BYTES;
             }
@@ -159,10 +185,9 @@ pub fn try_build_object(
                         ),
                     });
                 }
-                symbols.push(SymbolDefinition {
-                    name: data.name,
-                    offset,
-                });
+                pending_labels.push(data.name);
+                // A label needs a word address of its own.
+                half_word = false;
             }
             Token::Comment(_) => {
                 // Do nothing.
@@ -174,27 +199,51 @@ pub fn try_build_object(
                         message: ".ORG requires an even word address".into(),
                     });
                 }
+                bind_labels(&mut symbols, &mut pending_labels, offset);
+                half_word = false;
                 // Word based addressing to match CPU
-                offset = data.offset * 2;
+                offset = data
+                    .offset
+                    .checked_mul(2)
+                    .filter(|bytes| u64::from(*bytes) < ADDRESS_SPACE_BYTES)
+                    .ok_or_else(|| {
+                        at_token(".ORG is past the end of the 24 bit address space".into())
+                    })?;
             }
             Token::Data(data) => {
-                if let DataType::PlaceHolder(reference) = &data.value {
-                    NumericOperand::Constant(reference.clone())
-                        .resolve(&placeholders)
-                        .map_err(|message| AssemblyError {
-                            input_offset: original_input_length - reference.input_length,
-                            message,
-                        })?;
+                // Point at the constant if there is one, as that is what is likely to be wrong.
+                let input_offset = match &data.value {
+                    DataType::PlaceHolder(reference) => {
+                        original_input_length - reference.input_length
+                    }
+                    _ => file_position,
+                };
+                let data_error = |message| AssemblyError {
+                    input_offset,
+                    message,
+                };
+                let bytes = encode_data(&data, &placeholders).map_err(data_error)?;
+
+                if data.size_bytes == DB_VALUE && half_word {
+                    // The second byte of a pair goes in the low half of the word just started.
+                    program.write(offset - 1, &bytes).map_err(data_error)?;
+                    half_word = false;
+                    continue;
                 }
-                inject_data_value(
-                    data,
-                    &mut program,
-                    program_offset,
-                    &mut symbol_refs,
-                    offset,
-                    &placeholders,
-                );
-                offset += INSTRUCTION_SIZE_BYTES;
+
+                offset = offset.next_multiple_of(2);
+                bind_labels(&mut symbols, &mut pending_labels, offset);
+                if let DataType::SymbolRef(symbol_ref) = &data.value {
+                    symbol_refs.push(SymbolRef {
+                        name: symbol_ref.name.clone(),
+                        offset,
+                        ref_type: symbol_ref.ref_type,
+                        data_size: Some(data.size_bytes),
+                    });
+                }
+                program.write(offset, &bytes).map_err(data_error)?;
+                half_word = data.size_bytes == DB_VALUE;
+                offset += u32::from(data.size_bytes).next_multiple_of(2);
             }
             Token::Equ(data) => {
                 let input_offset = match &data.value {
@@ -215,10 +264,20 @@ pub fn try_build_object(
         }
     }
 
-    let bytes: Vec<u8> = program
-        .iter()
-        .flat_map(std::borrow::ToOwned::to_owned)
-        .collect();
+    bind_labels(
+        &mut symbols,
+        &mut pending_labels,
+        offset.next_multiple_of(2),
+    );
+
+    // Pad to an even word, so that an object linked after this one starts aligned.
+    let mut bytes = program.bytes;
+    bytes.resize(
+        bytes
+            .len()
+            .next_multiple_of(INSTRUCTION_SIZE_BYTES as usize),
+        0,
+    );
 
     // Calculate hash as a stable way to refer to sources
     let mut hasher = Sha256::new();
@@ -231,50 +290,4 @@ pub fn try_build_object(
         program: bytes,
         debug_info: Some(debug_info),
     })
-}
-
-#[cfg(test)]
-mod invalid_data_tests {
-    use super::*;
-    use crate::types::numeric::ConstantReference;
-    use crate::types::shared::{NumberToken, NumberType};
-    use std::panic::{catch_unwind, AssertUnwindSafe};
-
-    #[test]
-    fn malformed_data_tokens_cannot_bypass_injection_invariants() {
-        let number = NumberToken {
-            value: 1,
-            number_type: NumberType::Decimal,
-        };
-        let constants = HashMap::from([("N".into(), number.clone())]);
-        for (size_bytes, value) in [
-            (3, DataType::Value(number)),
-            (
-                3,
-                DataType::PlaceHolder(ConstantReference {
-                    name: "N".into(),
-                    input_length: 0,
-                }),
-            ),
-            (
-                1,
-                DataType::PlaceHolder(ConstantReference {
-                    name: "UNDEFINED".into(),
-                    input_length: 0,
-                }),
-            ),
-        ] {
-            let mut program = [[0; 4]; 1];
-            let mut references = Vec::new();
-            assert!(catch_unwind(AssertUnwindSafe(|| inject_data_value(
-                DataToken { size_bytes, value },
-                &mut program,
-                0,
-                &mut references,
-                0,
-                &constants,
-            )))
-            .is_err());
-        }
-    }
 }

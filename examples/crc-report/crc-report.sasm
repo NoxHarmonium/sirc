@@ -26,12 +26,12 @@
 
     ; User exception vector table entries. Vector table entries live at
     ; fixed word addresses vector*2 (high word) / vector*2+1 (low word), per
-    ; Chapter 6. A single ".DW @label" emits exactly that 2-word
-    ; stored-address form (see NOTES.md .DW tooling discovery), so each of
+    ; Chapter 6. A single ".DQ @label" emits exactly that 2-word
+    ; stored-address form (see NOTES.md, data directives), so each of
     ; these directives is a complete vector-table entry by itself.
     .ORG 0x0100
-    .DW @monitor_entry             ; vector 0x80 ("write_word") -> 0x100/0x101
-    .DW @monitor_halt              ; vector 0x81 ("halt")       -> 0x102/0x103
+    .DQ @monitor_entry             ; vector 0x80 ("write_word") -> 0x100/0x101
+    .DQ @monitor_halt              ; vector 0x81 ("halt")       -> 0x102/0x103
 
 :main
     MOVI ah, #0x00E2               ; still supervisor mode here: a direct
@@ -182,23 +182,22 @@
     RETS
 
 ; 16 words of filler reserve exactly the buffer range crc_buffer..crc_buffer+15
-; (8 .DW directives x 2 words each, per the .DW tooling discovery in NOTES.md)
+; (8 .DQ directives x 2 words each)
 ; to keep label offsets stable. At runtime a points to scratch segment 1,
 ; where the same low-word offsets hold the mutable buffers.
 :crc_buffer
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
 
 ; 5 words of filler reserve the digits_buf..digits_buf+4 range for itoa5's
-; output (3 .DW directives x 2 words each -- more than the 5 words needed,
-; but .DW has no 1-word form; see NOTES.md).
+; output (3 .DQ directives, one word more than needed).
 :digits_buf
-    .DW #0x0000
-    .DW #0x0000
-    .DW #0x0000
+    .DQ #0x0000
+    .DQ #0x0000
+    .DQ #0x0000

@@ -94,25 +94,29 @@ pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::R
         // TODO: Find a more elegant way to extract instruction in linker
         // category=Refactoring
         // Surely there is a better way to do this 🤦‍♀️
-        let raw_instruction: [u8; 4] = [
-            linked_program[program_offset_bytes],
-            linked_program[program_offset_bytes + 1],
-            linked_program[program_offset_bytes + 2],
-            linked_program[program_offset_bytes + 3],
-        ];
-
         let full_offset = target_offset_words as i32 - program_offset_words as i32;
 
-        if symbol_ref.data_only {
+        if let Some(data_size) = symbol_ref.data_size {
             let value_to_insert_bytes = resolve_data_symbol_ref_bytes(
                 symbol_ref.ref_type,
                 target_offset_words,
                 program_offset_words,
                 full_offset,
             );
-            linked_program[program_offset_bytes..=program_offset_bytes + 3]
-                .copy_from_slice(&value_to_insert_bytes);
+            // A .DW takes the low two bytes, which the assembler has checked is all there is.
+            let width = usize::from(data_size);
+            linked_program[program_offset_bytes..program_offset_bytes + width]
+                .copy_from_slice(&value_to_insert_bytes[4 - width..]);
         } else {
+            // TODO: Find a more elegant way to extract instruction in linker
+            // category=Refactoring
+            // Surely there is a better way to do this 🤦‍♀️
+            let raw_instruction: [u8; 4] = [
+                linked_program[program_offset_bytes],
+                linked_program[program_offset_bytes + 1],
+                linked_program[program_offset_bytes + 2],
+                linked_program[program_offset_bytes + 3],
+            ];
             let instruction = decode_instruction(raw_instruction);
             let patched_instruction = match instruction {
                 InstructionData::Immediate(data) => match data.op_code {
