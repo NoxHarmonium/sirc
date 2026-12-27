@@ -1,15 +1,15 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, RegisterInstructionData, ShiftOperand,
     ShiftType,
 };
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
@@ -50,19 +50,19 @@ fn reject_shift<'a>(input: &'a str, tag: &str) -> AsmResult<'a, 'a, InstructionT
 
 pub fn coprocessor(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((parse_instruction_tag("COPI"), parse_instruction_tag("COPR")));
+    let mut instructions = parse_instruction(&[Mnemonic::Copi, Mnemonic::Copr]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     if status_register_update_source.is_some() {
-        return reject_status_update(i, tag.as_str());
+        return reject_status_update(i, mnemonic.as_str());
     }
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
-    match (tag.as_str(), operands.as_slice()) {
-        ("COPI", [AddressingMode::Immediate(immediate_type)]) => match immediate_type {
+    match (mnemonic, operands.as_slice()) {
+        (Mnemonic::Copi, [AddressingMode::Immediate(immediate_type)]) => match immediate_type {
             ImmediateType::Value(value) => Ok((
                 i,
                 InstructionToken {
@@ -97,7 +97,7 @@ pub fn coprocessor(i: &str) -> AsmResult<InstructionToken> {
             )),
             ImmediateType::SymbolRef(_) => {
                 let error_string =
-                    format!("The [{tag}] opcode does not support symbol refs at this time");
+                    format!("The [{mnemonic}] opcode does not support symbol refs at this time");
                 Err(nom::Err::Failure(ErrorTree::from_external_error(
                     i_after_instruction,
                     ErrorKind::Fail,
@@ -105,14 +105,15 @@ pub fn coprocessor(i: &str) -> AsmResult<InstructionToken> {
                 )))
             }
         },
-        ("COPI", [AddressingMode::Immediate(_), AddressingMode::ShiftDefinition(_)])
-        | ("COPR", [AddressingMode::DirectRegister(_), AddressingMode::ShiftDefinition(_)]) => {
-            reject_shift(i_after_instruction, tag.as_str())
+        (Mnemonic::Copi, [AddressingMode::Immediate(_), AddressingMode::ShiftDefinition(_)])
+        | (
+            Mnemonic::Copr,
+            [AddressingMode::DirectRegister(_), AddressingMode::ShiftDefinition(_)],
+        ) => reject_shift(i_after_instruction, mnemonic.as_str()),
+        (Mnemonic::Copi, [AddressingMode::DirectRegister(_), ..]) => {
+            reject_hidden_destination(i_after_instruction, mnemonic.as_str(), "COPI #value")
         }
-        ("COPI", [AddressingMode::DirectRegister(_), ..]) => {
-            reject_hidden_destination(i_after_instruction, tag.as_str(), "COPI #value")
-        }
-        ("COPR", [AddressingMode::DirectRegister(src_register)]) => Ok((
+        (Mnemonic::Copr, [AddressingMode::DirectRegister(src_register)]) => Ok((
             i,
             InstructionToken {
                 input_length,
@@ -130,9 +131,10 @@ pub fn coprocessor(i: &str) -> AsmResult<InstructionToken> {
                 ..Default::default()
             },
         )),
-        ("COPR", [AddressingMode::DirectRegister(_), AddressingMode::DirectRegister(_), ..]) => {
-            reject_hidden_destination(i_after_instruction, tag.as_str(), "COPR rS")
-        }
-        _ => invalid_operands(i_after_instruction, tag.as_str()),
+        (
+            Mnemonic::Copr,
+            [AddressingMode::DirectRegister(_), AddressingMode::DirectRegister(_), ..],
+        ) => reject_hidden_destination(i_after_instruction, mnemonic.as_str(), "COPR rS"),
+        _ => invalid_operands(i_after_instruction, mnemonic),
     }
 }

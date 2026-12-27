@@ -113,6 +113,12 @@ error: expected an operand, found `5`
 error: Expected whitespace between mnemonic and operands
 > ADDI[A]R1, #1
 error: Expected whitespace between mnemonic and operands
+> MOVIR r1, r2
+error: unknown instruction `MOVIR`
+hint: did you mean `MOVI` or `MOVR`?
+> DMART a, l, #1
+error: unknown instruction `DMART`
+hint: did you mean `DMAR`, `DMAT` or `DMAW`?
 > .DW 5
 error: expected a number, label or constant, found `5`
 hint: immediate number values must be prefixed with `#`: `#5`

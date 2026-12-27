@@ -3,8 +3,9 @@ use super::invalid_operands;
 use super::reject_aliased_address_register_write;
 use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::types::object::RefType;
@@ -19,7 +20,7 @@ use nom_supreme::error::ErrorTree;
 pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("LDEL")(i)?;
+        parse_instruction(&[Mnemonic::Ldel])(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
@@ -36,8 +37,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
     let construct_immediate_instruction =
         |op_code: Instruction,
          offset: u16,
-         dest_register: &AddressRegisterName,
-         address_register: &AddressRegisterName| {
+         dest_register: AddressRegisterName,
+         address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code,
                 register: dest_register.to_register_index(),
@@ -53,7 +54,7 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "destination address register overlaps the implicit link-register write",
                 )?;
             }
@@ -66,8 +67,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -79,8 +80,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -96,8 +97,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -113,7 +114,7 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "destination address register overlaps the implicit link-register write",
                 )?;
             }
@@ -142,21 +143,21 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "destination address register overlaps the implicit link-register write",
                 )?;
             }
             if address_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "post-increment source address register overlaps the implicit link-register write",
                 )?;
             }
             if dest_register == address_register {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "post-increment source and destination address registers overlap",
                 )?;
             }
@@ -169,8 +170,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement,
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -182,8 +183,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement,
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -199,8 +200,8 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                         instruction: construct_immediate_instruction(
                             Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement,
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(placeholder_name.clone(), NumericField::Immediate16)],
                         ..Default::default()
@@ -215,21 +216,21 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "destination address register overlaps the implicit link-register write",
                 )?;
             }
             if address_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "post-increment source address register overlaps the implicit link-register write",
                 )?;
             }
             if dest_register == address_register {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEL",
+                    Mnemonic::Ldel,
                     "post-increment source and destination address registers overlap",
                 )?;
             }
@@ -253,6 +254,6 @@ pub fn ldel(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => invalid_operands(i_after_instruction, "LDEL"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Ldel),
     }
 }

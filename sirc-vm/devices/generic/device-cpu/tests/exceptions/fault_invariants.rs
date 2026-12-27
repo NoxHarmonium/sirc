@@ -337,7 +337,7 @@ fn imm(
     op_code: Instruction,
     register: u8,
     value: u16,
-    address_register: &AddressRegisterName,
+    address_register: AddressRegisterName,
 ) -> InstructionData {
     InstructionData::Immediate(ImmediateInstructionData {
         op_code,
@@ -348,7 +348,7 @@ fn imm(
     })
 }
 
-fn r(name: &RegisterName) -> u8 {
+fn r(name: RegisterName) -> u8 {
     name.to_register_index()
 }
 
@@ -535,18 +535,18 @@ fn case(
 // ----- ALU -------------------------------------------------------------------------------------
 
 fn alu_cases() -> Vec<Case> {
-    let add = imm(Instruction::AddImmediate, r(&RegisterName::R1), 0x00FA, &A);
+    let add = imm(Instruction::AddImmediate, r(RegisterName::R1), 0x00FA, A);
     let sub_to_ah = imm(
         Instruction::SubtractImmediate,
-        r(&RegisterName::Ah),
+        r(RegisterName::Ah),
         0x0001,
-        &A,
+        A,
     );
     let load_ph = imm(
         Instruction::MoveRegisterFromImmediate,
-        r(&RegisterName::Sh),
+        r(RegisterName::Sh),
         0x0007,
-        &A,
+        A,
     );
     vec![
         // Writing a privileged register is a decode-time violation; the ALU result and SR
@@ -642,33 +642,33 @@ fn alu_cases() -> Vec<Case> {
 fn load() -> InstructionData {
     imm(
         Instruction::LoadRegisterFromIndirectImmediate,
-        r(&RegisterName::R1),
+        r(RegisterName::R1),
         DISPLACEMENT,
-        &A,
+        A,
     )
 }
 fn load_post_increment() -> InstructionData {
     imm(
         Instruction::LoadRegisterFromIndirectImmediatePostIncrement,
-        r(&RegisterName::R1),
+        r(RegisterName::R1),
         DISPLACEMENT,
-        &A,
+        A,
     )
 }
 fn stor() -> InstructionData {
     imm(
         Instruction::StoreRegisterToIndirectImmediate,
-        r(&RegisterName::R2),
+        r(RegisterName::R2),
         DISPLACEMENT,
-        &A,
+        A,
     )
 }
 fn stor_pre_decrement() -> InstructionData {
     imm(
         Instruction::StoreRegisterToIndirectImmediatePreDecrement,
-        r(&RegisterName::R2),
+        r(RegisterName::R2),
         DISPLACEMENT,
-        &A,
+        A,
     )
 }
 
@@ -748,9 +748,9 @@ fn memory_cases() -> Vec<Case> {
         "STOR pre-decrement segment overflow",
         imm(
             Instruction::StoreRegisterToIndirectImmediatePreDecrement,
-            r(&RegisterName::R2),
+            r(RegisterName::R2),
             0,
-            &A,
+            A,
         ),
         Faults::SegmentOverflow,
         setup_overflow_predecrement,
@@ -764,9 +764,9 @@ fn memory_cases() -> Vec<Case> {
         "LOAD into sh privilege violation",
         imm(
             Instruction::LoadRegisterFromIndirectImmediate,
-            r(&RegisterName::Sh),
+            r(RegisterName::Sh),
             DISPLACEMENT,
-            &A,
+            A,
         ),
         Faults::PrivilegeViolation,
         setup_protected,
@@ -778,9 +778,9 @@ fn memory_cases() -> Vec<Case> {
         "LOAD post-increment into lh privilege violation",
         imm(
             Instruction::LoadRegisterFromIndirectImmediatePostIncrement,
-            r(&RegisterName::Lh),
+            r(RegisterName::Lh),
             DISPLACEMENT,
-            &A,
+            A,
         ),
         Faults::PrivilegeViolation,
         setup_protected,
@@ -800,37 +800,37 @@ fn address_pair_cases() -> Vec<Case> {
         Instruction::LoadEffectiveAddressFromIndirectImmediate,
         A.to_register_index(),
         DISPLACEMENT,
-        &s,
+        s,
     );
     let ldea_pre_dec = imm(
         Instruction::LoadEffectiveAddressFromIndirectImmediatePreDecrement,
         A.to_register_index(),
         DISPLACEMENT,
-        &s,
+        s,
     );
     let ldel = imm(
         Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
         A.to_register_index(),
         DISPLACEMENT,
-        &s,
+        s,
     );
     let ldel_post_inc = imm(
         Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement,
         A.to_register_index(),
         DISPLACEMENT,
-        &s,
+        s,
     );
     let brsr = imm(
         Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
         p.to_register_index(),
         0x0020,
-        &p,
+        p,
     );
     let ljsr = imm(
         Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
         p.to_register_index(),
         0x0020,
-        &A,
+        A,
     );
 
     // In protected mode the source segment differs from `a`'s, so writing `a` is a violation.
@@ -903,7 +903,7 @@ fn address_pair_cases() -> Vec<Case> {
                 Instruction::LoadEffectiveAddressFromIndirectImmediate,
                 A.to_register_index(),
                 DISPLACEMENT,
-                &s,
+                s,
             ),
             Faults::SegmentOverflow,
             |machine, faulting| {
@@ -926,7 +926,7 @@ fn address_pair_cases() -> Vec<Case> {
                 Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
                 A.to_register_index(),
                 DISPLACEMENT,
-                &s,
+                s,
             ),
             Faults::SegmentOverflow,
             |machine, faulting| {
@@ -974,7 +974,7 @@ fn run_all(cases: &[Case]) {
 /// Faults on the high word of the instruction fetch. The error is delivered one poll later, at
 /// the decode poll, and must still record the faulting instruction's own address (#660).
 fn instruction_fetch_cases() -> Vec<Case> {
-    let add = imm(Instruction::AddImmediate, r(&RegisterName::R1), 0x00FA, &A);
+    let add = imm(Instruction::AddImmediate, r(RegisterName::R1), 0x00FA, A);
     vec![
         case(
             "bus fault on instruction fetch (high word)",

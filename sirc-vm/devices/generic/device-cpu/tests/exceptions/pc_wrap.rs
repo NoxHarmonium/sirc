@@ -26,7 +26,7 @@ fn immediate(
     op_code: Instruction,
     register: u8,
     value: u16,
-    source: &AddressRegisterName,
+    source: AddressRegisterName,
     condition_flag: ConditionFlags,
 ) -> InstructionData {
     InstructionData::Immediate(ImmediateInstructionData {
@@ -145,52 +145,52 @@ fn pc_wrap_cancels_the_owning_instruction_before_effects_and_before_trace_or_irq
             AddImmediate,
             r1,
             1,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ),
-        immediate(Store, r1, 0, &StackPointer, Always),
-        immediate(Load, r1, 0, &StackPointer, Always),
+        immediate(Store, r1, 0, StackPointer, Always),
+        immediate(Load, r1, 0, StackPointer, Always),
         immediate(
             CoprocessorCallImmediate,
             0,
             0x1900,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ),
         immediate(
             CoprocessorCallImmediate,
             0,
             0x1b00,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ),
         immediate(
             CoprocessorCallImmediate,
             0,
             0x1160,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ),
         immediate(
             CoprocessorCallImmediate,
             0,
             0x2000,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ),
-        immediate(Branch, p, 0xfffe, &ProgramCounter, Never),
-        immediate(Link, p, 0xfffe, &ProgramCounter, Always), // BRSR
-        immediate(Link, Address.to_register_index(), 0, &StackPointer, Always), // LDEL
-        immediate(LinkPost, p, 0, &StackPointer, Always),    // LJSR
+        immediate(Branch, p, 0xfffe, ProgramCounter, Never),
+        immediate(Link, p, 0xfffe, ProgramCounter, Always), // BRSR
+        immediate(Link, Address.to_register_index(), 0, StackPointer, Always), // LDEL
+        immediate(LinkPost, p, 0, StackPointer, Always),    // LJSR
         immediate(
             CompareImmediate,
             pl,
             0,
-            &AddressRegisterName::LinkRegister,
+            AddressRegisterName::LinkRegister,
             Always,
         ), // reads pl only
-        immediate(Move, pl, 0x0200, &AddressRegisterName::LinkRegister, Never),
-        immediate(Load, pl, 0, &StackPointer, Never),
+        immediate(Move, pl, 0x0200, AddressRegisterName::LinkRegister, Never),
+        immediate(Load, pl, 0, StackPointer, Never),
         InstructionData::Register(RegisterInstructionData {
             op_code: Instruction::CoprocessorCallRegister,
             r1: 0,
@@ -230,7 +230,7 @@ fn executed_non_link_jumps_and_alu_or_load_writes_to_pl_do_not_use_advanced_pc()
                 Instruction::LoadEffectiveAddressFromIndirectImmediate,
                 ProgramCounter.to_register_index(),
                 0xfffe,
-                &ProgramCounter,
+                ProgramCounter,
                 Always,
             ),
             0xcd34,
@@ -242,7 +242,7 @@ fn executed_non_link_jumps_and_alu_or_load_writes_to_pl_do_not_use_advanced_pc()
                 Instruction::LoadEffectiveAddressFromIndirectImmediate,
                 ProgramCounter.to_register_index(),
                 0,
-                &StackPointer,
+                StackPointer,
                 Always,
             ),
             0xab12,
@@ -254,7 +254,7 @@ fn executed_non_link_jumps_and_alu_or_load_writes_to_pl_do_not_use_advanced_pc()
                 Instruction::MoveRegisterFromImmediate,
                 pl,
                 0x0200,
-                &LinkRegister,
+                LinkRegister,
                 Always,
             ),
             0xcd34,
@@ -266,7 +266,7 @@ fn executed_non_link_jumps_and_alu_or_load_writes_to_pl_do_not_use_advanced_pc()
                 Instruction::LoadRegisterFromIndirectImmediate,
                 pl,
                 0,
-                &StackPointer,
+                StackPointer,
                 Always,
             ),
             0xcd34,
@@ -278,7 +278,7 @@ fn executed_non_link_jumps_and_alu_or_load_writes_to_pl_do_not_use_advanced_pc()
                 Instruction::LoadRegisterFromIndirectImmediatePostIncrement,
                 pl,
                 0,
-                &StackPointer,
+                StackPointer,
                 Always,
             ),
             0xcd34,
@@ -332,7 +332,7 @@ fn effective_address_then_update_then_pc_is_the_single_wrap_fault_order() {
     ] {
         let mut cpu = cpu_at_segment_end();
         cpu.registers.sl = low;
-        let instruction = immediate(op, r1, offset, &StackPointer, Always);
+        let instruction = immediate(op, r1, offset, StackPointer, Always);
         let before = cpu.registers;
         run_through_phase_three(&mut cpu, &instruction, false);
         assert_cancelled(&mut cpu, before, address, bat, 0);
@@ -347,7 +347,7 @@ fn pc_advance_wraps_normally_when_trapping_is_disabled() {
         Instruction::AddImmediate,
         RegisterName::R1.to_register_index(),
         1,
-        &AddressRegisterName::LinkRegister,
+        AddressRegisterName::LinkRegister,
         ConditionFlags::Always,
     );
     run_through_phase_three(&mut cpu, &instruction, false);

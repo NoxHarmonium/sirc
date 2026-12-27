@@ -42,7 +42,7 @@ fn tick(cpu: &mut CpuPeripheral, data: u16, force_trace: bool, irq: u8) -> BusAs
 
 fn immediate(
     op_code: Instruction,
-    register: &RegisterName,
+    register: RegisterName,
     value: u16,
     condition_flag: ConditionFlags,
 ) -> InstructionData {
@@ -58,7 +58,7 @@ fn immediate(
 fn call(command: u16) -> InstructionData {
     immediate(
         Instruction::CoprocessorCallImmediate,
-        &RegisterName::R1,
+        RegisterName::R1,
         command,
         ConditionFlags::Always,
     )
@@ -270,7 +270,7 @@ fn id_zero_and_false_condition_calls_trace_without_a_command_slot() {
         };
         let instruction = immediate(
             Instruction::CoprocessorCallImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             command,
             condition,
         );
@@ -296,7 +296,7 @@ fn trace_is_sampled_before_an_instruction_changes_t() {
             } else {
                 Instruction::OrImmediate
             },
-            &RegisterName::Sr,
+            RegisterName::Sr,
             if initially_enabled {
                 !(StatusRegisterFields::TraceMode as u16)
             } else {
@@ -313,7 +313,7 @@ fn trace_is_sampled_before_an_instruction_changes_t() {
                 &mut cpu,
                 &immediate(
                     Instruction::AddImmediate,
-                    &RegisterName::R1,
+                    RegisterName::R1,
                     1,
                     ConditionFlags::Always,
                 ),
@@ -332,7 +332,7 @@ fn fault_handler_and_its_rete_do_not_trace_even_when_trce_is_held_high() {
         &mut cpu,
         &immediate(
             Instruction::AddImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             1,
             ConditionFlags::Always,
         ),
@@ -345,7 +345,7 @@ fn fault_handler_and_its_rete_do_not_trace_even_when_trce_is_held_high() {
         &mut cpu,
         &immediate(
             Instruction::AddImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             1,
             ConditionFlags::Always,
         ),
@@ -364,7 +364,7 @@ fn fault_handler_and_its_rete_do_not_trace_even_when_trce_is_held_high() {
         &mut cpu,
         &immediate(
             Instruction::AddImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             1,
             ConditionFlags::Always,
         ),
@@ -422,7 +422,7 @@ fn ignored_handler_excp_suppresses_trace_only_for_that_instruction() {
             &mut cpu,
             &immediate(
                 Instruction::AddImmediate,
-                &RegisterName::R1,
+                RegisterName::R1,
                 1,
                 ConditionFlags::Always,
             ),
@@ -448,7 +448,7 @@ fn reset_discards_a_deferred_trace() {
         &mut cpu,
         &immediate(
             Instruction::AddImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             1,
             ConditionFlags::Always,
         ),
@@ -508,7 +508,7 @@ fn automatic_interrupt_dispatch_is_not_traced_but_its_handler_can_be() {
         &mut cpu,
         &immediate(
             Instruction::AddImmediate,
-            &RegisterName::R1,
+            RegisterName::R1,
             1,
             ConditionFlags::Always,
         ),

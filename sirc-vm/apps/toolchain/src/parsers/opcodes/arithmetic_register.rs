@@ -1,34 +1,32 @@
 use super::invalid_operands;
-use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode,
-};
+use crate::parsers::instruction::{parse_instruction, parse_instruction_operands0, AddressingMode};
+use crate::parsers::mnemonic::Mnemonic;
 use crate::parsers::shared::split_shift_definition_data;
 use crate::types::instruction::InstructionToken;
 use device_cpu::coprocessors::processing_unit::definitions::{
     Instruction, InstructionData, RegisterInstructionData, ShiftOperand, ShiftType,
     StatusRegisterUpdateSource,
 };
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
-fn tag_to_instruction(tag: &str) -> Instruction {
-    match tag {
-        "ADDR" => Instruction::AddRegister,
-        "ADCR" => Instruction::AddRegisterWithCarry,
-        "SUBR" => Instruction::SubtractRegister,
-        "SBCR" => Instruction::SubtractRegisterWithCarry,
-        "ANDR" => Instruction::AndRegister,
-        "ORRR" => Instruction::OrRegister,
-        "XORR" => Instruction::XorRegister,
-        "CMNR" => Instruction::CompareNegativeRegister,
-        "CNCR" => Instruction::CompareNegativeRegisterWithCarry,
-        "CMPR" => Instruction::CompareRegister,
-        "CPCR" => Instruction::CompareRegisterWithCarry,
-        "TSAR" => Instruction::TestAndRegister,
-        "TSOR" => Instruction::TestOrRegister,
-        "TSXR" => Instruction::TestXorRegister,
-        _ => panic!("No tag mapping for instruction [{tag}]"),
+fn tag_to_instruction(mnemonic: Mnemonic) -> Instruction {
+    match mnemonic {
+        Mnemonic::Addr => Instruction::AddRegister,
+        Mnemonic::Adcr => Instruction::AddRegisterWithCarry,
+        Mnemonic::Subr => Instruction::SubtractRegister,
+        Mnemonic::Sbcr => Instruction::SubtractRegisterWithCarry,
+        Mnemonic::Andr => Instruction::AndRegister,
+        Mnemonic::Orrr => Instruction::OrRegister,
+        Mnemonic::Xorr => Instruction::XorRegister,
+        Mnemonic::Cmnr => Instruction::CompareNegativeRegister,
+        Mnemonic::Cncr => Instruction::CompareNegativeRegisterWithCarry,
+        Mnemonic::Cmpr => Instruction::CompareRegister,
+        Mnemonic::Cpcr => Instruction::CompareRegisterWithCarry,
+        Mnemonic::Tsar => Instruction::TestAndRegister,
+        Mnemonic::Tsor => Instruction::TestOrRegister,
+        Mnemonic::Tsxr => Instruction::TestXorRegister,
+        _ => panic!("No instruction mapping for [{mnemonic}]"),
     }
 }
 
@@ -79,29 +77,29 @@ use super::super::shared::AsmResult;
 /// ```
 pub fn arithmetic_register(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((
-        parse_instruction_tag("ADDR"),
-        parse_instruction_tag("ADCR"),
-        parse_instruction_tag("SUBR"),
-        parse_instruction_tag("SBCR"),
-        parse_instruction_tag("ANDR"),
-        parse_instruction_tag("ORRR"),
-        parse_instruction_tag("XORR"),
-        parse_instruction_tag("CMNR"),
-        parse_instruction_tag("CNCR"),
-        parse_instruction_tag("CMPR"),
-        parse_instruction_tag("CPCR"),
-        parse_instruction_tag("TSAR"),
-        parse_instruction_tag("TSOR"),
-        parse_instruction_tag("TSXR"),
-    ));
+    let mut instructions = parse_instruction(&[
+        Mnemonic::Addr,
+        Mnemonic::Adcr,
+        Mnemonic::Subr,
+        Mnemonic::Sbcr,
+        Mnemonic::Andr,
+        Mnemonic::Orrr,
+        Mnemonic::Xorr,
+        Mnemonic::Cmnr,
+        Mnemonic::Cncr,
+        Mnemonic::Cmpr,
+        Mnemonic::Cpcr,
+        Mnemonic::Tsar,
+        Mnemonic::Tsor,
+        Mnemonic::Tsxr,
+    ]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
-    let instruction = tag_to_instruction(tag.as_str());
+    let instruction = tag_to_instruction(mnemonic);
     if is_test_instruction(instruction)
         && matches!(
             operands.as_slice(),
@@ -216,6 +214,6 @@ pub fn arithmetic_register(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => invalid_operands(i_after_instruction, tag.as_str()),
+        _ => invalid_operands(i_after_instruction, mnemonic),
     }
 }

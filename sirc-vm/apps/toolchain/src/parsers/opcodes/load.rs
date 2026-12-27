@@ -1,13 +1,14 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
 use super::{direct_register_aliases_address_register, reject_aliased_address_register_write};
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::{
     parsers::{
         data::override_ref_token_type_if_implied,
         instruction::{
-            parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+            parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
         },
     },
     types::object::RefType,
@@ -25,7 +26,7 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
 
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("LOAD")(i)?;
+        parse_instruction(&[Mnemonic::Load])(i)?;
 
     if status_register_update_source.is_some() {
         let error_string =
@@ -40,7 +41,7 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
     let construct_indirect_immediate_instruction =
-        |offset: u16, dest_register: &RegisterName, address_register: &AddressRegisterName| {
+        |offset: u16, dest_register: RegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::LoadRegisterFromIndirectImmediate,
                 register: dest_register.to_register_index(),
@@ -51,7 +52,7 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
         };
 
     let construct_indirect_immediate_post_increment_instruction =
-        |offset: u16, dest_register: &RegisterName, address_register: &AddressRegisterName| {
+        |offset: u16, dest_register: RegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::LoadRegisterFromIndirectImmediatePostIncrement,
                 register: dest_register.to_register_index(),
@@ -71,8 +72,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -83,8 +84,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -99,8 +100,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(placeholder_name.clone(), NumericField::Immediate16)],
                         ..Default::default()
@@ -142,10 +143,10 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
         // LOAD r1, (#0, a)+
         [AddressingMode::DirectRegister(dest_register), AddressingMode::IndirectImmediateDisplacementPostIncrement(offset, address_register)] =>
         {
-            if direct_register_aliases_address_register(dest_register, address_register) {
+            if direct_register_aliases_address_register(*dest_register, *address_register) {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LOAD",
+                    Mnemonic::Load,
                     "destination register overlaps the post-increment address register",
                 )?;
             }
@@ -157,8 +158,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_post_increment_instruction(
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -169,8 +170,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_post_increment_instruction(
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -185,8 +186,8 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_post_increment_instruction(
                             0x0,
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(placeholder_name.clone(), NumericField::Immediate16)],
                         ..Default::default()
@@ -199,10 +200,10 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
             displacement_register,
             address_register,
         )] => {
-            if direct_register_aliases_address_register(dest_register, address_register) {
+            if direct_register_aliases_address_register(*dest_register, *address_register) {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LOAD",
+                    Mnemonic::Load,
                     "destination register overlaps the post-increment address register",
                 )?;
             }
@@ -241,7 +242,7 @@ pub fn load(i: &str) -> AsmResult<InstructionToken> {
                 "Invalid addressing mode for LOAD: LOAD only reads memory. Use MOVR to copy one register to another.",
             ),
         )),
-        _ => invalid_operands(i_after_instruction, "LOAD"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Load),
     }
 }
 

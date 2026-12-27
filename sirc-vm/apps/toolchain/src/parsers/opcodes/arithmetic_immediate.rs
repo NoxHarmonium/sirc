@@ -1,7 +1,8 @@
 use super::invalid_operands;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::parsers::shared::split_shift_definition_data;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
@@ -10,49 +11,48 @@ use device_cpu::coprocessors::processing_unit::definitions::{
     ShortImmediateInstructionData, StatusRegisterUpdateSource,
 };
 use device_cpu::registers::RegisterName;
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
-fn tag_to_instruction_long(tag: &String) -> Instruction {
-    match tag.as_str() {
-        "ADDI" => Instruction::AddImmediate,
-        "ADCI" => Instruction::AddImmediateWithCarry,
-        "SUBI" => Instruction::SubtractImmediate,
-        "SBCI" => Instruction::SubtractImmediateWithCarry,
-        "ANDI" => Instruction::AndImmediate,
-        "ORRI" => Instruction::OrImmediate,
-        "XORI" => Instruction::XorImmediate,
-        "CMNI" => Instruction::CompareNegativeImmediate,
-        "CNCI" => Instruction::CompareNegativeImmediateWithCarry,
-        "CMPI" => Instruction::CompareImmediate,
-        "CPCI" => Instruction::CompareImmediateWithCarry,
-        "TSAI" => Instruction::TestAndImmediate,
-        "TSOI" => Instruction::TestOrImmediate,
-        "TSXI" => Instruction::TestXorImmediate,
-        _ => panic!("No tag mapping for instruction [{tag}]"),
+fn tag_to_instruction_long(mnemonic: Mnemonic) -> Instruction {
+    match mnemonic {
+        Mnemonic::Addi => Instruction::AddImmediate,
+        Mnemonic::Adci => Instruction::AddImmediateWithCarry,
+        Mnemonic::Subi => Instruction::SubtractImmediate,
+        Mnemonic::Sbci => Instruction::SubtractImmediateWithCarry,
+        Mnemonic::Andi => Instruction::AndImmediate,
+        Mnemonic::Orri => Instruction::OrImmediate,
+        Mnemonic::Xori => Instruction::XorImmediate,
+        Mnemonic::Cmni => Instruction::CompareNegativeImmediate,
+        Mnemonic::Cnci => Instruction::CompareNegativeImmediateWithCarry,
+        Mnemonic::Cmpi => Instruction::CompareImmediate,
+        Mnemonic::Cpci => Instruction::CompareImmediateWithCarry,
+        Mnemonic::Tsai => Instruction::TestAndImmediate,
+        Mnemonic::Tsoi => Instruction::TestOrImmediate,
+        Mnemonic::Tsxi => Instruction::TestXorImmediate,
+        _ => panic!("No instruction mapping for [{mnemonic}]"),
     }
 }
 
-fn tag_to_instruction_short(tag: &String) -> Instruction {
-    match tag.as_str() {
-        "ADDI" => Instruction::AddShortImmediate,
-        "ADCI" => Instruction::AddShortImmediateWithCarry,
-        "SUBI" => Instruction::SubtractShortImmediate,
-        "SBCI" => Instruction::SubtractShortImmediateWithCarry,
-        "ANDI" => Instruction::AndShortImmediate,
+fn tag_to_instruction_short(mnemonic: Mnemonic) -> Instruction {
+    match mnemonic {
+        Mnemonic::Addi => Instruction::AddShortImmediate,
+        Mnemonic::Adci => Instruction::AddShortImmediateWithCarry,
+        Mnemonic::Subi => Instruction::SubtractShortImmediate,
+        Mnemonic::Sbci => Instruction::SubtractShortImmediateWithCarry,
+        Mnemonic::Andi => Instruction::AndShortImmediate,
         // SHFT is a "meta instruction" i.e. it does not have its own opcode - It is just OrShortImmediate but status register is updated from shift not ALU
         // We use OrShortImmediate because it is a no-op with a hardcoded zero value (other instructions could probably also work)
-        "ORRI" | "SHFT" => Instruction::OrShortImmediate,
-        "XORI" => Instruction::XorShortImmediate,
-        "CMNI" => Instruction::CompareNegativeShortImmediate,
-        "CNCI" => Instruction::CompareNegativeShortImmediateWithCarry,
-        "CMPI" => Instruction::CompareShortImmediate,
-        "CPCI" => Instruction::CompareShortImmediateWithCarry,
-        "TSAI" => Instruction::TestAndShortImmediate,
-        "TSOI" => Instruction::TestOrShortImmediate,
-        "TSXI" => Instruction::TestXorShortImmediate,
-        _ => panic!("No tag mapping for instruction [{tag}]"),
+        Mnemonic::Orri | Mnemonic::Shft => Instruction::OrShortImmediate,
+        Mnemonic::Xori => Instruction::XorShortImmediate,
+        Mnemonic::Cmni => Instruction::CompareNegativeShortImmediate,
+        Mnemonic::Cnci => Instruction::CompareNegativeShortImmediateWithCarry,
+        Mnemonic::Cmpi => Instruction::CompareShortImmediate,
+        Mnemonic::Cpci => Instruction::CompareShortImmediateWithCarry,
+        Mnemonic::Tsai => Instruction::TestAndShortImmediate,
+        Mnemonic::Tsoi => Instruction::TestOrShortImmediate,
+        Mnemonic::Tsxi => Instruction::TestXorShortImmediate,
+        _ => panic!("No instruction mapping for [{mnemonic}]"),
     }
 }
 
@@ -84,26 +84,25 @@ use super::super::shared::AsmResult;
 /// ```
 pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((
-        parse_instruction_tag("ADDI"),
-        parse_instruction_tag("ADCI"),
-        parse_instruction_tag("SUBI"),
-        parse_instruction_tag("SBCI"),
-        parse_instruction_tag("ANDI"),
-        parse_instruction_tag("ORRI"),
-        parse_instruction_tag("XORI"),
-        parse_instruction_tag("CMNI"),
-        parse_instruction_tag("CNCI"),
-        parse_instruction_tag("CMPI"),
-        parse_instruction_tag("CPCI"),
-        parse_instruction_tag("TSAI"),
-        parse_instruction_tag("TSOI"),
-        parse_instruction_tag("TSXI"),
-        // Meta instruction - for shifting values between registers
-        parse_instruction_tag("SHFT"),
-    ));
+    let mut instructions = parse_instruction(&[
+        Mnemonic::Addi,
+        Mnemonic::Adci,
+        Mnemonic::Subi,
+        Mnemonic::Sbci,
+        Mnemonic::Andi,
+        Mnemonic::Orri,
+        Mnemonic::Xori,
+        Mnemonic::Cmni,
+        Mnemonic::Cnci,
+        Mnemonic::Cmpi,
+        Mnemonic::Cpci,
+        Mnemonic::Tsai,
+        Mnemonic::Tsoi,
+        Mnemonic::Tsxi,
+        Mnemonic::Shft,
+    ]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
@@ -111,9 +110,9 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
     let default_status_register_update_source =
         status_register_update_source.unwrap_or(StatusRegisterUpdateSource::Alu);
 
-    let construct_immediate_instruction = |value: u16, dest_register: &RegisterName| {
+    let construct_immediate_instruction = |value: u16, dest_register: RegisterName| {
         InstructionData::Immediate(ImmediateInstructionData {
-            op_code: tag_to_instruction_long(&tag),
+            op_code: tag_to_instruction_long(mnemonic),
             register: dest_register.to_register_index(),
             value,
             condition_flag,
@@ -123,13 +122,13 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
 
     let construct_short_immediate_instruction =
         |value: u8,
-         dest_register: &RegisterName,
+         dest_register: RegisterName,
          shift_operand: ShiftOperand,
          shift_type: ShiftType,
          shift_count: u8,
          status_register_update_source: StatusRegisterUpdateSource| {
             InstructionData::ShortImmediate(ShortImmediateInstructionData {
-                op_code: tag_to_instruction_short(&tag),
+                op_code: tag_to_instruction_short(mnemonic),
                 register: dest_register.to_register_index(),
                 value,
                 condition_flag,
@@ -141,7 +140,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
         };
 
     let incorrect_shft_usage_error = || -> AsmResult<InstructionToken> {
-        let error_string = format!("The [{tag}] meta instruction only supports a single register operand with a shift definition (e.g. SHFT r1, LSL #1).");
+        let error_string = format!("The [{mnemonic}] meta instruction only supports a single register operand with a shift definition (e.g. SHFT r1, LSL #1).");
         Err(nom::Err::Failure(ErrorTree::from_external_error(
             i_after_instruction,
             ErrorKind::Fail,
@@ -151,7 +150,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
 
     match operands.as_slice() {
         [AddressingMode::DirectRegister(dest_register), AddressingMode::ShiftDefinition(shift_definition_data)] => {
-            if &tag == "SHFT" {
+            if mnemonic == Mnemonic::Shft {
                 let (shift_operand, shift_type, shift_count) =
                     split_shift_definition_data(shift_definition_data);
                 Ok((
@@ -161,7 +160,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_short_immediate_instruction(
                             0x0,
-                            dest_register,
+                            *dest_register,
                             shift_operand,
                             shift_type,
                             shift_count,
@@ -172,7 +171,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                     },
                 ))
             } else {
-                let error_string = format!("The [{tag}] meta instruction does not support a single register operand with a shift definition. Only the SHFT instruction supports that.");
+                let error_string = format!("The [{mnemonic}] meta instruction does not support a single register operand with a shift definition. Only the SHFT instruction supports that.");
                 Err(nom::Err::Failure(ErrorTree::from_external_error(
                     i_after_instruction,
                     ErrorKind::Fail,
@@ -181,7 +180,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
             }
         }
         [AddressingMode::DirectRegister(dest_register), AddressingMode::Immediate(immediate_type)] => {
-            if &tag == "SHFT" {
+            if mnemonic == Mnemonic::Shft {
                 incorrect_shft_usage_error()
             } else {
                 match immediate_type {
@@ -191,7 +190,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                             input_length,
                             instruction: construct_immediate_instruction(
                                 value.to_owned(),
-                                dest_register,
+                                *dest_register,
                             ),
                             ..Default::default()
                         },
@@ -200,7 +199,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                         i,
                         InstructionToken {
                             input_length,
-                            instruction: construct_immediate_instruction(0x0, dest_register),
+                            instruction: construct_immediate_instruction(0x0, *dest_register),
                             numeric_placeholders: vec![NumericPlaceholder::new(
                                 placeholder_name.clone(),
                                 NumericField::Immediate16,
@@ -209,8 +208,9 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                         },
                     )),
                     ImmediateType::SymbolRef(_) => {
-                        let error_string =
-                            format!("The [{tag}] opcode does not support symbol refs at this time");
+                        let error_string = format!(
+                            "The [{mnemonic}] opcode does not support symbol refs at this time"
+                        );
                         Err(nom::Err::Failure(ErrorTree::from_external_error(
                             i_after_instruction,
                             ErrorKind::Fail,
@@ -224,7 +224,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
         {
             let (shift_operand, shift_type, shift_count) =
                 split_shift_definition_data(shift_definition_data);
-            if &tag == "SHFT" {
+            if mnemonic == Mnemonic::Shft {
                 incorrect_shft_usage_error()
             } else {
                 match immediate_type {
@@ -245,7 +245,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                                 input_length,
                                 instruction: construct_short_immediate_instruction(
                                     short_value,
-                                    dest_register,
+                                    *dest_register,
                                     shift_operand,
                                     shift_type,
                                     shift_count,
@@ -262,7 +262,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                             input_length,
                             instruction: construct_short_immediate_instruction(
                                 0x0,
-                                dest_register,
+                                *dest_register,
                                 shift_operand,
                                 shift_type,
                                 shift_count,
@@ -280,8 +280,9 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                         },
                     )),
                     ImmediateType::SymbolRef(_) => {
-                        let error_string =
-                            format!("The [{tag}] opcode does not support symbol refs at this time");
+                        let error_string = format!(
+                            "The [{mnemonic}] opcode does not support symbol refs at this time"
+                        );
                         Err(nom::Err::Failure(ErrorTree::from_external_error(
                             i_after_instruction,
                             ErrorKind::Fail,
@@ -291,6 +292,6 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                 }
             }
         }
-        _ => invalid_operands(i_after_instruction, tag.as_str()),
+        _ => invalid_operands(i_after_instruction, mnemonic),
     }
 }
