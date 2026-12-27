@@ -1172,3 +1172,13 @@ fn a_midi_import_into_an_arrangement_keeps_the_tempo() {
     assert_eq!(a.song.patterns[1].len(), 16);
     assert_eq!(a.song.patterns[0].len(), 8, "the other pattern is left");
 }
+
+#[test]
+fn the_key_after_the_help_screen_only_closes_it() {
+    let mut a = app();
+    type_keys(&mut a, "?");
+    assert!(matches!(a.dialog, Some(Dialog::Help)));
+    type_keys(&mut a, "z");
+    assert!(a.dialog.is_none());
+    assert_eq!(a.song, Song::default());
+}

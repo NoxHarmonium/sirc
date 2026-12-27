@@ -15,6 +15,8 @@ pub(super) enum GlobalAction {
     ExportAsm,
     ExportWav,
     ShowTab(Tab),
+    /// List the keys.
+    Help,
     PlayFromStart,
     PlayFromCursor,
     /// Play the pattern on screen round by itself.
@@ -210,6 +212,7 @@ pub(super) fn global_action(key: KeyEvent) -> Option<GlobalAction> {
         KeyCode::Char('r') if ctrl => A::ImportMidi,
         KeyCode::Char('e') if ctrl => A::ExportAsm,
         KeyCode::Char('w') if ctrl => A::ExportWav,
+        KeyCode::Char('?') => A::Help,
         KeyCode::F(1) => A::ShowTab(Tab::Pattern),
         KeyCode::F(2) => A::ShowTab(Tab::Instruments),
         KeyCode::F(3) => A::ShowTab(Tab::Song),

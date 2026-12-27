@@ -106,6 +106,8 @@ pub enum Dialog {
     Browser(Box<Browser>),
     Midi(MidiPick),
     Euclid(Euclid),
+    /// The list of keys, until the next one.
+    Help,
 }
 
 /// Something that loses work, waiting for `y`.
@@ -256,6 +258,10 @@ impl App {
             Some(Dialog::Prompt(_)) => return self.prompt_key(key),
             Some(Dialog::Browser(_)) => return self.browser_key(key),
             Some(Dialog::Midi(_)) => return self.midi_key(key),
+            Some(Dialog::Help) => {
+                self.dialog = None;
+                return None;
+            }
             Some(Dialog::Euclid(_)) => {
                 self.euclid_key(key);
                 return None;
@@ -374,6 +380,7 @@ impl App {
                 self.open_prompt(PromptKind::ExportWav, n);
             }
             A::ShowTab(tab) => self.tab = tab,
+            A::Help => self.dialog = Some(Dialog::Help),
             A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
             A::PlayFromCursor => {
                 // A pattern that the order does not name can only be played by itself.

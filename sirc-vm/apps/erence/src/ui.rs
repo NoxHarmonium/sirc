@@ -23,10 +23,17 @@ const FG_INST: Color = Color::Rgb(120, 200, 255);
 const FG_FINE: Color = Color::Rgb(255, 190, 110);
 const FG_OFF: Color = Color::Rgb(255, 120, 120);
 
-/// The message, the background check, the keys that work anywhere, and the tab's own keys, which
-/// wrap onto a second and third line.
-const STATUS_LINES: u16 = 6;
-const FILE_KEYS: &str = "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit";
+/// The message, the background check, and the few keys to start from.
+const STATUS_LINES: u16 = 3;
+
+/// The keys that work on every tab, as the help screen lists them.
+const GLOBAL_KEYS: [&str; 5] = [
+    "F1 pattern  F2 instruments  F3 song  F4 arrange",
+    "F5 play from the top  F6 from the cursor  F9 loop pattern  F7/Esc stop",
+    "F8 play on the chip",
+    "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit",
+    "? this help",
+];
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -49,6 +56,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Some(Dialog::Midi(pick)) => draw_midi(f, body, app, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
         Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
+        Some(Dialog::Help) => draw_help(f, body, app.tab),
         None => {}
     }
 }
@@ -239,38 +247,68 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     } else {
         Style::default().fg(Color::Gray)
     };
-    let help = match app.tab {
-        Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  < > pattern  ^K copy it  l loop  \\ mute  / solo  Space play  F6 from row  F9 loop pattern  F8 on the chip"
-        }
-        Tab::Instruments => {
-            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
-        }
-        Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
-        Tab::Arrange => {
-            "keys: Up/Down entry  Left/Right pattern  a reuse  k independent copy  n new  Del remove  [ ] move  l loop  Enter edit  x delete unused  Space play"
-        }
-    };
-    // The dialog lists its own keys, and the others do nothing until it closes.
-    let in_dialog = matches!(app.dialog, Some(Dialog::Euclid(_)));
-    let (help, file_keys) = if in_dialog {
-        ("", "")
-    } else {
-        (help, FILE_KEYS)
+    // A dialog lists its own keys, and these do nothing until it closes.
+    let keys = match (&app.dialog, app.tab) {
+        (Some(_), _) => "",
+        (None, Tab::Pattern) => "? all keys  Space play  < > pattern  ^K copy it  ^S save  ^Q quit",
+        (None, Tab::Instruments) => "? all keys  a add  k clone  f import WAV  ^S save  ^Q quit",
+        (None, Tab::Song) => "? all keys  Left/Right change  Enter edit  ^S save  ^Q quit",
+        (None, Tab::Arrange) => "? all keys  a reuse  k independent copy  ^S save  ^Q quit",
     };
     let (check, check_color) = check_summary(app);
     let lines = vec![
         Line::from(Span::styled(app.status.clone(), style)),
         Line::from(Span::styled(check, Style::default().fg(check_color))),
-        Line::from(Span::styled(file_keys, Style::default().fg(Color::Gray))),
+        Line::from(Span::styled(keys, Style::default().fg(FG_DIM))),
     ];
-    let [top, keys] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
-    f.render_widget(Paragraph::new(lines), top);
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// The keys of the tab, and those that work everywhere.
+fn draw_help(f: &mut Frame, area: Rect, tab: Tab) {
+    let (name, own): (&str, &[&str]) = match tab {
+        Tab::Pattern => (
+            "pattern",
+            &[
+                "z-m, q-p notes  1 note off  Del clear  [ ] octave  ; ' instrument",
+                "Ins add row  ^D delete row  ^A add 16 rows  ^P double the pattern",
+                "< > previous/next pattern  ^K independent copy  ^G euclidean rhythm",
+                "l loop here  \\ mute  / solo  Space play or stop",
+            ],
+        ),
+        Tab::Instruments => (
+            "instruments",
+            &[
+                "PgUp/PgDn select  Up/Down field  Left/Right change (Shift more)",
+                "a add  k clone  f import WAV  Del delete",
+                "z-m, q-p audition  [ ] octave",
+            ],
+        ),
+        Tab::Song => (
+            "song",
+            &["Up/Down field  Left/Right change (Shift x10)  Enter edit text"],
+        ),
+        Tab::Arrange => (
+            "arrange",
+            &[
+                "Up/Down entry  Left/Right change its pattern  Enter edit it",
+                "a reuse the pattern  k independent copy  n new pattern",
+                "Del remove  [ ] move  l loop here  x delete unused patterns",
+                "Space play or stop",
+            ],
+        ),
+    };
+    let mut lines: Vec<Line> = own.iter().map(|&text| Line::raw(text)).collect();
+    lines.push(Line::raw(""));
+    lines.extend(GLOBAL_KEYS.iter().map(|&text| Line::raw(text)));
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" Keys: {name} "))
+        .title_bottom(" any key closes ");
+    f.render_widget(Clear, area);
     f.render_widget(
-        Paragraph::new(help)
-            .style(Style::default().fg(FG_DIM))
-            .wrap(Wrap { trim: true }),
-        keys,
+        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        area,
     );
 }
 
@@ -415,12 +453,12 @@ fn pattern_title(app: &App) -> Line<'static> {
             } else {
                 String::new()
             };
-            format!("entry {} of {}{shared}", e + 1, app.song.order.len())
+            format!("entry {e:02X} ({} in song){shared}", app.song.order.len())
         },
     );
     let playing = app.play_position().map_or_else(String::new, |at| match at {
         (Some(entry), pattern, _) => {
-            format!("  playing entry {}, pattern {pattern:02X}", entry + 1)
+            format!("  playing entry {entry:02X}, pattern {pattern:02X}")
         }
         (None, pattern, _) => format!("  playing pattern {pattern:02X} round"),
     });
@@ -464,7 +502,7 @@ fn draw_arrange(f: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(Span::styled(
             format!(
                 "{marker}{heard}{:>5}  {:>7}  {rows:>4}  {start:>8X}",
-                e + 1,
+                format!("{e:02X}"),
                 format!("{p:02X}")
             ),
             style,
@@ -776,18 +814,23 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_are_all_visible_in_an_ordinary_terminal() {
-        let s = screen(&app(), 80, 24);
-        for keys in [
-            "^N new",
-            "^R import MIDI",
-            "^Q quit",
-            "Ins/^D/^P",
-            "F8 on the",
-            "chip",
+    fn the_help_screen_lists_every_tab_in_an_ordinary_terminal() {
+        let mut a = app();
+        assert!(screen(&a, 80, 24).contains("? all keys"));
+        a.dialog = Some(Dialog::Help);
+        for (tab, own) in [
+            (Tab::Pattern, "Space play or stop"),
+            (Tab::Instruments, "audition"),
+            (Tab::Song, "Enter edit text"),
+            (Tab::Arrange, "delete unused patterns"),
         ] {
-            assert!(s.contains(keys), "{keys}: {s}");
+            a.tab = tab;
+            let s = screen(&a, 80, 24);
+            for text in [own, "^R import MIDI", "^Q quit", "any key closes"] {
+                assert!(s.contains(text), "{text}: {s}");
+            }
         }
+        let _ = screen(&a, 1, 1);
     }
 
     #[test]
