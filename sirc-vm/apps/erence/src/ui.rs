@@ -23,10 +23,17 @@ const FG_INST: Color = Color::Rgb(120, 200, 255);
 const FG_FINE: Color = Color::Rgb(255, 190, 110);
 const FG_OFF: Color = Color::Rgb(255, 120, 120);
 
-/// The message, the background check, the keys that work anywhere, and the tab's own keys, which
-/// wrap onto a second and third line.
-const STATUS_LINES: u16 = 6;
-const FILE_KEYS: &str = "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit";
+/// The message, the background check, and the few keys to start from.
+const STATUS_LINES: u16 = 3;
+
+/// The keys that work on every tab, as the help screen lists them.
+const GLOBAL_KEYS: [&str; 5] = [
+    "F1 pattern  F2 instruments  F3 song  F4 arrange",
+    "F5 play from the top  F6 from the cursor  F9 loop pattern  F7/Esc stop",
+    "F8 play on the chip",
+    "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit",
+    "? this help",
+];
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -49,6 +56,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Some(Dialog::Midi(pick)) => draw_midi(f, body, app, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
         Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
+        Some(Dialog::Help { scroll }) => draw_help(f, body, app, *scroll),
         None => {}
     }
 }
@@ -239,39 +247,77 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     } else {
         Style::default().fg(Color::Gray)
     };
-    let help = match app.tab {
-        Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  < > pattern  ^K copy it  l loop  \\ mute  / solo  Space play  F6 from row  F9 loop pattern  F8 on the chip"
-        }
-        Tab::Instruments => {
-            "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
-        }
-        Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
-        Tab::Arrange => {
-            "keys: Up/Down entry  Left/Right pattern  a reuse  k independent copy  n new  Del remove  [ ] move  l loop  Enter edit  x delete unused  Space play"
-        }
-    };
-    // The dialog lists its own keys, and the others do nothing until it closes.
-    let in_dialog = matches!(app.dialog, Some(Dialog::Euclid(_)));
-    let (help, file_keys) = if in_dialog {
-        ("", "")
-    } else {
-        (help, FILE_KEYS)
+    // A dialog lists its own keys, and these do nothing until it closes.
+    let keys = match (&app.dialog, app.tab) {
+        (Some(_), _) => "",
+        (None, Tab::Pattern) => "? all keys  Space play  < > pattern  ^K copy it  ^S save  ^Q quit",
+        (None, Tab::Instruments) => "? all keys  a add  k clone  f import WAV  ^S save  ^Q quit",
+        (None, Tab::Song) => "? all keys  Left/Right change  Enter edit  ^S save  ^Q quit",
+        (None, Tab::Arrange) => "? all keys  a reuse  k independent copy  ^S save  ^Q quit",
     };
     let (check, check_color) = check_summary(app);
     let lines = vec![
         Line::from(Span::styled(app.status.clone(), style)),
         Line::from(Span::styled(check, Style::default().fg(check_color))),
-        Line::from(Span::styled(file_keys, Style::default().fg(Color::Gray))),
+        Line::from(Span::styled(keys, Style::default().fg(FG_DIM))),
     ];
-    let [top, keys] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
-    f.render_widget(Paragraph::new(lines), top);
-    f.render_widget(
-        Paragraph::new(help)
-            .style(Style::default().fg(FG_DIM))
-            .wrap(Wrap { trim: true }),
-        keys,
-    );
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// The keys of the tab, and those that work everywhere.
+fn draw_help(f: &mut Frame, area: Rect, app: &App, scroll: usize) {
+    let (name, own): (&str, &[&str]) = match app.tab {
+        Tab::Pattern => (
+            "pattern",
+            &[
+                "Arrows move  Tab/Shift-Tab channel  PgUp/PgDn 16 rows  Home/End",
+                "z-m, q-p notes  1 note off  Del or . clear  [ ] octave",
+                "; ' current instrument  0-9 A-F in the instrument column",
+                "0-9 and + - in the fine pitch column",
+                "Ins add row  ^D delete row  ^A add 16 rows  ^P double the pattern",
+                "< > previous/next pattern  ^K independent copy  ^G euclidean rhythm",
+                "l loop here  \\ mute  / solo  Space play or stop",
+            ],
+        ),
+        Tab::Instruments => (
+            "instruments",
+            &[
+                "PgUp/PgDn select  Up/Down field  Left/Right change (Shift more)",
+                "a add  k clone  f import WAV  Del delete",
+                "z-m, q-p audition  [ ] octave",
+            ],
+        ),
+        Tab::Song => (
+            "song",
+            &["Up/Down field  Left/Right change (Shift x10)  Enter edit text"],
+        ),
+        Tab::Arrange => (
+            "arrange",
+            &[
+                "Up/Down entry  Left/Right change its pattern  Enter edit it",
+                "a reuse the pattern  k independent copy  n new pattern",
+                "Del remove  [ ] move  l loop here  x delete unused patterns",
+                "Space play or stop",
+            ],
+        ),
+    };
+    let mut lines: Vec<Line> = own.iter().map(|&text| Line::raw(text)).collect();
+    lines.push(Line::raw(""));
+    lines.extend(GLOBAL_KEYS.iter().map(|&text| Line::raw(text)));
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" Keys: {name} "))
+        .title_bottom(" Up/Down scroll, any other key closes ");
+    let inner = block.inner(area);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: true });
+    // No further than brings the last line into sight, counting the lines as they wrap.
+    let end = text
+        .line_count(inner.width)
+        .saturating_sub(usize::from(inner.height));
+    app.help_end.set(end);
+    let scroll = u16::try_from(scroll.min(end)).unwrap_or(u16::MAX);
+    f.render_widget(Clear, area);
+    f.render_widget(text.scroll((scroll, 0)).block(block), area);
 }
 
 /// What the background check has found, ahead of the key help so that it is not cut off.
@@ -404,32 +450,27 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// Which pattern is on screen, where the order plays it, and what is being heard.
+/// Which pattern is on screen, where the order plays it, and what is being heard. All of it fits
+/// 80 columns.
 fn pattern_title(app: &App) -> Line<'static> {
     let place = app.entry_of_current().map_or_else(
-        || "not in the order".to_string(),
+        || "Not in the order".to_string(),
         |e| {
             let uses = app.uses_of_current();
-            let shared = if uses > 1 {
-                format!(", used by {uses} entries")
+            if uses > 1 {
+                format!("Entry {e:02X} · Used by {uses} entries")
             } else {
-                String::new()
-            };
-            format!("entry {} of {}{shared}", e + 1, app.song.order.len())
+                format!("Entry {e:02X}")
+            }
         },
     );
+    // The entry being heard and its pattern, or the pattern going round by itself.
     let playing = app.play_position().map_or_else(String::new, |at| match at {
-        (Some(entry), pattern, _) => {
-            format!("  playing entry {}, pattern {pattern:02X}", entry + 1)
-        }
-        (None, pattern, _) => format!("  playing pattern {pattern:02X} round"),
+        (Some(entry), pattern, _) => format!(" · Playing {entry:02X}/{pattern:02X}"),
+        (None, pattern, _) => format!(" · Looping {pattern:02X}"),
     });
-    let count = app.song.patterns.len();
     Line::from(Span::styled(
-        format!(
-            "Pattern {:02X} ({count} in song), {place}{playing}",
-            app.cur_pattern
-        ),
+        format!("Pattern {:02X} · {place}{playing}", app.cur_pattern),
         Style::default().fg(Color::Cyan),
     ))
 }
@@ -464,7 +505,7 @@ fn draw_arrange(f: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(Span::styled(
             format!(
                 "{marker}{heard}{:>5}  {:>7}  {rows:>4}  {start:>8X}",
-                e + 1,
+                format!("{e:02X}"),
                 format!("{p:02X}")
             ),
             style,
@@ -721,7 +762,56 @@ mod tests {
         a.cur_entry = 1;
         let s = screen(&a, 100, 24);
         assert!(s.contains("L000"), "{s}");
-        assert!(s.contains("used by 2 entries"), "{s}");
+        assert!(s.contains("Used by 2 entries"), "{s}");
+    }
+
+    #[test]
+    fn a_short_terminal_scrolls_the_help() {
+        let mut a = app();
+        a.dialog = Some(Dialog::Help { scroll: 0 });
+        assert!(!screen(&a, 80, 14).contains("^Q quit"));
+        a.dialog = Some(Dialog::Help { scroll: 99 });
+        let s = screen(&a, 80, 14);
+        assert!(s.contains("^Q quit") && s.contains("? this help"), "{s}");
+    }
+
+    #[test]
+    fn help_that_wraps_in_a_narrow_terminal_scrolls_to_its_end() {
+        let mut a = app();
+        a.dialog = Some(Dialog::Help { scroll: 0 });
+        assert!(!screen(&a, 60, 19).contains("? this help"));
+        // Down goes as far as the last line and no further, so Up answers at once.
+        for _ in 0..50 {
+            a.handle_key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Down,
+            ));
+        }
+        let s = screen(&a, 60, 19);
+        assert!(s.contains("? this help"), "{s}");
+        assert!(
+            matches!(a.dialog, Some(Dialog::Help { scroll }) if scroll == a.help_end.get()),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn the_pattern_header_of_a_shared_pattern_fits_while_playing() {
+        let mut a = app();
+        a.song.order = vec![0, 0];
+        a.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::F(5),
+        ));
+        let title: String = pattern_title(&a)
+            .spans
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect();
+        assert!(title.contains("Used by 2 entries"), "{title}");
+        // The longest it gets, with what is playing.
+        assert!(
+            title.chars().count() + " · Playing FF/FF".len() <= 80,
+            "{title}"
+        );
     }
 
     #[test]
@@ -776,18 +866,23 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_are_all_visible_in_an_ordinary_terminal() {
-        let s = screen(&app(), 80, 24);
-        for keys in [
-            "^N new",
-            "^R import MIDI",
-            "^Q quit",
-            "Ins/^D/^P",
-            "F8 on the",
-            "chip",
+    fn the_help_screen_lists_every_tab_in_an_ordinary_terminal() {
+        let mut a = app();
+        assert!(screen(&a, 80, 24).contains("? all keys"));
+        a.dialog = Some(Dialog::Help { scroll: 0 });
+        for (tab, own) in [
+            (Tab::Pattern, "Space play or stop"),
+            (Tab::Instruments, "audition"),
+            (Tab::Song, "Enter edit text"),
+            (Tab::Arrange, "delete unused patterns"),
         ] {
-            assert!(s.contains(keys), "{keys}: {s}");
+            a.tab = tab;
+            let s = screen(&a, 80, 24);
+            for text in [own, "^R import MIDI", "^Q quit", "any other key closes"] {
+                assert!(s.contains(text), "{text}: {s}");
+            }
         }
+        let _ = screen(&a, 1, 1);
     }
 
     #[test]

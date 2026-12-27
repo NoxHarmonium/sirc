@@ -230,9 +230,8 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
     if let Some(l) = song.loop_to {
         if song.loop_row() == Some(song.row_count()) {
             return Err(format!(
-                "loop row {:03X} of entry {} is past the last row",
-                l.row,
-                l.entry + 1
+                "loop row {:03X} of entry {:02X} is past the last row",
+                l.row, l.entry
             ));
         }
     }

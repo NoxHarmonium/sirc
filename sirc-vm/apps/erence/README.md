@@ -14,6 +14,8 @@ cargo run --release -p erence -- --export out.sasm song.erence
 
 ## Using it
 
+Press `?` for the keys of the tab you are on. Patterns, rows and the entries of the order are numbered in hex from 0.
+
 | Key | Pattern tab (F1) |
 | --- | --- |
 | `z s x d c v g b h n j m` | Notes, one octave from C. `q 2 w 3 e r 5 t 6 y 7 u i 9 o 0 p` is the octave above |

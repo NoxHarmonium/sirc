@@ -1172,3 +1172,35 @@ fn a_midi_import_into_an_arrangement_keeps_the_tempo() {
     assert_eq!(a.song.patterns[1].len(), 16);
     assert_eq!(a.song.patterns[0].len(), 8, "the other pattern is left");
 }
+
+#[test]
+fn the_key_after_the_help_screen_only_closes_it() {
+    let mut a = app();
+    type_keys(&mut a, "?");
+    assert!(matches!(a.dialog, Some(Dialog::Help { .. })));
+    // As drawing it on a short terminal would.
+    a.help_end.set(3);
+    a.handle_key(key(KeyCode::Down));
+    assert!(matches!(a.dialog, Some(Dialog::Help { scroll: 1 })));
+    type_keys(&mut a, "z");
+    assert!(a.dialog.is_none());
+    assert_eq!(a.song, Song::default());
+}
+
+#[test]
+fn a_missed_tick_does_not_hide_a_question_waiting_for_y() {
+    let recording = Recording::default();
+    let mut a = app();
+    a.audio = Box::new(recording.clone());
+    a.song.patterns[0][0][0].note = NoteCell::On(39);
+    a.handle_key(key(KeyCode::F(8)));
+    a.handle_key(ctrl('g'));
+    a.handle_key(key(KeyCode::Enter));
+    recording.0.borrow_mut().overrun = true;
+    a.refresh();
+    assert!(a.status.contains("press y"), "{}", a.status);
+    // Once it is answered, the warning is given.
+    type_keys(&mut a, "n");
+    a.refresh();
+    assert!(a.status.contains("missed a tick"), "{}", a.status);
+}
