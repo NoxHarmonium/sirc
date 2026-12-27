@@ -127,8 +127,20 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
         fine: None,
     };
     let mut loop_label: Option<usize> = None;
-    for (r, row) in song.rows.iter().enumerate() {
-        if song.loop_row == Some(r) {
+    let loop_row = song.loop_row();
+    // Where an error is, as the editor shows it.
+    let at = |r: usize| {
+        song.position(r).map_or_else(String::new, |p| {
+            let pattern = song.order[p.entry];
+            if song.patterns.len() > 1 {
+                format!("pattern {pattern:02X}, row {:03X}", p.row)
+            } else {
+                format!("row {:03X}", p.row)
+            }
+        })
+    };
+    for (r, row) in song.rows().enumerate() {
+        if loop_row == Some(r) {
             // The pass through the loop must not depend on what ran before it.
             flush_wait(&mut prog, &mut pending);
             loop_label = Some(prog.len());
@@ -141,7 +153,8 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
         if let Some(i) = cell.inst {
             if usize::from(i) >= song.instruments.len() {
                 return Err(format!(
-                    "row {r}, channel {}: instrument {i:02X} does not exist",
+                    "{}, channel {}: instrument {i:02X} does not exist",
+                    at(r),
                     c + 1
                 ));
             }
@@ -160,12 +173,13 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
                 // A note with no instrument named plays instrument 0, which has to be there.
                 if usize::from(want_inst) >= song.instruments.len() {
                     return Err(format!(
-                        "row {r}, channel {}: instrument {want_inst:02X} does not exist",
+                        "{}, channel {}: instrument {want_inst:02X} does not exist",
+                        at(r),
                         c + 1
                     ));
                 }
                 if n > MAX_NOTE {
-                    return Err(format!("row {r}, channel {}: note {n} too high", c + 1));
+                    return Err(format!("{}, channel {}: note {n} too high", at(r), c + 1));
                 }
                 flush_wait(&mut prog, &mut pending);
                 if state.inst != Some(want_inst) {
@@ -196,7 +210,7 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
 }
 
 fn has_events(song: &Song, c: usize) -> bool {
-    song.rows.iter().any(|r| r[c].note != NoteCell::None)
+    song.rows().any(|r| r[c].note != NoteCell::None)
 }
 
 /// Compile a song. `mute` silences channels for preview (their volume is written as 0).
@@ -210,9 +224,16 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
     if song.tick == 0 || song.speed == 0 {
         return Err("tick and speed must be at least 1".into());
     }
-    if let Some(l) = song.loop_row {
-        if l >= song.rows.len() {
-            return Err(format!("loop row {l} is past the last row"));
+    if song.order.iter().any(|&p| p >= song.patterns.len()) {
+        return Err("the order names a pattern that does not exist".into());
+    }
+    if let Some(l) = song.loop_to {
+        if song.loop_row() == Some(song.row_count()) {
+            return Err(format!(
+                "loop row {:03X} of entry {} is past the last row",
+                l.row,
+                l.entry + 1
+            ));
         }
     }
     let mut usage = Usage::default();
@@ -393,8 +414,8 @@ pub struct Rendered {
 /// Frames in the part of a looping song that repeats (rows from the loop row to the end).
 #[must_use]
 pub fn loop_pass_frames(song: &Song) -> Option<u64> {
-    let l = song.loop_row?;
-    Some(song.rows.len().saturating_sub(l) as u64 * u64::from(song.speed) * u64::from(song.tick))
+    let l = song.loop_row()?;
+    Some(song.row_count().saturating_sub(l) as u64 * u64::from(song.speed) * u64::from(song.tick))
 }
 
 /// Render a song through the reference model.
@@ -431,7 +452,7 @@ pub fn render(song: &Song, opts: &RenderOpts, loop_forever: bool) -> Result<Rend
             wrap = Some(((total - lp) as usize, total as usize));
         }
     }
-    if song.loop_row.is_some() && !loop_forever {
+    if song.loop_to.is_some() && !loop_forever {
         // Before the tick that would jump back to the loop row.
         clock_until(&mut s, total - 1);
         for (c, pc) in image.seq_pc.iter().enumerate() {
@@ -492,10 +513,10 @@ pub fn export_asm(song: &Song, image: &Image) -> String {
     let _ = writeln!(
         s,
         ";; {} ticks of {} samples ({:.2} ms), {} rows of {} ticks, {} audio memory bytes used",
-        song.rows.len() as u32 * u32::from(song.speed),
+        song.row_count() as u32 * u32::from(song.speed),
         song.tick,
         song.tick_ms(),
-        song.rows.len(),
+        song.row_count(),
         song.speed,
         image.usage.total()
     );
@@ -522,7 +543,7 @@ pub fn export_asm(song: &Song, image: &Image) -> String {
 /// The `SEQ_DONE` bits of the channels with a sequence, or 0 for a song that loops.
 #[must_use]
 pub fn done_mask(song: &Song, image: &Image) -> u16 {
-    if song.loop_row.is_some() {
+    if song.loop_to.is_some() {
         return 0;
     }
     image
@@ -574,7 +595,7 @@ pub fn sample_bytes(song: &Song) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song::{Cell, Instrument, NoteCell, WaveKind};
+    use crate::song::{Cell, Instrument, NoteCell, Position, WaveKind};
 
     fn note(n: u8) -> Cell {
         Cell {
@@ -585,7 +606,7 @@ mod tests {
 
     fn small_song() -> Song {
         let mut s = Song::default();
-        s.rows.truncate(8);
+        s.patterns[0].truncate(8);
         s.instruments = vec![Instrument::wave("Sine", WaveKind::Sine)];
         s
     }
@@ -593,7 +614,7 @@ mod tests {
     #[test]
     fn empty_channels_get_no_sequence() {
         let mut s = small_song();
-        s.rows[0][0] = note(39);
+        s.patterns[0][0][0] = note(39);
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert!(img.seq_pc[0].is_some());
         assert!(img.seq_pc[1..].iter().all(Option::is_none));
@@ -603,9 +624,9 @@ mod tests {
     fn column_compiles_to_instructions_with_merged_waits() {
         let mut s = small_song();
         s.speed = 6;
-        s.loop_row = None;
-        s.rows[0][0] = note(39);
-        s.rows[3][0].note = NoteCell::Off;
+        s.loop_to = None;
+        s.patterns[0][0][0] = note(39);
+        s.patterns[0][3][0].note = NoteCell::Off;
         let prog = compile_channel(&s, 0).unwrap();
         assert_eq!(
             prog,
@@ -624,10 +645,10 @@ mod tests {
     #[test]
     fn long_waits_are_split() {
         let mut s = small_song();
-        s.rows = vec![[Cell::default(); CHANNELS]; 4];
-        s.rows[0][0] = note(10);
+        s.patterns[0] = vec![[Cell::default(); CHANNELS]; 4];
+        s.patterns[0][0][0] = note(10);
         s.speed = 5000;
-        s.loop_row = None;
+        s.loop_to = None;
         let prog = compile_channel(&s, 0).unwrap();
         assert_eq!(
             prog[3..],
@@ -643,9 +664,9 @@ mod tests {
     #[test]
     fn looping_jumps_back_and_restates_instrument() {
         let mut s = small_song();
-        s.loop_row = Some(2);
-        s.rows[0][0] = note(10);
-        s.rows[2][0] = note(20);
+        s.loop_to = Some(Position { entry: 0, row: 2 });
+        s.patterns[0][0][0] = note(10);
+        s.patterns[0][2][0] = note(20);
         let prog = compile_channel(&s, 0).unwrap();
         // inst fine note | wait | inst fine note wait goto
         let goto = *prog.last().unwrap();
@@ -660,7 +681,7 @@ mod tests {
     #[test]
     fn unknown_instrument_is_an_error() {
         let mut s = small_song();
-        s.rows[0][0] = Cell {
+        s.patterns[0][0][0] = Cell {
             note: NoteCell::On(10),
             inst: Some(9),
             fine: None,
@@ -672,7 +693,7 @@ mod tests {
     fn a_note_needs_an_instrument_even_when_it_names_none() {
         let mut s = small_song();
         s.instruments.clear();
-        s.rows[0][0] = Cell {
+        s.patterns[0][0][0] = Cell {
             note: NoteCell::On(10),
             inst: None,
             fine: None,
@@ -685,7 +706,7 @@ mod tests {
     fn identical_pitch_tables_are_shared() {
         let mut s = small_song();
         s.instruments.push(Instrument::wave("Saw", WaveKind::Saw));
-        s.rows[0][0] = note(10);
+        s.patterns[0][0][0] = note(10);
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert_eq!(img.usage.pitch_tables, 48);
     }
@@ -699,7 +720,7 @@ mod tests {
         let mut second = s.instruments[0].clone();
         second.name = "b".into();
         s.instruments.push(second);
-        s.rows[0][0] = note(10);
+        s.patterns[0][0][0] = note(10);
         assert!(compile(&s, [false; CHANNELS]).unwrap_err().contains("full"));
     }
 
@@ -708,8 +729,8 @@ mod tests {
         let mut s = small_song();
         s.master_vol = 255;
         s.channels[0].volume = 255;
-        s.loop_row = None;
-        s.rows[0][0] = note(39 + 12); // C5, 523.25 Hz
+        s.loop_to = None;
+        s.patterns[0][0][0] = note(39 + 12); // C5, 523.25 Hz
         s.speed = 20;
         let r = render(&s, &RenderOpts::default(), false).unwrap();
         assert!(!r.overrun);
@@ -730,8 +751,8 @@ mod tests {
         let mut s = small_song();
         s.master_vol = 255;
         s.channels[0].volume = 255;
-        s.rows.truncate(1);
-        s.rows[0][0] = note(39);
+        s.patterns[0].truncate(1);
+        s.patterns[0][0][0] = note(39);
         s.speed = 1;
         s
     }
@@ -746,7 +767,7 @@ mod tests {
     #[test]
     fn the_last_row_is_heard_with_no_tail() {
         let mut s = one_row_song();
-        s.loop_row = None;
+        s.loop_to = None;
         let r = render(&s, &no_tail(), false).unwrap();
         assert_eq!(
             r.frames.len(),
@@ -761,7 +782,7 @@ mod tests {
             let mut s = one_row_song();
             s.instruments = vec![Instrument::wave("Sq", WaveKind::Square)];
             s.tick = 1;
-            s.loop_row = loop_row;
+            s.loop_to = loop_row.map(|row| Position { entry: 0, row });
             let opts = RenderOpts {
                 loops: 1,
                 ..no_tail()
@@ -774,15 +795,15 @@ mod tests {
     #[test]
     fn a_loop_row_past_the_end_is_an_error() {
         let mut s = one_row_song();
-        s.loop_row = Some(1);
+        s.loop_to = Some(Position { entry: 0, row: 1 });
         let error = compile(&s, [false; CHANNELS]).unwrap_err();
-        assert!(error.contains("loop row 1"), "{error}");
+        assert!(error.contains("loop row 001"), "{error}");
     }
 
     #[test]
     fn the_wrap_range_is_the_end_of_the_frames() {
         let mut s = one_row_song();
-        s.loop_row = Some(0);
+        s.loop_to = Some(Position { entry: 0, row: 0 });
         let r = render(&s, &RenderOpts::default(), true).unwrap();
         let (start, end) = r.wrap.unwrap();
         assert_eq!(end, r.frames.len());
@@ -795,13 +816,13 @@ mod tests {
         s.master_vol = 255;
         s.channels[0].volume = 255;
         s.speed = 4;
-        s.rows.truncate(2);
-        s.rows[0][0] = note(39);
-        s.rows[1][0] = Cell {
+        s.patterns[0].truncate(2);
+        s.patterns[0][0][0] = note(39);
+        s.patterns[0][1][0] = Cell {
             note: NoteCell::Off,
             ..Cell::default()
         };
-        s.loop_row = Some(0);
+        s.loop_to = Some(Position { entry: 0, row: 0 });
         let opts = RenderOpts {
             loops: 1,
             tail_seconds: 2.0,
@@ -818,7 +839,7 @@ mod tests {
     #[test]
     fn export_has_both_tables_and_round_trips_words() {
         let mut s = small_song();
-        s.rows[0][0] = note(39);
+        s.patterns[0][0][0] = note(39);
         let img = compile(&s, [false; CHANNELS]).unwrap();
         let asm = export_asm(&s, &img);
         assert!(asm.contains(":erence_image"));
@@ -852,14 +873,14 @@ mod tests {
     #[test]
     fn the_done_mask_names_the_channels_with_a_sequence_and_is_zero_for_a_loop() {
         let mut s = small_song();
-        s.rows[0][0] = note(39);
-        s.rows[0][2] = note(41);
-        s.loop_row = None;
+        s.patterns[0][0][0] = note(39);
+        s.patterns[0][0][2] = note(41);
+        s.loop_to = None;
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert_eq!(done_mask(&s, &img), 0b101);
         let asm = export_asm(&s, &img);
         assert!(asm.contains(":erence_done_mask\n.DQ #0x00050000"), "{asm}");
-        s.loop_row = Some(0);
+        s.loop_to = Some(Position { entry: 0, row: 0 });
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert_eq!(done_mask(&s, &img), 0);
     }

@@ -1,11 +1,21 @@
 //! Playing the song and auditioning notes, and what is muted.
 
 use sirc_umf::compile::RenderOpts;
-use sirc_umf::song::{Cell, NoteCell, Song, CHANNELS};
+use sirc_umf::song::{Cell, NoteCell, Position, Song, CHANNELS};
 
 use crate::preview::{ChipPlayback, Preview};
 
 use super::*;
+
+/// The song as it is to be played: all of it, or one pattern of it round and round.
+fn played(song: &Song, alone: Option<usize>) -> Song {
+    let mut song = song.clone();
+    if let Some(pattern) = alone {
+        song.order = vec![pattern];
+        song.loop_to = Some(Position::default());
+    }
+    song
+}
 
 impl App {
     #[must_use]
@@ -19,10 +29,32 @@ impl App {
         m
     }
 
-    /// Row being played, from the audio position.
+    /// The pattern being played by itself, if one is.
+    #[must_use]
+    pub(super) fn playing_alone(&self) -> Option<usize> {
+        self.play.as_ref().and_then(|p| p.alone)
+    }
+
+    /// The entry and row being played, from the audio position. There is no entry while a
+    /// pattern is played by itself.
+    #[must_use]
+    pub fn play_position(&self) -> Option<(Option<usize>, usize, usize)> {
+        let row = self.heard_row?;
+        match self.playing_alone() {
+            Some(pattern) => Some((None, pattern, row)),
+            None => {
+                let at = self.song.position(row)?;
+                Some((Some(at.entry), self.song.order[at.entry], at.row))
+            }
+        }
+    }
+
+    /// Row of the pattern on screen that is being played, if one of them is.
     #[must_use]
     pub fn play_row(&self) -> Option<usize> {
-        self.heard_row
+        self.play_position()
+            .filter(|&(_, pattern, _)| pattern == self.cur_pattern)
+            .map(|(_, _, row)| row)
     }
 
     #[must_use]
@@ -30,32 +62,30 @@ impl App {
         self.audio.position().is_some()
     }
 
-    /// The instrument and fine value in effect at `row` for a channel, from earlier cells.
-    pub(super) fn state_at(&self, row: usize, ch: usize) -> (u8, i16) {
-        let (mut inst, mut fine) = (0u8, 0i16);
-        for r in &self.song.rows[..row] {
-            if let Some(i) = r[ch].inst {
-                inst = i;
-            }
-            if let Some(f) = r[ch].fine {
-                fine = f;
-            }
-        }
-        (inst, fine)
+    /// The instrument named last before `row` in this channel of the pattern. A pattern may follow
+    /// any other, so what is carried in from before it is not known.
+    pub(super) fn instrument_at(&self, row: usize, ch: usize) -> Option<u8> {
+        self.pattern()[..row].iter().rev().find_map(|r| r[ch].inst)
     }
 
-    /// Play with ERENCE's own sequencer, which starts at once from any row.
-    pub(super) fn start_playback(&mut self, from_row: usize) {
-        let start = from_row.min(self.song.rows.len().saturating_sub(1));
-        match Preview::new(self.song.clone(), start, self.effective_mute()) {
+    /// Play with ERENCE's own sequencer, which starts at once from any row: the song from one of
+    /// its played rows, or one pattern round and round.
+    pub(super) fn start_playback(&mut self, from_row: usize, alone: Option<usize>) {
+        let song = played(&self.song, alone);
+        let start = from_row.min(song.row_count().saturating_sub(1));
+        match Preview::new(song, start, self.effective_mute()) {
             Ok(source) => {
                 self.moved.clear();
                 self.play = Some(Playing {
+                    alone,
                     sent: Some((self.song.clone(), self.effective_mute())),
                 });
                 self.audio.play(Box::new(source));
                 self.heard_row = self.audio.row();
-                self.info("Playing (preview): edits are heard as you make them");
+                match alone {
+                    Some(p) => self.info(format!("Playing pattern {p:02X} round (preview)")),
+                    None => self.info("Playing (preview): edits are heard as you make them"),
+                }
             }
             Err(e) => self.fail(e),
         }
@@ -66,7 +96,10 @@ impl App {
         let tail = RenderOpts::default().tail_seconds;
         match ChipPlayback::new(&self.song, self.effective_mute(), tail) {
             Ok(source) => {
-                self.play = Some(Playing { sent: None });
+                self.play = Some(Playing {
+                    alone: None,
+                    sent: None,
+                });
                 self.audio.play(Box::new(source));
                 self.heard_row = self.audio.row();
                 self.info("Playing on the chip's sequencers, as a program will hear it");
@@ -78,10 +111,15 @@ impl App {
     /// Called between key presses, to report what has happened since.
     pub fn refresh(&mut self) {
         let mute = self.effective_mute();
-        if let Some(Playing { sent: Some(sent) }) = &mut self.play {
+        if let Some(Playing {
+            alone,
+            sent: Some(sent),
+        }) = &mut self.play
+        {
             if sent.0 != self.song || sent.1 != mute || !self.moved.is_empty() {
                 *sent = (self.song.clone(), mute);
-                self.audio.update(&self.song, mute, &self.moved);
+                self.audio
+                    .update(&played(&self.song, *alone), mute, &self.moved);
             }
         }
         self.moved.clear();
@@ -102,8 +140,8 @@ impl App {
     pub(super) fn audition(&mut self, inst: usize, note: u8) {
         let mut song = Song {
             instruments: self.song.instruments.clone(),
-            rows: vec![[Cell::default(); CHANNELS]; 24],
-            loop_row: None,
+            patterns: vec![vec![[Cell::default(); CHANNELS]; 24]],
+            loop_to: None,
             filter: self.song.filter,
             master_vol: self.song.master_vol,
             tick: self.song.tick,
@@ -115,12 +153,12 @@ impl App {
             ..self.song.channels[self.cur_ch.min(CHANNELS - 1)]
         };
         song.channels[0].porta = 0;
-        song.rows[0][0] = Cell {
+        song.patterns[0][0][0] = Cell {
             note: NoteCell::On(note),
             inst: Some(inst as u8),
             fine: None,
         };
-        song.rows[10][0].note = NoteCell::Off;
+        song.patterns[0][10][0].note = NoteCell::Off;
         match ChipPlayback::new(&song, [false; CHANNELS], 0.5) {
             Ok(source) => {
                 self.play = None;

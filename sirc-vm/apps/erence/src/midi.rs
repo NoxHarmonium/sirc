@@ -111,6 +111,12 @@ impl Imported {
 }
 
 impl MidiFile {
+    /// The file's first tempo, in beats per minute.
+    #[must_use]
+    pub fn bpm(&self) -> f64 {
+        60e6 / f64::from(self.tempo)
+    }
+
     /// # Errors
     /// Fails if the data is not a MIDI file, if it counts time in frames rather than beats, or if
     /// no notes can be read from it. A track is read only as far as midly can make it out, so a

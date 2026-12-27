@@ -155,8 +155,8 @@ mod tests {
 
     fn one_note() -> Song {
         let mut song = Song::default();
-        song.rows.truncate(8);
-        song.rows[0][0] = Cell {
+        song.patterns[0].truncate(8);
+        song.patterns[0][0][0] = Cell {
             note: NoteCell::On(39),
             inst: Some(0),
             fine: None,
@@ -171,7 +171,7 @@ mod tests {
         let thread = std::thread::spawn(move || work(&song_queue, &report_queue));
         // Minutes of music, so that it cannot have been played through before the drop.
         let mut song = one_note();
-        song.rows = vec![song.rows[0]; 1024];
+        song.patterns[0] = vec![song.patterns[0][0]; 1024];
         songs.send((1, song)).unwrap();
         let (_, first) = reports.recv().unwrap();
         assert_eq!(first.missed_tick, None);
@@ -211,7 +211,7 @@ mod tests {
         checker.update(&song);
         assert!(checker.report().unwrap().1);
 
-        song.rows[0][0].inst = Some(200);
+        song.patterns[0][0][0].inst = Some(200);
         checker.update(&song);
         assert!(
             !checker.report().unwrap().1,
@@ -232,7 +232,7 @@ mod tests {
         song.instruments.push(song.instruments[0].clone());
         song.tick = 1;
         song.speed = 1;
-        for (r, row) in song.rows.iter_mut().enumerate() {
+        for (r, row) in song.patterns[0].iter_mut().enumerate() {
             row.fill(Cell {
                 note: NoteCell::On(39),
                 inst: Some((r % 2) as u8),

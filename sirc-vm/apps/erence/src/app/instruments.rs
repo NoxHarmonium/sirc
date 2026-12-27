@@ -147,7 +147,7 @@ impl App {
         let n = self.song.instruments.len();
         let gone = self.inst_sel as u8;
         self.song.instruments.remove(self.inst_sel);
-        for row in &mut self.song.rows {
+        for row in self.song.patterns.iter_mut().flatten() {
             for cell in row.iter_mut() {
                 cell.inst = match cell.inst {
                     Some(i) if i == gone => None,

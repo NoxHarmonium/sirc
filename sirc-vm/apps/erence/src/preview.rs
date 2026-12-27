@@ -12,7 +12,7 @@
 
 use sirc_umf::compile::{self, NOTE_LATENCY};
 use sirc_umf::core::{reg, Policy, Sircas};
-use sirc_umf::song::{NoteCell, Song, CHANNELS, FINE_MAX, FINE_MIN};
+use sirc_umf::song::{NoteCell, Row, Song, CHANNELS, FINE_MAX, FINE_MIN};
 use sirc_umf::{CLKI_PER_FRAME, OUTPUT_RATE_HZ};
 
 /// A row put into or taken out of the song, at this index.
@@ -81,8 +81,8 @@ impl RowClock {
             lead: u64::from(song.tick),
             row_frames: u64::from(song.speed) * u64::from(song.tick),
             start,
-            rows: song.rows.len(),
-            loop_row: song.loop_row.filter(|&l| l < song.rows.len()),
+            rows: song.row_count(),
+            loop_row: song.loop_row().filter(|&l| l < song.row_count()),
         }
     }
 
@@ -220,8 +220,7 @@ impl Loaded {
 /// compiler carries them.
 fn voices(song: &Song) -> Vec<[(u8, i16); CHANNELS]> {
     let mut now = [(0u8, 0i16); CHANNELS];
-    song.rows
-        .iter()
+    song.rows()
         .map(|row| {
             for (voice, cell) in now.iter_mut().zip(row) {
                 voice.0 = cell.inst.unwrap_or(voice.0);
@@ -235,6 +234,9 @@ fn voices(song: &Song) -> Vec<[(u8, i16); CHANNELS]> {
 /// ERENCE's sequencer: notes written to the voices as each row comes round.
 pub struct Preview {
     chip: Chip,
+    /// The song's rows as they are played, and where they loop back to.
+    rows: Vec<Row>,
+    loop_row: Option<usize>,
     song: Song,
     voices: Vec<[(u8, i16); CHANNELS]>,
     /// What is on the chip, and what is to replace it once the output has faded out.
@@ -265,6 +267,8 @@ impl Preview {
             chip,
             next: u64::from(song.tick),
             voices: voices(&song),
+            rows: song.rows().copied().collect(),
+            loop_row: song.loop_row(),
             song,
             loaded,
             pending: None,
@@ -279,10 +283,10 @@ impl Preview {
 
     /// The row to start after the last one, in the song as it is now.
     fn next_row(&self) -> Option<usize> {
-        if self.upcoming < self.song.rows.len() {
+        if self.upcoming < self.rows.len() {
             return Some(self.upcoming);
         }
-        self.song.loop_row.filter(|&l| l < self.song.rows.len())
+        self.loop_row.filter(|&l| l < self.rows.len())
     }
 
     /// Starts the row that is due, or sets the end if the song has no more.
@@ -301,7 +305,7 @@ impl Preview {
         // Marked where it is in the editor, which may be ahead of the song being played.
         let shown = kept(row, &self.unfollowed);
         self.started.push((self.chip.made, shown));
-        let cells = self.song.rows[row].iter().zip(&self.voices[row]);
+        let cells = self.rows[row].iter().zip(&self.voices[row]);
         for (c, (cell, &(inst, fine))) in cells.enumerate() {
             let core = &mut self.chip.core;
             match cell.note {
@@ -379,6 +383,8 @@ impl SampleSource for Preview {
         }
         self.pending = (!loaded.same(&self.loaded)).then_some(loaded);
         self.voices = voices(song);
+        self.rows = song.rows().copied().collect();
+        self.loop_row = song.loop_row();
         self.song = song.clone();
         // There may be more to play now than when the end was set.
         if self.next_row().is_some() {
@@ -409,7 +415,7 @@ impl ChipPlayback {
         let image = compile::compile(song, mute)?;
         let clock = RowClock::new(song, 0);
         let end = song
-            .loop_row
+            .loop_to
             .is_none()
             .then(|| clock.rows_end() + (tail_seconds * OUTPUT_RATE_HZ) as u64);
         let mut chip = Chip::new(end);
@@ -450,6 +456,7 @@ impl SampleSource for ChipPlayback {
 mod tests {
     use super::*;
     use sirc_umf::compile::{render, RenderOpts};
+    use sirc_umf::song::Position;
 
     const DEMO: &str = include_str!("../../../../examples/erence/demo.erence");
 
@@ -512,7 +519,7 @@ mod tests {
     #[test]
     fn a_looping_preview_goes_on_and_repeats_its_notes() {
         let mut song = demo();
-        song.loop_row = Some(0);
+        song.loop_to = Some(Position { entry: 0, row: 0 });
         let pass = song.pass_frames() as usize;
         let mut source = Preview::new(song, 0, [false; CHANNELS]).unwrap();
         let got = drain(&mut source, pass * 4);
@@ -525,9 +532,9 @@ mod tests {
     fn a_preview_from_a_row_starts_with_what_that_row_plays() {
         let mut song = demo();
         // Silence but for one note, part way down, on an instrument chosen above it.
-        song.rows = vec![[sirc_umf::song::Cell::default(); CHANNELS]; 16];
-        song.rows[0][0].inst = Some(1);
-        song.rows[8][0].note = NoteCell::On(39);
+        song.patterns[0] = vec![[sirc_umf::song::Cell::default(); CHANNELS]; 16];
+        song.patterns[0][0][0].inst = Some(1);
+        song.patterns[0][8][0].note = NoteCell::On(39);
         let mut source = Preview::new(song, 8, [false; CHANNELS]).unwrap();
         assert_eq!(source.voices[8][0].0, 1);
         let got = drain(&mut source, 2000);
@@ -537,12 +544,12 @@ mod tests {
     /// Four rows of 1,000 samples, looping, with a note held from the first.
     fn held_note() -> Song {
         let mut song = Song::default();
-        song.rows = vec![[sirc_umf::song::Cell::default(); CHANNELS]; 4];
+        song.patterns[0] = vec![[sirc_umf::song::Cell::default(); CHANNELS]; 4];
         song.tick = 500;
         song.speed = 2;
-        song.loop_row = Some(0);
-        song.rows[0][0].note = NoteCell::On(39);
-        song.rows[0][0].inst = Some(0);
+        song.loop_to = Some(Position { entry: 0, row: 0 });
+        song.patterns[0][0][0].note = NoteCell::On(39);
+        song.patterns[0][0][0].inst = Some(0);
         song
     }
 
@@ -572,10 +579,10 @@ mod tests {
     #[test]
     fn a_note_added_while_playing_is_heard_when_its_row_comes_round() {
         let mut song = held_note();
-        song.rows[0][0].note = NoteCell::None;
+        song.patterns[0][0][0].note = NoteCell::None;
         let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
         assert_eq!(peak(&play(&mut source, 1500)), 0);
-        song.rows[3][0].note = NoteCell::On(39);
+        song.patterns[0][3][0].note = NoteCell::On(39);
         source.update(&song, [false; CHANNELS], &[]);
         assert!(source.pending.is_none(), "nothing on the chip changes");
         assert_eq!(peak(&play(&mut source, 1900)), 0, "not before row 3");
@@ -619,19 +626,18 @@ mod tests {
     #[test]
     fn rows_length_tempo_and_loop_are_followed_while_playing() {
         let mut song = held_note();
-        song.loop_row = None;
+        song.loop_to = None;
         let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
         play(&mut source, 3600);
         // On the last row: add two, and halve their length.
-        song.rows
-            .extend([[sirc_umf::song::Cell::default(); CHANNELS]; 2]);
+        song.patterns[0].extend([[sirc_umf::song::Cell::default(); CHANNELS]; 2]);
         song.tick = 250;
         source.update(&song, [false; CHANNELS], &[]);
         play(&mut source, 1500);
         let rows: Vec<_> = source.take_rows().into_iter().map(|(_, r)| r).collect();
         assert_eq!(rows, [0, 0, 1, 2, 3, 4, 5]);
         // Then make it loop, before it has ended.
-        song.loop_row = Some(4);
+        song.loop_to = Some(Position { entry: 0, row: 4 });
         source.update(&song, [false; CHANNELS], &[]);
         play(&mut source, 3000);
         let rows: Vec<_> = source.take_rows().into_iter().map(|(_, r)| r).collect();
@@ -649,19 +655,19 @@ mod tests {
     fn rows_put_in_or_taken_out_behind_the_playhead_neither_repeat_nor_skip() {
         let empty = [sirc_umf::song::Cell::default(); CHANNELS];
         let mut song = held_note();
-        song.rows = vec![empty; 8];
+        song.patterns[0] = vec![empty; 8];
         let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
         // Rows 0 to 2 have started.
         assert_eq!(rows_in(&mut source, 3000), [0, 0, 1, 2]);
-        song.rows.insert(0, empty);
+        song.patterns[0].insert(0, empty);
         source.update(&song, [false; CHANNELS], &[RowMove::Inserted(0)]);
         assert_eq!(rows_in(&mut source, 1000), [4], "what was row 3");
-        song.rows.drain(0..2);
+        song.patterns[0].drain(0..2);
         let gone = [RowMove::Deleted(0), RowMove::Deleted(0)];
         source.update(&song, [false; CHANNELS], &gone);
         assert_eq!(rows_in(&mut source, 1000), [3], "what was row 4, now 5 - 2");
         // Put in just before the next row, it is played.
-        song.rows.insert(4, empty);
+        song.patterns[0].insert(4, empty);
         source.update(&song, [false; CHANNELS], &[RowMove::Inserted(4)]);
         assert_eq!(rows_in(&mut source, 1000), [4]);
     }
@@ -670,14 +676,14 @@ mod tests {
     fn markers_follow_rows_put_in_while_the_song_does_not_compile() {
         let empty = [sirc_umf::song::Cell::default(); CHANNELS];
         let mut song = held_note();
-        song.rows = vec![empty; 8];
+        song.patterns[0] = vec![empty; 8];
         let mut source = Preview::new(song.clone(), 0, [false; CHANNELS]).unwrap();
-        song.rows.insert(0, empty);
-        song.loop_row = Some(99);
+        song.patterns[0].insert(0, empty);
+        song.loop_to = Some(Position { entry: 0, row: 99 });
         source.update(&song, [false; CHANNELS], &[RowMove::Inserted(0)]);
         // The old song goes on, and its rows are marked where they are now.
         assert_eq!(rows_in(&mut source, 3000), [1, 1, 2, 3]);
-        song.loop_row = Some(0);
+        song.loop_to = Some(Position { entry: 0, row: 0 });
         source.update(&song, [false; CHANNELS], &[]);
         assert_eq!(rows_in(&mut source, 1000), [4]);
     }
@@ -685,14 +691,14 @@ mod tests {
     #[test]
     fn rows_added_while_the_end_is_ringing_out_are_played() {
         let mut song = held_note();
-        song.loop_row = None;
+        song.loop_to = None;
         // Rows of 40,000 samples, longer than the tail.
         song.tick = 20_000;
         let mut source = Preview::new(song.clone(), 3, [false; CHANNELS]).unwrap();
         play(&mut source, 61_000);
         assert!(source.chip.end.is_some(), "the last row is over");
         source.take_rows();
-        song.rows.push([sirc_umf::song::Cell::default(); CHANNELS]);
+        song.patterns[0].push([sirc_umf::song::Cell::default(); CHANNELS]);
         source.update(&song, [false; CHANNELS], &[]);
         assert_eq!(rows_in(&mut source, 41_000), [4]);
     }
@@ -722,10 +728,10 @@ mod tests {
     #[test]
     fn the_row_clock_follows_the_loop() {
         let mut song = demo();
-        song.rows.truncate(4);
+        song.patterns[0].truncate(4);
         song.tick = 10;
         song.speed = 2;
-        song.loop_row = Some(2);
+        song.loop_to = Some(Position { entry: 0, row: 2 });
         let clock = RowClock::new(&song, 1);
         let rows: Vec<_> = (0..7).map(|n| clock.row_at(10 + n * 20)).collect();
         assert_eq!(
@@ -733,7 +739,7 @@ mod tests {
             [1, 2, 3, 2, 3, 2, 3].map(Some),
             "from row 1, then round rows 2 and 3"
         );
-        song.loop_row = None;
+        song.loop_to = None;
         let clock = RowClock::new(&song, 1);
         assert_eq!(clock.row_at(0), Some(1));
         assert_eq!(clock.row_at(10 + 3 * 20), None);

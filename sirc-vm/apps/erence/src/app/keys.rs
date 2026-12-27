@@ -17,6 +17,8 @@ pub(super) enum GlobalAction {
     ShowTab(Tab),
     PlayFromStart,
     PlayFromCursor,
+    /// Play the pattern on screen round by itself.
+    PlayPattern,
     PlayOnChip,
     Stop,
 }
@@ -40,8 +42,45 @@ pub(super) enum MidiAction {
     /// Add the selected part to a channel, counted from 0, or take it off again.
     ToggleChannel(usize),
     ClearPart,
+    ToggleTempo,
     Import,
     Cancel,
+}
+
+/// Something asked for in the Euclidean rhythm dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EuclidAction {
+    PreviousField,
+    NextField,
+    /// Change the selected field by one step down (-1) or up (1), or by a big step.
+    Adjust {
+        direction: i64,
+        big: bool,
+    },
+    Apply,
+    Cancel,
+}
+
+/// Something the user asked for on the arrange screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ArrangeAction {
+    PreviousEntry,
+    NextEntry,
+    /// Have the entry play the pattern before (-1) or after (1) the one it does.
+    ChangePattern(i64),
+    /// Play the entry's pattern again after it.
+    RepeatEntry,
+    /// Copy the entry's pattern to a new one, played after it.
+    ClonePattern,
+    /// Play a new, empty pattern after the entry.
+    NewPattern,
+    RemoveEntry,
+    /// Move the entry one up (-1) or down (1).
+    MoveEntry(i64),
+    ToggleLoopEntry,
+    Edit,
+    DeleteUnusedPatterns,
+    TogglePlay,
 }
 
 /// Something the user asked for on the pattern screen.
@@ -59,6 +98,12 @@ pub(super) enum PatternAction {
     AppendRows,
     /// Append a copy of every row.
     DuplicateRows,
+    /// Open the Euclidean rhythm dialog for the channel.
+    Euclid,
+    PreviousPattern,
+    NextPattern,
+    /// Copy the pattern to a new one, played after it.
+    ClonePattern,
     ToggleMute,
     ToggleSolo,
     ToggleLoopRow,
@@ -168,9 +213,11 @@ pub(super) fn global_action(key: KeyEvent) -> Option<GlobalAction> {
         KeyCode::F(1) => A::ShowTab(Tab::Pattern),
         KeyCode::F(2) => A::ShowTab(Tab::Instruments),
         KeyCode::F(3) => A::ShowTab(Tab::Song),
+        KeyCode::F(4) => A::ShowTab(Tab::Arrange),
         KeyCode::F(5) => A::PlayFromStart,
         KeyCode::F(6) => A::PlayFromCursor,
         KeyCode::F(8) => A::PlayOnChip,
+        KeyCode::F(9) => A::PlayPattern,
         KeyCode::F(7) | KeyCode::Esc => A::Stop,
         _ => return None,
     })
@@ -198,8 +245,46 @@ pub(super) fn midi_action(key: KeyEvent) -> Option<MidiAction> {
         KeyCode::Right => A::MoreRows,
         KeyCode::Char(c @ '1'..='6') => A::ToggleChannel(c as usize - '1' as usize),
         KeyCode::Char('0') => A::ClearPart,
+        KeyCode::Char('t') => A::ToggleTempo,
         KeyCode::Enter => A::Import,
         KeyCode::Esc => A::Cancel,
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for in the Euclidean rhythm dialog.
+pub(super) fn euclid_action(key: KeyEvent) -> Option<EuclidAction> {
+    use EuclidAction as A;
+    let big = key.modifiers.contains(KeyModifiers::SHIFT);
+    Some(match key.code {
+        KeyCode::Up => A::PreviousField,
+        KeyCode::Down => A::NextField,
+        KeyCode::Left => A::Adjust { direction: -1, big },
+        KeyCode::Right => A::Adjust { direction: 1, big },
+        KeyCode::Enter => A::Apply,
+        KeyCode::Esc => A::Cancel,
+        _ => return None,
+    })
+}
+
+/// The action `key` asks for on the arrange screen.
+pub(super) fn arrange_action(key: KeyEvent) -> Option<ArrangeAction> {
+    use ArrangeAction as A;
+    Some(match key.code {
+        KeyCode::Up => A::PreviousEntry,
+        KeyCode::Down => A::NextEntry,
+        KeyCode::Left => A::ChangePattern(-1),
+        KeyCode::Right => A::ChangePattern(1),
+        KeyCode::Char('a') | KeyCode::Insert => A::RepeatEntry,
+        KeyCode::Char('k') => A::ClonePattern,
+        KeyCode::Char('n') => A::NewPattern,
+        KeyCode::Delete | KeyCode::Backspace => A::RemoveEntry,
+        KeyCode::Char('[') => A::MoveEntry(-1),
+        KeyCode::Char(']') => A::MoveEntry(1),
+        KeyCode::Char('l') => A::ToggleLoopEntry,
+        KeyCode::Enter => A::Edit,
+        KeyCode::Char('x') => A::DeleteUnusedPatterns,
+        KeyCode::Char(' ') => A::TogglePlay,
         _ => return None,
     })
 }
@@ -224,6 +309,10 @@ pub(super) fn pattern_action(key: KeyEvent, field: Field) -> Option<PatternActio
         KeyCode::Char('d') if ctrl => A::DeleteRow,
         KeyCode::Char('a') if ctrl => A::AppendRows,
         KeyCode::Char('p') if ctrl => A::DuplicateRows,
+        KeyCode::Char('g') if ctrl => A::Euclid,
+        KeyCode::Char('k') if ctrl => A::ClonePattern,
+        KeyCode::Char('<') => A::PreviousPattern,
+        KeyCode::Char('>') => A::NextPattern,
         KeyCode::Char('\\') => A::ToggleMute,
         KeyCode::Char('/') => A::ToggleSolo,
         KeyCode::Char('l') => A::ToggleLoopRow,

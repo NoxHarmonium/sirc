@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use sirc_umf::core::moddest;
-use sirc_umf::song::{Song, CHANNELS};
+use sirc_umf::song::{Pattern, Position, Song, CHANNELS};
 
 use crate::audio::Audio;
 use crate::browse::Browser;
@@ -16,7 +16,9 @@ use crate::preview::RowMove;
 use effect::Effect;
 use keys::{global_action, GlobalAction};
 
+mod arrange;
 mod effect;
+mod euclid;
 mod files;
 mod instruments;
 mod keys;
@@ -29,6 +31,7 @@ pub enum Tab {
     Pattern,
     Instruments,
     Song,
+    Arrange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +71,8 @@ impl PromptKind {
 
 /// What the song marker is following.
 struct Playing {
+    /// The pattern being played round by itself, or `None` for the whole song.
+    alone: Option<usize>,
     /// The song and mutes the preview was last given; `None` for the chip's own sequencers, which
     /// play what they were loaded with.
     sent: Option<(Song, [bool; CHANNELS])>,
@@ -80,11 +85,15 @@ pub struct MidiPick {
     /// The parts each channel takes.
     pub assign: [BTreeSet<usize>; CHANNELS],
     pub max_rows: usize,
+    /// Leave the song's tempo as it is, not the file's.
+    pub keep_tempo: bool,
 }
 
 /// The length limit offered for an import, and the step Left and Right change it by.
 const IMPORT_ROWS: usize = 512;
 const IMPORT_ROWS_STEP: usize = 64;
+
+pub use euclid::Euclid;
 
 pub struct Prompt {
     pub kind: PromptKind,
@@ -96,6 +105,7 @@ pub enum Dialog {
     Prompt(Prompt),
     Browser(Box<Browser>),
     Midi(MidiPick),
+    Euclid(Euclid),
 }
 
 /// Something that loses work, waiting for `y`.
@@ -106,6 +116,8 @@ enum Confirm {
     Open,
     ImportMidi,
     DeleteInstrument,
+    DeleteUnusedPatterns,
+    Euclid,
 }
 
 pub struct App {
@@ -113,6 +125,10 @@ pub struct App {
     pub path: Option<PathBuf>,
     pub dirty: bool,
     pub tab: Tab,
+    /// The pattern on the pattern screen.
+    pub cur_pattern: usize,
+    /// The entry of the order selected on the arrange screen.
+    pub cur_entry: usize,
     pub cur_row: usize,
     pub cur_ch: usize,
     pub field: Field,
@@ -124,6 +140,8 @@ pub struct App {
     pub mute: [bool; CHANNELS],
     pub solo: Option<usize>,
     pub dialog: Option<Dialog>,
+    /// The rhythm last asked for.
+    euclid: Euclid,
     heard_row: Option<usize>,
     /// Rows put in and taken out that the preview has not been told of.
     moved: Vec<RowMove>,
@@ -146,8 +164,11 @@ fn clamp_add(v: i64, delta: i64, lo: i64, hi: i64) -> i64 {
 impl App {
     #[must_use]
     pub fn new(song: Song, path: Option<PathBuf>, audio: Box<dyn Audio>) -> Self {
+        let cur_pattern = song.order.first().copied().unwrap_or(0);
         Self {
             song,
+            cur_pattern,
+            cur_entry: 0,
             path,
             dirty: false,
             tab: Tab::Pattern,
@@ -162,10 +183,11 @@ impl App {
             mute: [false; CHANNELS],
             solo: None,
             dialog: None,
+            euclid: Euclid::default(),
             heard_row: None,
             moved: Vec::new(),
             last_dir: None,
-            status: "F1 pattern  F2 instruments  F3 song  Space play  Ctrl-S save  Ctrl-Q quit"
+            status: "F1 pattern  F2 instruments  F3 song  F4 arrange  Space play  Ctrl-S save  Ctrl-Q quit"
                 .into(),
             status_err: false,
             quit: false,
@@ -234,6 +256,10 @@ impl App {
             Some(Dialog::Prompt(_)) => return self.prompt_key(key),
             Some(Dialog::Browser(_)) => return self.browser_key(key),
             Some(Dialog::Midi(_)) => return self.midi_key(key),
+            Some(Dialog::Euclid(_)) => {
+                self.euclid_key(key);
+                return None;
+            }
             None => {}
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -258,6 +284,7 @@ impl App {
                 self.song_key(key);
                 None
             }
+            Tab::Arrange => self.arrange_key(key),
         }
     }
 
@@ -268,6 +295,8 @@ impl App {
             Confirm::Open => return Some(Effect::Browse(PromptKind::Open)),
             Confirm::ImportMidi => return Some(Effect::Browse(PromptKind::ImportMidi)),
             Confirm::DeleteInstrument => self.delete_instrument(),
+            Confirm::DeleteUnusedPatterns => return self.delete_unused_patterns(),
+            Confirm::Euclid => self.apply_euclid(),
         }
         None
     }
@@ -278,7 +307,7 @@ impl App {
         self.path = None;
         self.dirty = false;
         self.field = Field::Note;
-        self.cur_row = 0;
+        self.show_start();
         self.cur_ch = 0;
         self.cur_inst = 0;
         self.inst_sel = 0;
@@ -347,14 +376,78 @@ impl App {
             A::ShowTab(tab) => self.tab = tab,
             A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
             A::PlayFromCursor => {
-                return Some(Effect::Play {
-                    from_row: self.cur_row,
-                })
+                // A pattern that the order does not name can only be played by itself.
+                return Some(match self.entry_of_current() {
+                    Some(entry) => Effect::Play {
+                        from_row: self.song.entry_start(entry) + self.cur_row,
+                    },
+                    None => Effect::PlayPattern {
+                        from_row: self.cur_row,
+                    },
+                });
             }
+            A::PlayPattern => return Some(Effect::PlayPattern { from_row: 0 }),
             A::PlayOnChip => return Some(Effect::PlayOnChip),
             A::Stop => return Some(Effect::Stop),
         }
         None
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Patterns and the order
+    // -----------------------------------------------------------------------------------------
+
+    /// The pattern on the pattern screen.
+    #[must_use]
+    pub fn pattern(&self) -> &Pattern {
+        &self.song.patterns[self.cur_pattern]
+    }
+
+    fn pattern_mut(&mut self) -> &mut Pattern {
+        &mut self.song.patterns[self.cur_pattern]
+    }
+
+    /// The entry that plays the pattern on screen: the selected one if it does, or else the first.
+    #[must_use]
+    pub fn entry_of_current(&self) -> Option<usize> {
+        let order = &self.song.order;
+        if order.get(self.cur_entry) == Some(&self.cur_pattern) {
+            Some(self.cur_entry)
+        } else {
+            order.iter().position(|&p| p == self.cur_pattern)
+        }
+    }
+
+    /// How many entries play the pattern on screen.
+    #[must_use]
+    pub fn uses_of_current(&self) -> usize {
+        let order = &self.song.order;
+        order.iter().filter(|&&p| p == self.cur_pattern).count()
+    }
+
+    /// Puts another pattern on screen, and selects an entry that plays it, if one does.
+    fn show_pattern(&mut self, pattern: usize) {
+        self.cur_pattern = pattern;
+        if let Some(entry) = self.entry_of_current() {
+            self.cur_entry = entry;
+        }
+        self.cur_row = self.cur_row.min(self.pattern().len() - 1);
+    }
+
+    /// Goes to the top of the song's first pattern.
+    fn show_start(&mut self) {
+        self.cur_entry = 0;
+        self.cur_pattern = self.song.order[0];
+        self.cur_row = 0;
+    }
+
+    /// Changes where the song loops to, if that is in a pattern given by `pattern`.
+    fn adjust_loop(&mut self, pattern: usize, change: impl FnOnce(usize) -> usize) {
+        if let Some(Position { entry, row }) = &mut self.song.loop_to {
+            if self.song.order[*entry] == pattern {
+                *row = change(*row).min(self.song.patterns[pattern].len() - 1);
+            }
+        }
     }
 
     // -----------------------------------------------------------------------------------------

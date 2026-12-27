@@ -1,7 +1,7 @@
 //! The pattern screen: moving about the grid and entering notes and values.
 
 use crossterm::event::KeyEvent;
-use sirc_umf::song::{Cell, NoteCell, CHANNELS, FINE_MAX, FINE_MIN, MAX_NOTE, MAX_ROWS};
+use sirc_umf::song::{Cell, NoteCell, Position, CHANNELS, FINE_MAX, FINE_MIN, MAX_NOTE, MAX_ROWS};
 
 use crate::preview::RowMove;
 
@@ -10,8 +10,36 @@ use super::*;
 
 impl App {
     fn move_row(&mut self, delta: i64) {
-        let max = self.song.rows.len() as i64 - 1;
+        let max = self.pattern().len() as i64 - 1;
         self.cur_row = clamp_add(self.cur_row as i64, delta, 0, max) as usize;
+    }
+
+    /// The played row that the pattern on screen starts at, for each place it is being played.
+    fn played_at(&self) -> Vec<usize> {
+        match self.playing_alone() {
+            Some(pattern) if pattern == self.cur_pattern => vec![0],
+            Some(_) => Vec::new(),
+            None => (0..self.song.order.len())
+                .filter(|&e| self.song.order[e] == self.cur_pattern)
+                .map(|e| self.song.entry_start(e))
+                .collect(),
+        }
+    }
+
+    /// Tells the preview of rows put into the pattern on screen, once they are in.
+    fn rows_inserted(&mut self, rows: std::ops::Range<usize>) {
+        // One place at a time, so that each counts the rows put in before it.
+        for start in self.played_at() {
+            let moves = rows.clone().map(|row| RowMove::Inserted(start + row));
+            self.moved.extend(moves);
+        }
+    }
+
+    /// Tells the preview of a row about to be taken out of the pattern on screen.
+    fn row_deleted(&mut self, row: usize) {
+        for (gone, start) in self.played_at().into_iter().enumerate() {
+            self.moved.push(RowMove::Deleted(start + row - gone));
+        }
     }
 
     pub(super) fn pattern_key(&mut self, key: KeyEvent) -> Option<Effect> {
@@ -23,7 +51,7 @@ impl App {
         match action {
             A::MoveRows(delta) => self.move_row(delta),
             A::FirstRow => self.cur_row = 0,
-            A::LastRow => self.cur_row = self.song.rows.len() - 1,
+            A::LastRow => self.cur_row = self.pattern().len() - 1,
             A::FieldLeft => {
                 self.field = match self.field {
                     Field::Note => {
@@ -61,54 +89,56 @@ impl App {
                 self.field = Field::Note;
             }
             A::InsertRow => {
-                if self.song.rows.len() < MAX_ROWS {
-                    self.song
-                        .rows
-                        .insert(self.cur_row, [Cell::default(); CHANNELS]);
-                    self.moved.push(RowMove::Inserted(self.cur_row));
-                    if let Some(l) = &mut self.song.loop_row {
-                        if *l >= self.cur_row {
-                            *l += 1;
-                        }
-                    }
+                if self.pattern().len() < MAX_ROWS {
+                    let at = self.cur_row;
+                    self.pattern_mut().insert(at, [Cell::default(); CHANNELS]);
+                    self.rows_inserted(at..at + 1);
+                    self.adjust_loop(self.cur_pattern, |l| l + usize::from(l >= at));
                     self.touch();
                 }
             }
             A::DeleteRow => {
-                if self.song.rows.len() > 1 {
-                    self.song.rows.remove(self.cur_row);
-                    self.moved.push(RowMove::Deleted(self.cur_row));
+                if self.pattern().len() > 1 {
+                    let gone = self.cur_row;
+                    self.row_deleted(gone);
+                    self.pattern_mut().remove(gone);
                     // The loop goes on starting at the same music.
-                    let (gone, last) = (self.cur_row, self.song.rows.len() - 1);
-                    self.song.loop_row = self
-                        .song
-                        .loop_row
-                        .map(|l| (l - usize::from(l > gone)).min(last));
-                    self.cur_row = gone.min(last);
+                    self.adjust_loop(self.cur_pattern, |l| l - usize::from(l > gone));
+                    self.cur_row = gone.min(self.pattern().len() - 1);
                     self.touch();
                 }
             }
             A::AppendRows => {
                 // Append sixteen rows.
-                let room = MAX_ROWS - self.song.rows.len();
-                self.song.rows.extend(std::iter::repeat_n(
-                    [Cell::default(); CHANNELS],
-                    16.min(room),
-                ));
+                let (at, more) = (
+                    self.pattern().len(),
+                    16.min(MAX_ROWS - self.pattern().len()),
+                );
+                self.pattern_mut()
+                    .extend(std::iter::repeat_n([Cell::default(); CHANNELS], more));
+                self.rows_inserted(at..at + more);
                 self.touch();
             }
             A::DuplicateRows => {
-                let rows = self.song.rows.len();
+                let rows = self.pattern().len();
                 if rows * 2 > MAX_ROWS {
                     self.info(format!(
-                        "No room to duplicate {rows} rows: a song holds {MAX_ROWS}"
+                        "No room to duplicate {rows} rows: a pattern holds {MAX_ROWS}"
                     ));
                 } else {
-                    self.song.rows.extend_from_within(..);
+                    self.pattern_mut().extend_from_within(..);
+                    self.rows_inserted(rows..rows * 2);
                     self.touch();
                     self.info(format!("Duplicated {rows} rows"));
                 }
             }
+            A::PreviousPattern => self.show_pattern(self.cur_pattern.saturating_sub(1)),
+            A::NextPattern => {
+                let last = self.song.patterns.len() - 1;
+                self.show_pattern((self.cur_pattern + 1).min(last));
+            }
+            A::ClonePattern => self.clone_pattern(),
+            A::Euclid => self.open_euclid(),
             A::ToggleMute => {
                 self.mute[self.cur_ch] = !self.mute[self.cur_ch];
                 let m = self.mute[self.cur_ch];
@@ -130,14 +160,17 @@ impl App {
                     None => "Solo off".to_string(),
                 });
             }
-            A::ToggleLoopRow => {
-                self.song.loop_row = if self.song.loop_row == Some(self.cur_row) {
-                    None
-                } else {
-                    Some(self.cur_row)
-                };
-                self.touch();
-            }
+            A::ToggleLoopRow => match self.entry_of_current() {
+                Some(entry) => {
+                    let here = Position {
+                        entry,
+                        row: self.cur_row,
+                    };
+                    self.song.loop_to = (self.song.loop_to != Some(here)).then_some(here);
+                    self.touch();
+                }
+                None => self.fail("This pattern is not in the order, so the song cannot loop here"),
+            },
             A::OctaveDown => self.octave = self.octave.saturating_sub(1).max(1),
             A::OctaveUp => self.octave = (self.octave + 1).min(9),
             A::PreviousInstrument => {
@@ -159,7 +192,7 @@ impl App {
     }
 
     fn cell_mut(&mut self) -> &mut Cell {
-        &mut self.song.rows[self.cur_row][self.cur_ch]
+        &mut self.song.patterns[self.cur_pattern][self.cur_row][self.cur_ch]
     }
 
     fn clear_field(&mut self) {
@@ -214,14 +247,14 @@ impl App {
         }
         let note = note as u8;
         // Select the current instrument for this note if the column is not already using it.
-        let (inst_now, _) = self.state_at(self.cur_row, self.cur_ch);
+        let inst_now = self.instrument_at(self.cur_row, self.cur_ch);
         let want = self.cur_inst;
         let c = self.cell_mut();
         c.note = NoteCell::On(note);
-        if c.inst.is_none() && inst_now != want {
+        if c.inst.is_none() && inst_now != Some(want) {
             c.inst = Some(want);
         }
-        let inst = c.inst.unwrap_or(inst_now);
+        let inst = c.inst.or(inst_now).unwrap_or(want);
         self.touch();
         self.move_row(1);
         Some(Effect::Audition {

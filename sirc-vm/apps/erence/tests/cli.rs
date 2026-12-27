@@ -110,10 +110,9 @@ fn a_new_song_is_an_empty_song_that_exports() {
     let out = erence(&["--new", song.to_str().unwrap()]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let written = read_song(&song);
-    assert!(!written.rows.is_empty());
+    assert!(!written.patterns[0].is_empty());
     assert!(
-        written
-            .rows
+        written.patterns[0]
             .iter()
             .all(|row| *row == [Cell::default(); CHANNELS]),
         "a new song has no notes"

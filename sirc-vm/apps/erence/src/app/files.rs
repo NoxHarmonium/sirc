@@ -169,10 +169,14 @@ impl App {
         match std::fs::read_to_string(path) {
             Ok(text) => match Song::from_text(&text, path.parent()) {
                 Ok((song, warnings)) => {
+                    // The new song has patterns of its own.
+                    if self.playing_alone().is_some() {
+                        self.stop_playback();
+                    }
                     self.song = song;
                     self.path = Some(path.to_path_buf());
                     self.dirty = false;
-                    self.cur_row = 0;
+                    self.show_start();
                     self.cur_inst = 0;
                     self.inst_sel = 0;
                     // The new song may have fewer fields than the one that was open.
@@ -245,11 +249,14 @@ impl App {
         match file {
             Ok(file) => {
                 let parts = file.parts.len();
+                // A tempo belongs to the whole song, so an arrangement keeps its own.
+                let keep_tempo = self.song.patterns.len() > 1 || self.song.order.len() > 1;
                 self.dialog = Some(Dialog::Midi(MidiPick {
                     file,
                     selected: 0,
                     assign: std::array::from_fn(|c| (c < parts).then_some(c).into_iter().collect()),
                     max_rows: IMPORT_ROWS,
+                    keep_tempo,
                 }));
             }
             Err(e) => self.fail(format!("{}: {e}", path.display())),
@@ -281,6 +288,7 @@ impl App {
                     channel.insert(pick.selected);
                 }
             }
+            A::ToggleTempo => pick.keep_tempo = !pick.keep_tempo,
             A::ClearPart => {
                 for channel in &mut pick.assign {
                     channel.remove(&pick.selected);
@@ -295,7 +303,7 @@ impl App {
         None
     }
 
-    /// Replaces the pattern with the chosen parts.
+    /// Replaces the pattern on screen with the chosen parts.
     fn import_midi(&mut self) -> Option<Effect> {
         let Some(Dialog::Midi(pick)) = &self.dialog else {
             return None;
@@ -304,15 +312,28 @@ impl App {
             self.fail("Give a part to a channel first, with 1 to 6");
             return None;
         }
-        let imported =
+        let keep_tempo = pick.keep_tempo;
+        let mut imported =
             pick.file
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
+        if keep_tempo {
+            // Nothing is said of a tempo that was not taken.
+            imported.tick = self.song.tick;
+            imported.speed = self.song.speed;
+            imported.speed_changed = false;
+            imported.tempo_approximated = false;
+        }
         let summary = imported.summary();
         self.dialog = None;
-        self.song.rows = imported.rows;
+        *self.pattern_mut() = imported.rows;
         self.song.tick = imported.tick;
         self.song.speed = imported.speed;
-        self.song.loop_row = None;
+        // A file that is the whole song plays once. In an arrangement the loop is left alone.
+        if self.song.order == [self.cur_pattern] {
+            self.song.loop_to = None;
+        } else {
+            self.adjust_loop(self.cur_pattern, |row| row);
+        }
         self.cur_row = 0;
         self.touch();
         self.info(summary);
