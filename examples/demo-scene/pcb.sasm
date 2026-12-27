@@ -1,0 +1,570 @@
+; The board scene: a picture of the SIRCLE's board that waves like a flag, turns, and zooms in.
+;
+; The video chip cannot rotate or scale, so the processor draws the picture, 128 by 112 dots, each
+; two pixels wide, into working memory. It is copied to the screen over four vertical blankings, to
+; one of two sets of tiles while the other is shown, and a line interrupt shows every line twice.
+; pcb.py makes the textures, the camera's path and the loop that draws a tile.
+;
+; About six pictures a second come out, which is what the processor has time for.
+;
+; For each new picture a table is made of where each dot of a row of tiles is in the texture,
+; from the tiles' corner: rotation, scale and the flag's wave are all in it.
+
+.EQU $WRAM_SEGMENT              #0x0000
+.EQU $VIDEO_SEGMENT             #0x0060
+.EQU $PPU_CONFIG                #0x0000
+.EQU $PPU_TILE_SIZE             #0x0001
+.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
+.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
+.EQU $PPU_BG1_TILE_ADDR         #0x0006
+.EQU $PPU_BG4_TILE_ADDR         #0x0009
+.EQU $PPU_BG1_SCROLL_X          #0x000A
+.EQU $PPU_BG4_SCROLL_X          #0x000D
+.EQU $PPU_BG1_SCROLL_Y          #0x000E
+.EQU $PPU_BG4_SCROLL_Y          #0x0011
+.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
+.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
+.EQU $PPU_INTERRUPT_CONTROL     #0x0016
+.EQU $PPU_LINE_COMPARE          #0x0017
+.EQU $CONFIG_BLANK              #0x8000
+.EQU $PCB_CONFIG                #0x3700      ; Mode 1, backgrounds 1 and 4, no sprites
+.EQU $BACKDROP                  #0x6000
+.EQU $PCB_PALETTE               #0x6010      ; 16 entries from 0x10
+
+.EQU $LIB_FRAMES                #0x0200
+.EQU $LIB_SEEN_FRAME            #0x0201
+.EQU $LIB_DROPPED               #0x0202
+.EQU $SCENE                     #0x031B
+.EQU $SCENE_START               #0x0320
+.EQU $LINE_NOW                  #0x0303
+.EQU $PCB_SCENE                 #8
+.EQU $SCREEN_HEIGHT             #224
+
+; Video memory. The tiles and map are another scene's, saved while this one has them
+.EQU $TILES_0                   #0x8000      ; 448 tiles
+.EQU $TILES_1                   #0xC000
+.EQU $PCB_MAP                   #0xE000
+
+; Working memory
+.EQU $SAVE_0                    #0x8000      ; 7168 words of $TILES_0
+.EQU $SAVE_1                    #0x9C00      ; and of $TILES_1
+.EQU $SAVE_MAP                  #0xB800      ; and 1024 of $PCB_MAP
+.EQU $DRAWING                   #0xC000      ; The picture, 7168 words. Below it is free
+.EQU $QUARTER_WORDS             #1792        ; A vertical blanking has time for this, not 2400
+.EQU $OFFSETS                   #0xE000      ; 32 entries for each of 32 tiles across
+.EQU $ENTRY                     #0x4A50
+.EQU $STATE                     #0x4A51      ; 0 making the table, 1 drawing, 2 drawn
+.EQU $COLUMN                    #0x4A52      ; The next column of dots of the table
+.EQU $TILE                      #0x4A53      ; The next tile to draw, from 447 down
+.EQU $FRONT                     #0x4A54      ; Which set of tiles is shown
+.EQU $BORROWED                  #0x4A55
+.EQU $COLUMN_U                  #0x4A56      ; The column's place, from the left one
+.EQU $COLUMN_V                  #0x4A57
+.EQU $TILE_ROW_U                #0x4A58      ; 8 rows of dots down: -8 Uy and 8 Ux
+.EQU $TILE_ROW_V                #0x4A59
+; A camera position, as pcb.py has it
+.EQU $SEGMENT                   #0x4A60
+.EQU $UX                        #0x4A61      ; One dot across, 8.8 texels
+.EQU $UY                        #0x4A62
+.EQU $CORNER_U                  #0x4A63
+.EQU $CORNER_V                  #0x4A64
+.EQU $WAVE_HEIGHT               #0x4A65
+.EQU $PHASE                     #0x4A66
+.EQU $COPY                      #0x4A68      ; Quarters of the last picture still to copy
+.EQU $SAVED_COLOURS             #0x4A70      ; 16 words
+
+;;;;;;; When the scene changes, from demo_prepare_title
+
+:pcb_scene
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, $PCB_SCENE
+BRAN|== @pcb_load
+MOVI    al, $BORROWED
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @pcb_scene_done
+MOVI    r1, #0
+STOR    (a), r1
+BRSR    @pcb_blank
+MOVI    r1, $SAVE_0
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $TILES_0
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_memcpy
+MOVI    r1, $SAVE_1
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $TILES_1
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_memcpy
+MOVI    r1, $SAVE_MAP
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $PCB_MAP
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #1024
+BRSR    @lib_memcpy
+MOVI    r1, $SAVED_COLOURS
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $PCB_PALETTE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+BRAN    @pcb_scene_done
+:pcb_load
+MOVI    al, $BORROWED
+MOVI    r1, #1
+STOR    (a), r1
+MOVI    al, $STATE
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    al, $COPY
+STOR    (a), r1
+MOVI    al, $COLUMN
+STOR    (a), r1
+MOVI    al, $FRONT
+STOR    (a), r1
+BRSR    @pcb_blank
+MOVI    r1, $TILES_0
+MOVI    r2, $VIDEO_SEGMENT
+MOVI    r3, $SAVE_0
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_memcpy
+MOVI    r1, $TILES_1
+MOVI    r2, $VIDEO_SEGMENT
+MOVI    r3, $SAVE_1
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_memcpy
+MOVI    r1, $PCB_MAP
+MOVI    r2, $VIDEO_SEGMENT
+MOVI    r3, $SAVE_MAP
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #1024
+BRSR    @lib_memcpy
+MOVI    r1, $PCB_PALETTE
+MOVI    r2, $VIDEO_SEGMENT
+MOVI    r3, $SAVED_COLOURS
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    r1, @pcb_palette.l
+MOVI    r2, @pcb_palette.u
+MOVI    r3, $PCB_PALETTE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    r1, #0
+MOVI    r3, $TILES_0
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_fill
+MOVI    r1, #0
+MOVI    r3, $TILES_1
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #7168
+BRSR    @lib_fill
+; The map: the 448 tiles in order, 32 to a row
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PCB_MAP
+MOVI    r1, #0
+:pcb_map_cell
+STOR    (a), r1
+ADDI    al, #1
+ADDI    r1, #1
+CMPI    r1, #448
+BRAN|!= @pcb_map_cell
+:pcb_scene_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Turns the picture off and waits until video memory has opened
+:pcb_blank
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $CONFIG_BLANK
+STOR    (a), r1
+BRSR    @lib_wait_frame
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; The main loop's wait, from ray_next_frame: in this scene it draws until the frame is over
+
+:pcb_next_frame
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, $PCB_SCENE
+BRAN|!= @lib_wait_frame
+STOR -(s), lh
+STOR -(s), ll
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $ENTRY
+STOR    (a), r1
+:pcb_until_frame
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $STATE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @pcb_not_table
+BRSR    @pcb_column
+BRAN    @pcb_stepped
+:pcb_not_table
+CMPI    r1, #1
+BRAN|!= @pcb_drawn
+; Only where the last picture has been copied out: tiles from 112 * the quarters left
+MOVI    al, $COPY
+LOAD    r1, (a)
+SHFT[N] r1, LSL #4
+MOVR    r2, r1
+SHFT[N] r1, LSL #3
+SUBR    r1, r2                  ; r1 = 112 * the quarters left
+MOVI    al, $TILE
+LOAD    r2, (a)
+CMPR    r2, r1
+BRAN|CS @pcb_wait
+BRSR    @pcb_tile
+BRAN    @pcb_stepped
+:pcb_drawn
+MOVI    al, $COPY               ; The picture is drawn: hand it over when the last has gone
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @pcb_wait
+MOVI    r1, #4
+STOR    (a), r1
+MOVI    al, $STATE
+MOVI    r1, #0
+STOR    (a), r1
+BRAN    @pcb_stepped
+:pcb_wait
+WAIT                            ; For pcb_vblank to copy more of it
+:pcb_stepped
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $ENTRY
+LOAD    r2, (a)
+CMPR    r1, r2
+BRAN|== @pcb_until_frame
+MOVI    al, $LIB_SEEN_FRAME     ; The same count of missed frames as lib_wait_frame keeps
+LOAD    r2, (a)
+STOR    (a), r1
+SUBR    r1, r2
+SUBI    r1, #1
+MOVI    al, $LIB_DROPPED
+LOAD    r2, (a)
+ADDR    r2, r1
+STOR    (a), r2
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; One column of dots of the table: 8 rows of one place across
+
+:pcb_column
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $COLUMN
+LOAD    r7, (a)
+CMPI    r7, #0
+BRAN|!= @pcb_column_next
+; A new picture: the camera's position for this frame
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_START
+LOAD    r2, (a)
+SUBR    r1, r2
+SHFT[N] r1, LSR #2
+CMPI    r1, #224
+BRAN|CS @pcb_camera_known
+MOVI    r1, #224
+:pcb_camera_known
+SHFT[N] r1, LSL #3              ; 8 words a position
+MOVI    r2, @pcb_camera.u
+MOVI    r3, @pcb_camera.l
+ADDR    r1, r3
+MOVI    r3, $SEGMENT
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #8
+BRSR    @lib_memcpy
+MOVI    ah, $WRAM_SEGMENT
+MOVI    r7, #0
+MOVI    r1, #0
+MOVI    al, $COLUMN_U
+STOR    (a), r1
+MOVI    al, $COLUMN_V
+STOR    (a), r1
+MOVI    al, $UY
+LOAD    r1, (a)
+MOVI    r2, #0
+SUBR    r2, r1
+SHFT[N] r2, LSL #3
+MOVI    al, $TILE_ROW_U
+STOR    (a), r2
+MOVI    al, $UX
+LOAD    r1, (a)
+SHFT[N] r1, LSL #3
+MOVI    al, $TILE_ROW_V
+STOR    (a), r1
+:pcb_column_next
+; The wave: its height grows from the left edge, the flag's pole
+MOVR    r1, r7
+MOVI    al, $WAVE_HEIGHT
+LOAD    r2, (a)
+MULS
+SHFT[N] r2, LSR #7
+MOVR    r6, r2                  ; r6 = the height at this column
+MOVR    r1, r7
+ADDR    r1, r7
+ADDR    r1, r7
+MOVI    al, $PHASE
+LOAD    r2, (a)
+SUBR    r1, r2
+BRSR    @lib_sine
+MOVR    r2, r6
+MULS
+MOVI    ah, $WRAM_SEGMENT
+SHFT[N] r2, LSL #1
+MOVI    al, $COLUMN_V
+LOAD    r4, (a)
+ADDR    r4, r2                  ; r4 = v
+MOVI    al, $COLUMN_U
+LOAD    r3, (a)                 ; r3 = u
+; The column's first entry: (column / 4) * 32 + 30 - 2 * ((column / 2) & 1) + (column & 1)
+MOVR    r1, r7
+ANDI    r1, #0xFFFC
+SHFT[N] r1, LSL #3
+ADDI    r1, $OFFSETS
+ADDI    r1, #30
+MOVR    r2, r7
+ANDI    r2, #2
+SUBR    r1, r2
+MOVR    r2, r7
+ANDI    r2, #1
+ADDR    r1, r2
+MOVI    al, $UY                 ; One dot down is (-Uy, Ux)
+LOAD    r5, (a)
+MOVI    al, $UX
+LOAD    r6, (a)
+MOVR    al, r1
+MOVI    r1, #8
+STOR -(s), r7
+:pcb_column_row
+MOVR    r2, r4
+ANDI    r2, #0xFF00
+MOVR    r7, r3
+SHFT[N] r7, LSR #8
+ORRR    r2, r7                  ; (v << 8) | u
+STOR    (a), r2
+SUBR    r3, r5
+ADDR    r4, r6
+SUBI    al, #4                  ; The next row's entry
+SUBI    r1, #1
+BRAN|!= @pcb_column_row
+LOAD r7, (s)+
+MOVI    al, $UX
+LOAD    r1, (a)
+MOVI    al, $COLUMN_U
+LOAD    r2, (a)
+ADDR    r2, r1
+STOR    (a), r2
+MOVI    al, $UY
+LOAD    r1, (a)
+MOVI    al, $COLUMN_V
+LOAD    r2, (a)
+ADDR    r2, r1
+STOR    (a), r2
+ADDI    r7, #1
+ANDI    r7, #127
+MOVI    al, $COLUMN
+STOR    (a), r7
+CMPI    r7, #0
+BRAN|!= @pcb_column_done
+MOVI    al, $TILE
+MOVI    r1, #447
+STOR    (a), r1
+MOVI    al, $STATE
+MOVI    r1, #1
+STOR    (a), r1
+:pcb_column_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; One tile
+
+:pcb_tile
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TILE
+LOAD    r7, (a)
+MOVR    r6, r7
+SHFT[N] r6, LSR #5              ; r6 = its row of tiles
+MOVR    r1, r6
+MOVI    al, $TILE_ROW_U
+LOAD    r2, (a)
+MULS
+MOVR    r3, r2
+MOVI    al, $CORNER_U
+LOAD    r2, (a)
+ADDR    r3, r2
+MOVR    r1, r6
+MOVI    al, $TILE_ROW_V
+LOAD    r2, (a)
+MULS
+MOVI    al, $CORNER_V
+LOAD    r1, (a)
+ADDR    r1, r2
+ANDI    r1, #0xFF00
+SHFT[N] r3, LSR #8
+ORRR    r1, r3                  ; r1 = the corner of the row of tiles
+MOVR    r2, r7
+ANDI    r2, #31
+SHFT[N] r2, LSL #5
+ADDI    r2, $OFFSETS            ; r2 = the tile's table entries
+MOVI    al, $SEGMENT
+LOAD    r5, (a)
+ADDI    r7, #1
+SHFT[N] r7, LSL #4
+ADDI    r7, $DRAWING            ; r7 = the word after the tile
+BRSR    @pcb_draw_tile
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TILE
+LOAD    r1, (a)
+SUBI    r1, #1
+STOR    (a), r1
+CMPI    r1, #0xFFFF
+BRAN|!= @pcb_tile_done
+MOVI    al, $STATE
+MOVI    r1, #2
+STOR    (a), r1
+:pcb_tile_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; In vertical blanking. In: r2 = the brightness bits of the fade
+
+:pcb_vblank
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRONT
+LOAD    r3, (a)
+MOVI    r6, $TILES_1            ; r6 = the hidden set
+CMPI    r3, #0
+MOVI|!= r6, $TILES_0
+MOVI    al, $COPY
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @pcb_registers          ; Nothing to copy
+SUBI    r1, #1                  ; The quarter to copy: the bottom one first, as it was drawn
+STOR    (a), r1
+MOVR    r2, r1
+SHFT[N] r2, LSL #8              ; r2 = the words before this quarter, 1792 each
+SHFT[N] r2, LSL #3
+MOVR    r7, r2
+SHFT[N] r7, LSR #3
+SUBR    r2, r7
+CMPI    r1, #0
+BRAN|!= @pcb_copy
+MOVI    al, $FRONT              ; The last one: show the set, after this copy
+XORI    r3, #1
+STOR    (a), r3
+:pcb_copy
+MOVI    r1, $DRAWING
+ADDR    r1, r2
+MOVR    r3, r6
+ADDR    r3, r2
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, $QUARTER_WORDS
+BRSR    @lib_memcpy
+:pcb_registers
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRONT
+LOAD    r3, (a)
+MOVI    r4, $TILES_0
+CMPI    r3, #0
+MOVI|!= r4, $TILES_1
+MOVI    al, $LINE_NOW
+MOVI    r1, #2
+STOR    (a), r1
+LOAD r2, (s)+
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+MOVI    r1, $PCB_CONFIG
+ORRR    r1, r2
+STOR    ($PPU_CONFIG, a), r1
+MOVI    r1, #0                  ; All tiles 8 by 8, all maps one screen
+STOR    ($PPU_TILE_SIZE, a), r1
+STOR    ($PPU_BG1_SCROLL_X, a), r1
+STOR    ($PPU_BG4_SCROLL_X, a), r1
+STOR    ($PPU_BG4_SCROLL_Y, a), r1
+STOR    ($PPU_BG1_TILE_ADDR, a), r4
+MOVI    r1, $PCB_MAP
+STOR    ($PPU_BG1_TILEMAP_ADDR, a), r1
+MOVI    r1, #0x1002             ; 16 colours from 0x10
+STOR    ($PPU_BG1_PALETTE_CONFIG, a), r1
+MOVI    r1, #0xF000             ; The title
+STOR    ($PPU_BG4_TILEMAP_ADDR, a), r1
+MOVI    r1, #0xA000
+STOR    ($PPU_BG4_TILE_ADDR, a), r1
+MOVI    r1, #0xC002
+STOR    ($PPU_BG4_PALETTE_CONFIG, a), r1
+MOVI    r1, #0xFFFF
+STOR    ($PPU_BG1_SCROLL_Y, a), r1
+MOVI    r1, #2
+STOR    ($PPU_LINE_COMPARE, a), r1
+MOVI    r1, #0x0003
+STOR    ($PPU_INTERRUPT_CONTROL, a), r1
+MOVI    ah, @pcb_palette.u      ; Colour 0 is see-through, so the backdrop has to match it
+MOVI    al, @pcb_palette.l
+LOAD    r1, (a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $BACKDROP
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; The line interrupt, from demo_line_irq, which saved ah, al and r1
+;
+; Line y shows row (y + 1) / 2, so lines 1 and 2 have the same scroll, then 3 and 4, and so on: an
+; interrupt on every even line is enough, and pcb_vblank sets the first pair's
+
+:pcb_line_irq
+MOVI    al, $LINE_NOW
+LOAD    r1, (a)
+ADDI    r1, #2
+CMPI    r1, $SCREEN_HEIGHT
+MOVI|== r1, #2
+STOR    (a), r1
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_LINE_COMPARE
+STOR    (a), r1
+; This interrupt's line was 2 before the next one's: the scroll after it is -(line / 2) - 1
+SHFT[N] r1, LSR #1
+MOVI    al, $PPU_BG1_SCROLL_Y
+CMPI    r1, #1                  ; The last of the picture: the next is line 2 of the next
+MOVI|== r1, #112
+XORI    r1, #0xFFFF
+ADDI    r1, #1                  ; r1 = -(next / 2), which is -(line / 2) - 1
+STOR    (a), r1
+LOAD r1, (s)+
+LOAD al, (s)+
+LOAD ah, (s)+
+RETE

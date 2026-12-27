@@ -10,7 +10,9 @@
 # README.md says what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o quake.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
+EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
+# The board's textures go on the end of the cartridge
+POST_LINK=python3 -B pcb.py append $(NAME).bin
 include ../common/sircle.mk
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
@@ -59,6 +61,6 @@ swell:
 	rm swell.export
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
 .PHONY: all run play check bench clean

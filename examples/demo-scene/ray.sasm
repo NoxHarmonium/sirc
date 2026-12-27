@@ -182,7 +182,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
 CMPI    r1, #5
-BRAN|!= @lib_wait_frame
+BRAN|!= @pcb_next_frame         ; Which waits, unless it is the board's scene
 STOR -(s), lh
 STOR -(s), ll
 ; Always to the start of a new frame, even if one began during the frame's work: that work must run

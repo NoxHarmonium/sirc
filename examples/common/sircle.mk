@@ -3,6 +3,7 @@
 # An example's Makefile sets NAME (and EXTRA_OBJECTS, if it has more than one source file), includes
 # this, and gets NAME.bin: the program linked into the cartridge (region 2) together with the shared
 # start-up code in common/boot.sasm. The VM is then run with the options in SIRCLE_RUN_ARGS.
+# POST_LINK, if set, is a command to run on the cartridge once it is linked.
 
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
 # Word addresses of the system ROM (region 1, 0x20_0000) and the cartridge (region 2, 0x40_0000)
@@ -26,4 +27,5 @@ boot.o: ../common/boot.sasm
 
 $(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $(NAME).bin $(NAME).o $(EXTRA_OBJECTS) boot.o
+	$(POST_LINK)
 
