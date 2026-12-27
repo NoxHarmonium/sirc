@@ -24,7 +24,8 @@ impl App {
                 let sound = kind.label().to_lowercase();
                 if kind.is_drum() {
                     let bytes = i.pcm().len();
-                    let ms = bytes as f64 * 1000.0 / sirc_umf::drum::rate(*kind);
+                    let ms = bytes as f64 * 1000.0 * f64::from(i.div.max(1))
+                        / sirc_umf::drum::rate(*kind);
                     f.push(("Source", "built-in drum".into()));
                     f.push(("Sound", sound));
                     f.push(("Playback", "one-shot".into()));
@@ -126,7 +127,7 @@ impl App {
         if n < MAX_INSTRUMENTS {
             self.song
                 .instruments
-                .push(Instrument::wave(&format!("Instrument {n}"), WaveKind::Sine));
+                .push(Instrument::wave(WaveKind::Sine.label(), WaveKind::Sine));
             self.inst_sel = n;
             self.inst_field = 0;
             self.touch();
