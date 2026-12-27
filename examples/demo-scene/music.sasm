@@ -1,17 +1,28 @@
-; The song of the night scene: copies city.sasm's image into audio memory once, then starts it
-; each time the scene does. It plays once through, on the chip's own sequencers, with the rain on
-; voice 5 under it.
+; The songs of the sunrise and the night, and the sunrise's gulls. Copies swell.sasm's and
+; city.sasm's images and the gull's cry into audio memory once, then starts a song each time its
+; scene does. The songs play on the chip's own sequencers, with the sea or the rain on voice 5.
+; The gulls are on the effect channels.
 
 .EQU $AUDIO_SEGMENT             #0x0080
 .EQU $WRAM_SEGMENT              #0x0000
 .EQU $SND_INSTR_BASE            #0x0006
 .EQU $SND_MASTER_VOL            #0x0007
-.EQU $SONG_WINDOW               #0xC800      ; music.py's BASE, seen through the window
+.EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
+.EQU $CITY_WINDOW               #0xC800
+.EQU $GULL_WINDOW               #0xE000
+.EQU $GULL_WORDS                #3200
+.EQU $GULL_START                #0xC000      ; The same place, as a byte offset
+.EQU $GULL_BYTES                #6400        ; gull.py's $BYTES
 .EQU $LIB_INSTRUMENTS           #0x8000      ; What lib_sound_init set
 .EQU $LIB_VOLUME                #200
+.EQU $SWELL_VOLUME              #176         ; Room for the sea and the gulls
+.EQU $CITY_VOLUME               #224
 .EQU $SCENE                     #0x031B
 .EQU $SCENE_END                 #0x031C
+.EQU $SCENE_START               #0x0320
 .EQU $LIB_FRAMES                #0x0200
+.EQU $NEXT_GULL                 #0x4A12      ; Offset of the next entry in gull_calls
+.EQU $SUNRISE                   #3
 .EQU $NIGHT                     #4
 
 ;;;;;;; Set-up, while the screen is blank
@@ -19,26 +30,50 @@
 :music_init
 STOR -(s), lh
 STOR -(s), ll
+MOVI    ah, @swell_image.u
+MOVI    al, @swell_image.l
+LOAD    r5, (a)                 ; The image's length in words, then the words
+MOVI    r2, @swell_image.u
+MOVI    r1, @swell_image.l
+ADDI    r1, #1
+MOVI    r3, $SWELL_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+MOVI    ah, @city_image.u
+MOVI    al, @city_image.l
+LOAD    r5, (a)
 MOVI    r2, @city_image.u
 MOVI    r1, @city_image.l
-MOVI    ah, @city_image.u
-MOVR    al, r1
-LOAD    r5, (a)                 ; The image's length in words, then the words
 ADDI    r1, #1
-MOVI    r3, $SONG_WINDOW
+MOVI    r3, $CITY_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+MOVI    r2, @gull_data.u
+MOVI    r1, @gull_data.l
+MOVI    r3, $GULL_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+MOVI    r5, $GULL_WORDS
 BRSR    @lib_memcpy
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-;;;;;;; When the scene changes, after stress_scene has stopped every voice
+;;;;;;; When the scene changes, after stress_scene has stopped every voice and effect
 
 :music_scene
 MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NEXT_GULL
+MOVI    r1, #0
+STOR    (a), r1
 MOVI    al, $SCENE
-LOAD    r1, (a)
-CMPI    r1, $NIGHT
+LOAD    r2, (a)
+MOVI    ah, @swell_regs.u
+MOVI    al, @swell_regs.l
+CMPI    r2, $SUNRISE
+BRAN|== @music_start
+MOVI    ah, @city_regs.u
+MOVI    al, @city_regs.l
+CMPI    r2, $NIGHT
 BRAN|== @music_start
 MOVI    ah, $AUDIO_SEGMENT      ; The other scenes' sounds
 MOVI    al, $SND_INSTR_BASE
@@ -51,8 +86,6 @@ RETS
 :music_start                    ; (offset, value) pairs: the sequences' starts come last
 STOR -(s), lh
 STOR -(s), ll
-MOVI    ah, @city_regs.u
-MOVI    al, @city_regs.l
 LOAD    r3, (a)
 ADDI    al, #1
 MOVI    lh, $AUDIO_SEGMENT
@@ -68,31 +101,87 @@ LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-;;;;;;; Each frame of the night, in demo_update: the song fades with the picture
+;;;;;;; Each frame, in demo_update: a song fades with its picture, and the gulls call
 
 :music_frame
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
+MOVI    r2, $SWELL_VOLUME
+CMPI    r1, $SUNRISE
+BRAN|== @music_fade
+MOVI    r2, $CITY_VOLUME
 CMPI    r1, $NIGHT
 BRAN|!= @music_frame_done
+:music_fade
 MOVI    al, $SCENE_END
 LOAD    r1, (a)
 MOVI    al, $LIB_FRAMES
-LOAD    r2, (a)
-SUBR    r1, r2                  ; Frames left
-SHFT[N] r1, LSL #3
-MOVI    al, $SCENE_END
-LOAD    r2, (a)
-MOVI    al, $LIB_FRAMES
 LOAD    r3, (a)
-SUBR    r2, r3
-CMPI    r2, #28
-BRAN|CS @music_fading           ; Under 28 left: 8 a frame
-MOVI    r1, #224
-:music_fading
+SUBR    r1, r3                  ; Frames left
+SHFT[N] r1, LSL #3              ; 8 a frame, up to the song's volume
+CMPR    r2, r1
+MOVR|CS r1, r2
 MOVI    ah, $AUDIO_SEGMENT
 MOVI    al, $SND_MASTER_VOL
 STOR    (a), r1
+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, $SUNRISE
+BRAN|!= @music_frame_done
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_START
+LOAD    r2, (a)
+SUBR    r1, r2                  ; Frames since the scene began
+MOVI    al, $NEXT_GULL
+LOAD    r2, (a)
+MOVI    ah, @gull_calls.u
+MOVI    al, @gull_calls.l
+ADDR    al, r2
+LOAD    r3, (a)                 ; The frame it is due
+CMPR    r1, r3
+BRAN|CS @music_frame_done
+ADDI    al, #1
+LOAD    r3, (a)                 ; Step
+ADDI    al, #1
+LOAD    r4, (a)                 ; Volume and pan
+ADDI    al, #1
+LOAD    r5, (a)                 ; Effect channel
+ADDI    r2, #4
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NEXT_GULL
+STOR    (a), r2
+MOVI    ah, $AUDIO_SEGMENT
+MOVR    al, r5
+MOVI    r1, $GULL_START
+STOR    (#0, a), r1
+MOVI    r1, $GULL_BYTES
+STOR    (#1, a), r1
+MOVI    r1, #0
+STOR    (#2, a), r1
+STOR    (#3, a), r3
+STOR    (#4, a), r4
+MOVI    r1, #0x8000             ; Play
+STOR    (#5, a), r1
 :music_frame_done
 RETS
+
+;;;;;;; Data
+
+; Frame of the scene, step (16.16, under 1), volume and pan, effect channel. The last is never due
+:gull_calls
+.DQ #0x003C8029                 ; 60: at the cry's own pitch
+.DQ #0x60500070
+.DQ #0x005A89D1                 ; 90: a second, higher and further off
+.DQ #0x2EB00080
+.DQ #0x00F073B5                 ; 240
+.DQ #0x48D00070
+.DQ #0x01A48029                 ; 420
+.DQ #0x50300080
+.DQ #0x01C28668                 ; 450
+.DQ #0x34600070
+.DQ #0x7FFF0000
+.DQ #0x00000000
