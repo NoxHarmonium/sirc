@@ -1,7 +1,11 @@
 ; A to Z from THE_JACATRA.otf, scaled to 16x16 pixels. Each letter is four 8x8 tiles of 16 words
 ; (top left, top right, bottom left, bottom right). Colour 1 is the body and 2 the dark edge.
-; Made with hb-view and a throwaway script, not by the Makefile. Check the font's licence before
-; publishing this file.
+;
+; The font is THE JACATRA by Ryal Docallisme <docallisme@gmail.com>: donationware, free for
+; personal use. Commercial use needs the author's permission, so these letters are not covered by
+; the repository's licence.
+;
+; Made with hb-view and a throwaway script, not by the Makefile.
 
 :demo_font
 ; A
