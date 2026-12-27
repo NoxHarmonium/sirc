@@ -122,6 +122,18 @@ hint: did you mean `DMAR`, `DMAT` or `DMAW`?
 > .DW 5
 error: expected a number, label or constant, found `5`
 hint: immediate number values must be prefixed with `#`: `#5`
+> .STR "open
+error: This string has no closing quote
+> .STR "a\q"
+error: Unknown escape; use \n, \r, \t, \0, \\ or \"
+> .STR "café"
+error: A string can only hold printable ASCII characters and escapes
+> .DW "text"
+error: Only .DB and .STR take a string
+> .STR #1
+error: expected `"`, found `#1`
+> .DB ""
+error: An empty string places nothing
 > .ORG #2
 error: expected a number, found `#2`
 hint: `.ORG` takes a number without `#`

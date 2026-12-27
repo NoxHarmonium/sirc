@@ -6,6 +6,8 @@ use serde::Serialize;
 pub const DB_TOKEN: &str = ".DB";
 pub const DW_TOKEN: &str = ".DW";
 pub const DQ_TOKEN: &str = ".DQ";
+/// A string with one character to a word, followed by a word of zero.
+pub const STR_TOKEN: &str = ".STR";
 
 pub const EQU_TOKEN: &str = ".EQU";
 
@@ -24,6 +26,9 @@ pub enum DataType {
     Value(NumberToken),
     SymbolRef(RefToken),
     PlaceHolder(ConstantReference),
+    /// A string literal. With `.DB` its characters are packed two to a word, and with `.STR` (the
+    /// word size) they take a word each and a zero word follows.
+    Text(String),
 }
 
 #[derive(Debug, Clone, Serialize)]

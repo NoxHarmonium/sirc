@@ -315,6 +315,12 @@ fn test_common_mistakes() {
         "MOVIR r1, r2",
         "DMART a, l, #1",
         ".DW 5",
+        ".STR \"open",
+        ".STR \"a\\q\"",
+        ".STR \"café\"",
+        ".DW \"text\"",
+        ".STR #1",
+        ".DB \"\"",
         ".ORG #2",
         ".EQU X #1",
     ]

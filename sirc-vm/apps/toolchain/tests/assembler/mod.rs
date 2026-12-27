@@ -8,5 +8,6 @@ mod data_test;
 pub mod mov_test;
 mod numeric_test;
 mod relocation_test;
+mod string_test;
 pub mod support;
 pub mod test_variants_test;

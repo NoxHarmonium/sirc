@@ -2,7 +2,8 @@ use super::shared::{parse_constant_reference, parse_numeric_operand};
 use crate::types::numeric::NumericOperand;
 use nom::{
     branch::alt,
-    combinator::map,
+    character::complete::char,
+    combinator::{cut, map},
     error::{ErrorKind, FromExternalError},
 };
 use nom_supreme::error::ErrorTree;
@@ -11,7 +12,7 @@ use nom_supreme::ParserExt;
 
 use super::shared::{lexeme, parse_number, parse_placeholder, parse_symbol_reference, AsmResult};
 use crate::types::data::{
-    RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE, EQU_TOKEN,
+    RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE, EQU_TOKEN, STR_TOKEN,
 };
 use crate::types::shared::Token;
 use crate::types::{
@@ -49,13 +50,77 @@ fn parse_data_type(i: &str) -> AsmResult<DataType> {
     ))(i)
 }
 
+/// The character that a backslash followed by `code` stands for.
+const fn unescape(code: char) -> Option<char> {
+    match code {
+        'n' => Some('\n'),
+        'r' => Some('\r'),
+        't' => Some('\t'),
+        '0' => Some('\0'),
+        '\\' | '"' => Some(code),
+        _ => None,
+    }
+}
+
+fn string_error<'a, O>(input: &'a str, message: &str) -> AsmResult<'a, 'a, O> {
+    Err(nom::Err::Failure(ErrorTree::from_external_error(
+        input,
+        ErrorKind::Verify,
+        message,
+    )))
+}
+
+/// A string in double quotes, holding printable ASCII and escapes. It cannot span lines.
+fn parse_string(i: &str) -> AsmResult<String> {
+    let (body, _) = char('"')(i)?;
+    let mut text = String::new();
+    let mut characters = body.char_indices();
+    while let Some((position, character)) = characters.next() {
+        match character {
+            '"' => return Ok((&body[position + 1..], text)),
+            '\\' => match characters.next().and_then(|(_, code)| unescape(code)) {
+                Some(escaped) => text.push(escaped),
+                None => {
+                    return string_error(
+                        &body[position..],
+                        r#"Unknown escape; use \n, \r, \t, \0, \\ or \""#,
+                    )
+                }
+            },
+            '\n' | '\r' => break,
+            ' '..='~' => text.push(character),
+            _ => {
+                return string_error(
+                    &body[position..],
+                    "A string can only hold printable ASCII characters and escapes",
+                )
+            }
+        }
+    }
+    string_error(i, "This string has no closing quote")
+}
+
 fn parse_data_(i: &str) -> AsmResult<(u8, DataType)> {
-    let (i, tag) = lexeme(alt((tag(DB_TOKEN), tag(DW_TOKEN), tag(DQ_TOKEN))))(i)?;
-    let (i, value) = parse_data_type(i)?;
+    let (i, tag) = lexeme(alt((
+        tag(DB_TOKEN),
+        tag(DW_TOKEN),
+        tag(DQ_TOKEN),
+        tag(STR_TOKEN),
+    )))(i)?;
+    let text = |i| map(parse_string, DataType::Text)(i);
+    let (i, value) = match tag {
+        STR_TOKEN => cut(text)(i)?,
+        DB_TOKEN => alt((text, parse_data_type))(i)?,
+        _ if i.starts_with('"') => return string_error(i, "Only .DB and .STR take a string"),
+        _ => parse_data_type(i)?,
+    };
+    if tag == DB_TOKEN && matches!(&value, DataType::Text(text) if text.is_empty()) {
+        return string_error(i, "An empty string places nothing");
+    }
 
     let size = match tag {
         DB_TOKEN => Ok(DB_VALUE),
-        DW_TOKEN => Ok(DW_VALUE),
+        DW_TOKEN | STR_TOKEN => Ok(DW_VALUE),
         DQ_TOKEN => Ok(DQ_VALUE),
         _ => {
             let error_string = format!(

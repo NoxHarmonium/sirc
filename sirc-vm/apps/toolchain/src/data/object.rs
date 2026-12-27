@@ -21,6 +21,10 @@ const ADDRESS_SPACE_BYTES: u64 = 0x0100_0000 * 2;
 fn encode_data(data: &DataToken, placeholders: &Constants) -> Result<Vec<u8>, String> {
     let width = usize::from(data.size_bytes);
     let number = match &data.value {
+        DataType::Text(text) if data.size_bytes == DB_VALUE => return Ok(text.bytes().collect()),
+        DataType::Text(text) => {
+            return Ok(text.bytes().chain([0]).flat_map(|byte| [0, byte]).collect())
+        }
         DataType::Value(number) => number.clone(),
         DataType::PlaceHolder(reference) => {
             NumericOperand::Constant(reference.clone()).resolve(placeholders)?
@@ -222,13 +226,17 @@ pub fn try_build_object(
                     input_offset,
                     message,
                 };
-                let bytes = encode_data(&data, &placeholders).map_err(data_error)?;
+                let encoded = encode_data(&data, &placeholders).map_err(data_error)?;
+                let mut bytes = encoded.as_slice();
 
                 if data.size_bytes == DB_VALUE && half_word {
-                    // The second byte of a pair goes in the low half of the word just started.
-                    program.write(offset - 1, &bytes).map_err(data_error)?;
+                    // The next byte goes in the low half of the word just started.
+                    program.write(offset - 1, &bytes[..1]).map_err(data_error)?;
                     half_word = false;
-                    continue;
+                    bytes = &bytes[1..];
+                    if bytes.is_empty() {
+                        continue;
+                    }
                 }
 
                 offset = offset.next_multiple_of(2);
@@ -241,9 +249,11 @@ pub fn try_build_object(
                         data_size: Some(data.size_bytes),
                     });
                 }
-                program.write(offset, &bytes).map_err(data_error)?;
-                half_word = data.size_bytes == DB_VALUE;
-                offset += u32::from(data.size_bytes).next_multiple_of(2);
+                program.write(offset, bytes).map_err(data_error)?;
+                half_word = data.size_bytes == DB_VALUE && bytes.len() % 2 == 1;
+                let length = u32::try_from(bytes.len())
+                    .map_err(|_| data_error("This data is too long".into()))?;
+                offset += length.next_multiple_of(2);
             }
             Token::Equ(data) => {
                 let input_offset = match &data.value {
