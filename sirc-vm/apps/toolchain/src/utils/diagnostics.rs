@@ -1,12 +1,12 @@
 //! Turns a parser error tree into one short message.
 //!
 //! The tree lists every alternative that was tried. Only the branches that got furthest into the
-//! source say anything about what the programmer meant, so everything else is used just to find
-//! out which words the parser would have accepted at the start of the statement.
+//! source say anything about what the programmer meant.
 
 use crate::parsers::instruction::{
     ADDRESS_REGISTERS, CONDITION_CODES, MISSING_WHITESPACE, REGISTERS, SHIFT_TYPES,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::parsers::shared::parse_tokens;
 use nom_supreme::error::{BaseErrorKind, Expectation, GenericErrorTree, StackContext};
 use nom_supreme::final_parser::Location;
@@ -338,18 +338,18 @@ pub fn diagnose(source: &str, tree: &ParseErrorTree) -> Diagnostic {
     let statement = text_from(start);
     let word = first_word(statement);
     let rest = text_from(furthest);
-    // Every mnemonic and directive that the parser tried at the start of the statement
-    let mut known: Vec<&str> = leaves
+    // Every mnemonic, and every directive that the parser tried at the start of the statement
+    let directives = leaves
         .iter()
         .filter(|leaf| leaf.position == start)
         .filter_map(|leaf| match leaf.kind {
-            BaseErrorKind::Expected(Expectation::Tag(tag))
-                if tag.starts_with(|c: char| c.is_ascii_uppercase() || c == '.') =>
-            {
-                Some(*tag)
-            }
+            BaseErrorKind::Expected(Expectation::Tag(tag)) if tag.starts_with('.') => Some(*tag),
             _ => None,
-        })
+        });
+    let known: Vec<&str> = Mnemonic::ALL
+        .iter()
+        .map(|mnemonic| mnemonic.as_str())
+        .chain(directives)
         .collect();
 
     if external.as_deref() == Some(MISSING_WHITESPACE) && furthest.0 == start.0 {
@@ -364,7 +364,6 @@ pub fn diagnose(source: &str, tree: &ParseErrorTree) -> Diagnostic {
         }
         // After a suffix the mnemonic is complete, so only the space is missing
         if !matched.contains(['|', '[']) && rest.starts_with(|c: char| c.is_ascii_uppercase()) {
-            known.push(matched);
             let (message, hint) = unknown_word(word, &known);
             return diagnostic(start, message, hint);
         }

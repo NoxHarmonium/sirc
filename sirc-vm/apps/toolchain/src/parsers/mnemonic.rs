@@ -3,48 +3,84 @@
 //! These are not the CPU's opcodes: `ADDI` can assemble to more than one of them, and `SHFT` and
 //! `NOOP` have no opcode of their own.
 
-use std::fmt;
+use strum::{Display, IntoStaticStr, VariantArray};
 
-/// Defines the enum from one list, so that each variant is spelled once and `ALL` is complete.
-macro_rules! mnemonics {
-    ($($variant:ident = $spelling:literal),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Mnemonic {
-            $($variant),+
-        }
+/// Each variant is written in source as its name in upper case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "UPPERCASE")]
+pub enum Mnemonic {
+    Copi,
+    Copr,
 
-        impl Mnemonic {
-            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+    Dmar,
+    Dmaw,
+    Dmat,
+    Mulu,
+    Muls,
+    Divu,
+    Divs,
 
-            /// How the mnemonic is written in source.
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $spelling),+
-                }
-            }
-        }
-    };
+    Addi,
+    Adci,
+    Subi,
+    Sbci,
+    Andi,
+    Orri,
+    Xori,
+    Cmni,
+    Cnci,
+    Cmpi,
+    Cpci,
+    Tsai,
+    Tsoi,
+    Tsxi,
+    Shft,
+
+    Addr,
+    Adcr,
+    Subr,
+    Sbcr,
+    Andr,
+    Orrr,
+    Xorr,
+    Cmnr,
+    Cncr,
+    Cmpr,
+    Cpcr,
+    Tsar,
+    Tsor,
+    Tsxr,
+
+    Bran,
+    Brsr,
+
+    Rets,
+    Noop,
+
+    Ldea,
+    Ldel,
+    Ljmp,
+    Ljsr,
+
+    Movi,
+    Movr,
+
+    Load,
+    Stor,
+
+    Excp,
+    Wait,
+    Rete,
+    Rset,
+    Etfr,
+    Ettr,
 }
 
-mnemonics! {
-    Addi = "ADDI", Adci = "ADCI", Subi = "SUBI", Sbci = "SBCI", Andi = "ANDI", Orri = "ORRI",
-    Xori = "XORI", Cmni = "CMNI", Cnci = "CNCI", Cmpi = "CMPI", Cpci = "CPCI", Tsai = "TSAI",
-    Tsoi = "TSOI", Tsxi = "TSXI", Shft = "SHFT",
-    Addr = "ADDR", Adcr = "ADCR", Subr = "SUBR", Sbcr = "SBCR", Andr = "ANDR", Orrr = "ORRR",
-    Xorr = "XORR", Cmnr = "CMNR", Cncr = "CNCR", Cmpr = "CMPR", Cpcr = "CPCR", Tsar = "TSAR",
-    Tsor = "TSOR", Tsxr = "TSXR",
-    Bran = "BRAN", Brsr = "BRSR",
-    Copi = "COPI", Copr = "COPR",
-    Dmar = "DMAR", Dmaw = "DMAW", Dmat = "DMAT", Mulu = "MULU", Muls = "MULS", Divu = "DIVU",
-    Divs = "DIVS",
-    Excp = "EXCP", Wait = "WAIT", Rete = "RETE", Rset = "RSET", Etfr = "ETFR", Ettr = "ETTR",
-    Rets = "RETS", Noop = "NOOP",
-    Ldea = "LDEA", Ldel = "LDEL", Ljmp = "LJMP", Ljsr = "LJSR", Load = "LOAD", Stor = "STOR",
-    Movi = "MOVI", Movr = "MOVR",
-}
+impl Mnemonic {
+    pub const ALL: &'static [Self] = Self::VARIANTS;
 
-impl fmt::Display for Mnemonic {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+    /// How the mnemonic is written in source.
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }

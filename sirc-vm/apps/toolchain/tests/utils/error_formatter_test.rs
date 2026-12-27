@@ -312,6 +312,8 @@ fn test_common_mistakes() {
         "MOVI r1, 5 x",
         "BRAN|==LOOP",
         "ADDI[A]R1, #1",
+        "MOVIR r1, r2",
+        "DMART a, l, #1",
         ".DW 5",
         ".ORG #2",
         ".EQU X #1",
