@@ -390,7 +390,15 @@ impl App {
                 let n = self.default_name("wav");
                 self.open_prompt(PromptKind::ExportWav, n);
             }
-            A::ShowTab(tab) => self.tab = tab,
+            A::ShowTab(tab) => {
+                if tab == Tab::Instruments {
+                    let last = self.song.instruments.len().saturating_sub(1);
+                    self.inst_sel = usize::from(self.cur_inst).min(last);
+                    let fields = self.instrument_fields().len();
+                    self.inst_field = self.inst_field.min(fields.saturating_sub(1));
+                }
+                self.tab = tab;
+            }
             A::Help => self.dialog = Some(Dialog::Help { scroll: 0 }),
             A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
             A::PlayFromCursor => {

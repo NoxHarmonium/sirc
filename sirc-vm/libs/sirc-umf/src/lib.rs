@@ -6,6 +6,7 @@
 
 pub mod compile;
 pub mod core;
+pub mod drum;
 pub mod filter;
 pub mod i2s;
 pub mod kit;

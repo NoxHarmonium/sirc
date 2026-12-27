@@ -12,6 +12,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::drum;
 use crate::kit;
 use crate::wav;
 
@@ -149,17 +150,68 @@ pub enum WaveKind {
     Triangle,
     Pulse,
     Noise,
+    Organ,
+    Kick,
+    Snare,
+    Hat,
+    OpenHat,
+    Clap,
 }
 
 impl WaveKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::Sine,
         Self::Saw,
         Self::Square,
         Self::Triangle,
         Self::Pulse,
         Self::Noise,
+        Self::Organ,
+        Self::Kick,
+        Self::Snare,
+        Self::Hat,
+        Self::OpenHat,
+        Self::Clap,
     ];
+
+    /// The name shown to the user, and given to a new instrument of this kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sine => "Sine",
+            Self::Saw => "Saw",
+            Self::Square => "Square",
+            Self::Triangle => "Triangle",
+            Self::Pulse => "Pulse",
+            Self::Noise => "Noise",
+            Self::Organ => "Organ",
+            Self::Kick => "Kick",
+            Self::Snare => "Snare",
+            Self::Hat => "Hat",
+            Self::OpenHat => "Open hat",
+            Self::Clap => "Clap",
+        }
+    }
+
+    /// Attack, decay, sustain and release of a new instrument. A drum holds its full level and
+    /// lets the sample shape the hit.
+    #[must_use]
+    pub const fn default_adsr(self) -> [u8; 4] {
+        if self.is_drum() {
+            [0, 0, 255, 8]
+        } else {
+            [0, 4, 200, 8]
+        }
+    }
+
+    /// A one-shot hit of fixed length, not a looped cycle. See [`crate::drum`].
+    #[must_use]
+    pub const fn is_drum(self) -> bool {
+        matches!(
+            self,
+            Self::Kick | Self::Snare | Self::Hat | Self::OpenHat | Self::Clap
+        )
+    }
 
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -170,6 +222,12 @@ impl WaveKind {
             Self::Triangle => "triangle",
             Self::Pulse => "pulse",
             Self::Noise => "noise",
+            Self::Organ => "organ",
+            Self::Kick => "kick",
+            Self::Snare => "snare",
+            Self::Hat => "hat",
+            Self::OpenHat => "openhat",
+            Self::Clap => "clap",
         }
     }
 
@@ -193,7 +251,8 @@ impl WaveKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    /// A generated single-cycle waveform, always looped.
+    /// A generated sound: a single-cycle waveform, which always loops, or a drum, which plays once
+    /// and ignores `len` and `duty`.
     Wave {
         kind: WaveKind,
         len: u16,
@@ -236,11 +295,27 @@ impl Instrument {
                 amp: 100,
                 duty: 50,
             },
-            loop_en: true,
+            loop_en: !kind.is_drum(),
             loop_start: 0,
-            adsr: [0, 4, 200, 8],
+            adsr: kind.default_adsr(),
             div: 1,
         }
+    }
+
+    /// Change the kind of a generated sound. The envelope and name follow it unless they have
+    /// been changed from the old kind's. A sample is left alone.
+    pub fn set_wave(&mut self, to: WaveKind) {
+        let Source::Wave { kind, .. } = &mut self.source else {
+            return;
+        };
+        let from = std::mem::replace(kind, to);
+        if self.adsr == from.default_adsr() {
+            self.adsr = to.default_adsr();
+        }
+        if self.name == from.label() {
+            self.name = to.label().to_string();
+        }
+        self.loop_en = !to.is_drum();
     }
 
     /// The bytes written to audio memory.
@@ -266,6 +341,12 @@ impl Instrument {
                     WaveKind::Triangle => kit::triangle_from_zero(n, a),
                     WaveKind::Pulse => kit::pulse(n, f64::from(*duty) / 100.0, a),
                     WaveKind::Noise => kit::noise(n, 0x1234_5678, a),
+                    WaveKind::Organ => kit::organ(n, a),
+                    WaveKind::Kick
+                    | WaveKind::Snare
+                    | WaveKind::Hat
+                    | WaveKind::OpenHat
+                    | WaveKind::Clap => drum::render(*kind, a),
                 }
             }
             Source::Sample { data, .. } => data.clone(),
@@ -276,6 +357,10 @@ impl Instrument {
     #[must_use]
     pub fn cycle_bytes(&self) -> f64 {
         match &self.source {
+            // A drum sounds as rendered at C-4, like an imported sample at its default root.
+            Source::Wave { kind, .. } if kind.is_drum() => {
+                drum::rate(*kind) / kit::note_freq(39) / f64::from(self.div.max(1))
+            }
             Source::Wave { len, .. } => f64::from(*len) / f64::from(self.div.max(1)),
             Source::Sample { root, rate, .. } => {
                 rate / kit::note_freq(u32::from(*root)) / f64::from(self.div.max(1))
@@ -285,7 +370,10 @@ impl Instrument {
 
     #[must_use]
     pub fn loops(&self) -> bool {
-        matches!(self.source, Source::Wave { .. }) || self.loop_en
+        match &self.source {
+            Source::Wave { kind, .. } => !kind.is_drum(),
+            Source::Sample { .. } => self.loop_en,
+        }
     }
 
     /// Load an imported sample from `path` (relative paths resolve against `base`).
@@ -432,6 +520,9 @@ impl Default for Song {
                 Instrument::wave("Sine", WaveKind::Sine),
                 Instrument::wave("Saw", WaveKind::Saw),
                 Instrument::wave("Square", WaveKind::Square),
+                Instrument::wave("Kick", WaveKind::Kick),
+                Instrument::wave("Snare", WaveKind::Snare),
+                Instrument::wave("Hat", WaveKind::Hat),
             ],
             patterns: vec![vec![[Cell::default(); CHANNELS]; 32]],
             order: vec![0],
@@ -984,5 +1075,30 @@ mod tests {
     fn rejects_bad_files() {
         assert!(Song::from_text("nope", None).is_err());
         assert!(Song::from_text("ERENCE 1\nrows 2\n", None).is_err());
+    }
+
+    #[test]
+    fn a_drum_round_trips_and_plays_once() {
+        let song = Song {
+            instruments: vec![Instrument::wave("Clap", WaveKind::Clap)],
+            ..Song::default()
+        };
+        let (loaded, warnings) = Song::from_text(&song.to_text(), None).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.instruments, song.instruments);
+        assert!(!loaded.instruments[0].loops());
+    }
+
+    #[test]
+    fn envelope_and_name_follow_the_kind_unless_changed() {
+        let mut inst = Instrument::wave("Sine", WaveKind::Sine);
+        inst.set_wave(WaveKind::Kick);
+        assert_eq!(inst, Instrument::wave("Kick", WaveKind::Kick));
+        inst.set_wave(WaveKind::Sine);
+        assert_eq!(inst, Instrument::wave("Sine", WaveKind::Sine));
+        inst.name = "Lead".into();
+        inst.adsr = [1, 2, 3, 4];
+        inst.set_wave(WaveKind::Snare);
+        assert_eq!((inst.name.as_str(), inst.adsr), ("Lead", [1, 2, 3, 4]));
     }
 }

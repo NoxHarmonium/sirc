@@ -5,9 +5,7 @@ use std::fmt::Write as _;
 
 use crate::core::{mod_route, reg, Policy, Sircas};
 use crate::kit::{isa, spit_entries};
-use crate::song::{
-    Cell, NoteCell, Song, Source, CHANNELS, FINE_MAX, FINE_MIN, MAX_INSTRUMENTS, MAX_NOTE,
-};
+use crate::song::{Cell, NoteCell, Song, CHANNELS, FINE_MAX, FINE_MIN, MAX_INSTRUMENTS, MAX_NOTE};
 use crate::{CLKI_PER_FRAME, ENVELOPE_PERIOD, OUTPUT_RATE_HZ, RAM_WINDOW, RAM_WORDS};
 
 /// Frames rendered past the last row, so that a note on it is heard even with no tail. A note
@@ -218,6 +216,19 @@ fn has_events(song: &Song, c: usize) -> bool {
 /// # Errors
 /// Returns a message if the song does not fit the device or refers to missing instruments.
 pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
+    build(song, mute, false)
+}
+
+/// As [`compile`], but with the data of every instrument while it all fits, so that the preview
+/// does not have to reload the chip when a note first uses one.
+///
+/// # Errors
+/// As [`compile`].
+pub fn compile_with_all_instruments(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
+    build(song, mute, true).or_else(|_| compile(song, mute))
+}
+
+fn build(song: &Song, mute: [bool; CHANNELS], keep_all: bool) -> Result<Image, String> {
     if song.instruments.len() > MAX_INSTRUMENTS {
         return Err("too many instruments".into());
     }
@@ -247,8 +258,28 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
     mem.next = table_bytes;
     usage.instruments = table_bytes;
 
+    // The sequences are built first: they say which instruments have to be in memory. The others
+    // keep their (empty) table entries, so that the numbering does not change.
+    let mut programs: [Option<Vec<u16>>; CHANNELS] = Default::default();
+    let mut used = [keep_all; MAX_INSTRUMENTS];
+    for (c, program) in programs.iter_mut().enumerate() {
+        if !has_events(song, c) {
+            continue;
+        }
+        let words = compile_channel(song, c)?;
+        for &w in &words {
+            if w & 0xE000 == isa::inst(0) {
+                used[usize::from(w & 0xFF)] = true;
+            }
+        }
+        *program = Some(words);
+    }
+
     let mut tables: Vec<([u32; 12], usize)> = Vec::new();
     for (i, inst) in song.instruments.iter().enumerate() {
+        if !used[i] {
+            continue;
+        }
         let pcm = inst.pcm();
         if pcm.is_empty() {
             return Err(format!("instrument {i:02X} has no sample data"));
@@ -299,11 +330,10 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
 
     // Sequences.
     let mut seq_pc = [None; CHANNELS];
-    for c in 0..CHANNELS {
-        if !has_events(song, c) {
+    for (c, program) in programs.into_iter().enumerate() {
+        let Some(prog) = program else {
             continue;
-        }
-        let prog = compile_channel(song, c)?;
+        };
         let at = mem.put_words(&prog)?;
         usage.sequences[c] = prog.len() * 2;
         seq_pc[c] = Some(RAM_WINDOW + (at / 2) as u16);
@@ -582,19 +612,13 @@ pub fn describe_usage(u: &Usage) -> String {
 /// Helper for sample-source instruments: bytes used.
 #[must_use]
 pub fn sample_bytes(song: &Song) -> usize {
-    song.instruments
-        .iter()
-        .map(|i| match &i.source {
-            Source::Sample { data, .. } => data.len(),
-            Source::Wave { len, .. } => usize::from(*len),
-        })
-        .sum()
+    song.instruments.iter().map(|i| i.pcm().len()).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song::{Cell, Instrument, NoteCell, Position, WaveKind};
+    use crate::song::{Cell, Instrument, NoteCell, Position, Source, WaveKind};
 
     fn note(n: u8) -> Cell {
         Cell {
@@ -706,6 +730,10 @@ mod tests {
         let mut s = small_song();
         s.instruments.push(Instrument::wave("Saw", WaveKind::Saw));
         s.patterns[0][0][0] = note(10);
+        s.patterns[0][1][0] = Cell {
+            inst: Some(1),
+            ..note(10)
+        };
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert_eq!(img.usage.pitch_tables, 48);
     }
@@ -720,6 +748,10 @@ mod tests {
         second.name = "b".into();
         s.instruments.push(second);
         s.patterns[0][0][0] = note(10);
+        s.patterns[0][1][0] = Cell {
+            inst: Some(1),
+            ..note(10)
+        };
         assert!(compile(&s, [false; CHANNELS]).unwrap_err().contains("full"));
     }
 
@@ -882,5 +914,46 @@ mod tests {
         s.loop_to = Some(Position { entry: 0, row: 0 });
         let img = compile(&s, [false; CHANNELS]).unwrap();
         assert_eq!(done_mask(&s, &img), 0);
+    }
+
+    #[test]
+    fn only_used_instruments_take_sample_memory() {
+        let mut song = Song::default();
+        let empty = compile(&song, [false; CHANNELS]).unwrap();
+        assert_eq!(empty.usage.total(), song.instruments.len() * 16);
+        // The kick, by number: the ones before it keep their places.
+        song.patterns[0][0][0] = Cell {
+            note: NoteCell::On(39),
+            inst: Some(3),
+            fine: None,
+        };
+        let one = compile(&song, [false; CHANNELS]).unwrap();
+        assert_eq!(one.usage.samples, song.instruments[3].pcm().len());
+        assert_eq!(one.words[..24], [0; 24]);
+        let all = compile_with_all_instruments(&song, [false; CHANNELS]).unwrap();
+        assert!(all.usage.samples > one.usage.samples);
+    }
+
+    #[test]
+    fn a_drum_plays_once_and_again_when_retriggered() {
+        let mut song = Song {
+            instruments: vec![Instrument::wave("Hat", WaveKind::Hat)],
+            loop_to: None,
+            ..Song::default()
+        };
+        for row in [0, 16] {
+            song.patterns[0][row][0] = Cell {
+                note: NoteCell::On(39),
+                inst: Some(0),
+                fine: None,
+            };
+        }
+        let out = render(&song, &RenderOpts::default(), false).unwrap().frames;
+        let per_row = usize::from(song.speed) * usize::from(song.tick);
+        let loud = |from: usize, to: usize| out[from..to].iter().any(|f| f.0.unsigned_abs() > 100);
+        // A 50 ms hit, then silence until the next note, a row being 75 ms.
+        assert!(loud(0, per_row));
+        assert!(!loud(per_row, 15 * per_row));
+        assert!(loud(16 * per_row, 17 * per_row));
     }
 }

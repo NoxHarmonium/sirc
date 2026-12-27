@@ -215,9 +215,10 @@ fn deleting_an_instrument_renumbers_notes() {
     };
     a.tab = Tab::Instruments;
     a.inst_sel = 1;
+    let before = a.song.instruments.len();
     a.handle_key(key(KeyCode::Delete));
     type_keys(&mut a, "y");
-    assert_eq!(a.song.instruments.len(), 2);
+    assert_eq!(a.song.instruments.len(), before - 1);
     assert_eq!(a.song.patterns[0][0][0].inst, Some(1));
     assert_eq!(a.song.patterns[0][1][0].inst, None);
 }
@@ -1203,4 +1204,24 @@ fn a_missed_tick_does_not_hide_a_question_waiting_for_y() {
     type_keys(&mut a, "n");
     a.refresh();
     assert!(a.status.contains("missed a tick"), "{}", a.status);
+}
+
+#[test]
+fn a_drum_picked_on_the_instruments_tab_matches_the_built_in_one_and_enters_notes() {
+    let mut a = app();
+    a.handle_key(key(KeyCode::F(2)));
+    a.inst_field = 2;
+    // Sine is instrument 0: step it on to Kick.
+    let steps = WaveKind::ALL
+        .iter()
+        .position(|k| *k == WaveKind::Kick)
+        .unwrap();
+    for _ in 0..steps {
+        a.handle_key(key(KeyCode::Right));
+    }
+    assert_eq!(a.song.instruments[0], a.song.instruments[3].clone());
+    a.handle_key(key(KeyCode::PageDown));
+    a.handle_key(key(KeyCode::F(1)));
+    type_keys(&mut a, "z");
+    assert_eq!(a.song.patterns[0][0][0].inst, Some(1));
 }

@@ -21,9 +21,20 @@ impl App {
                 amp,
                 duty,
             } => {
-                f.push(("Source", "waveform".into()));
-                f.push(("Wave", kind.name().into()));
-                f.push(("Length", format!("{len} bytes")));
+                let sound = kind.label().to_lowercase();
+                if kind.is_drum() {
+                    let bytes = i.pcm().len();
+                    let ms = bytes as f64 * 1000.0 / sirc_umf::drum::rate(*kind);
+                    f.push(("Source", "built-in drum".into()));
+                    f.push(("Sound", sound));
+                    f.push(("Playback", "one-shot".into()));
+                    f.push(("Duration", format!("{ms:.0} ms at C-4")));
+                    f.push(("Memory", format!("{bytes} bytes if used")));
+                } else {
+                    f.push(("Source", "waveform".into()));
+                    f.push(("Wave", sound));
+                    f.push(("Length", format!("{len} bytes")));
+                }
                 f.push(("Amplitude", amp.to_string()));
                 if *kind == WaveKind::Pulse {
                     f.push(("Duty", format!("{duty} %")));
@@ -55,6 +66,8 @@ impl App {
 
     pub(super) fn instrument_key(&mut self, key: KeyEvent) -> Option<Effect> {
         let effect = instrument_action(key).and_then(|action| self.apply_instrument(action));
+        // The instrument on this screen is the one that notes are entered with.
+        self.cur_inst = self.inst_sel as u8;
         // The list of fields depends on the instrument, so the cursor may now be past its end.
         let fields = self.instrument_fields().len();
         self.inst_field = self.inst_field.min(fields.saturating_sub(1));
@@ -157,7 +170,7 @@ impl App {
             }
         }
         self.inst_sel = self.inst_sel.min(n - 2);
-        self.cur_inst = self.cur_inst.min((n - 2) as u8);
+        self.cur_inst = self.inst_sel as u8;
         self.touch();
         self.info("Instrument deleted; notes that used it now use the previous instrument");
         // The instrument now selected may have fewer fields.
@@ -186,9 +199,9 @@ impl App {
                     return Some(Effect::Browse(PromptKind::ImportSample));
                 }
             }
-            "Wave" => {
-                if let Source::Wave { kind, .. } = &mut inst.source {
-                    *kind = if dir > 0 { kind.next() } else { kind.prev() };
+            "Wave" | "Sound" => {
+                if let Source::Wave { kind, .. } = inst.source {
+                    inst.set_wave(if dir > 0 { kind.next() } else { kind.prev() });
                 }
             }
             "Length" => {

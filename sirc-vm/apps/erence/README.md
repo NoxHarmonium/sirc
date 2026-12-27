@@ -70,9 +70,14 @@ asking first if it holds any.
 
 ## Instruments
 
-F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
-file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
-one, `f` imports a WAV file and Delete or Backspace deletes, after asking. F3 holds the song settings: tick
+F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise, organ) or drum
+(kick, snare, hat, open hat, clap), or import a WAV file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
+one, `f` imports a WAV file and Delete or Backspace deletes, after asking. The instrument selected here is the one that
+notes are entered with on the pattern tab.
+
+Drums are synthesised one-shots: they play once, sound as designed at C-4 and last longer at lower notes. Only the
+instruments that a note uses take up audio memory when a song is rendered or exported, so a program cannot start the
+others itself. F3 holds the song settings: tick
 length, speed, master volume, the filter, and each channel's volume, pan, filter routing, portamento and modulation.
 
 Ctrl-N starts a new song, Ctrl-S saves, Ctrl-O opens, Ctrl-E exports assembly, Ctrl-W renders a WAV, Ctrl-Q quits. With

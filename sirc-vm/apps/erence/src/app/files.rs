@@ -375,6 +375,7 @@ impl App {
                 } else if self.song.instruments.len() < MAX_INSTRUMENTS {
                     self.song.instruments.push(inst);
                     self.inst_sel = self.song.instruments.len() - 1;
+                    self.cur_inst = self.inst_sel as u8;
                 } else {
                     self.fail("too many instruments");
                     return;
