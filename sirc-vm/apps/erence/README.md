@@ -70,8 +70,8 @@ asking first if it holds any.
 
 ## Instruments
 
-F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
-file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
+F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise, organ) or drum
+(kick, snare, hat, open hat, clap), or import a WAV file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
 one, `f` imports a WAV file and Delete or Backspace deletes, after asking. F3 holds the song settings: tick
 length, speed, master volume, the filter, and each channel's volume, pan, filter routing, portamento and modulation.
 

@@ -215,9 +215,10 @@ fn deleting_an_instrument_renumbers_notes() {
     };
     a.tab = Tab::Instruments;
     a.inst_sel = 1;
+    let before = a.song.instruments.len();
     a.handle_key(key(KeyCode::Delete));
     type_keys(&mut a, "y");
-    assert_eq!(a.song.instruments.len(), 2);
+    assert_eq!(a.song.instruments.len(), before - 1);
     assert_eq!(a.song.patterns[0][0][0].inst, Some(1));
     assert_eq!(a.song.patterns[0][1][0].inst, None);
 }

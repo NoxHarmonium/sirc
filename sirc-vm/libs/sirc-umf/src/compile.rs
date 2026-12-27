@@ -5,9 +5,7 @@ use std::fmt::Write as _;
 
 use crate::core::{mod_route, reg, Policy, Sircas};
 use crate::kit::{isa, spit_entries};
-use crate::song::{
-    Cell, NoteCell, Song, Source, CHANNELS, FINE_MAX, FINE_MIN, MAX_INSTRUMENTS, MAX_NOTE,
-};
+use crate::song::{Cell, NoteCell, Song, CHANNELS, FINE_MAX, FINE_MIN, MAX_INSTRUMENTS, MAX_NOTE};
 use crate::{CLKI_PER_FRAME, ENVELOPE_PERIOD, OUTPUT_RATE_HZ, RAM_WINDOW, RAM_WORDS};
 
 /// Frames rendered past the last row, so that a note on it is heard even with no tail. A note
@@ -582,19 +580,13 @@ pub fn describe_usage(u: &Usage) -> String {
 /// Helper for sample-source instruments: bytes used.
 #[must_use]
 pub fn sample_bytes(song: &Song) -> usize {
-    song.instruments
-        .iter()
-        .map(|i| match &i.source {
-            Source::Sample { data, .. } => data.len(),
-            Source::Wave { len, .. } => usize::from(*len),
-        })
-        .sum()
+    song.instruments.iter().map(|i| i.pcm().len()).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song::{Cell, Instrument, NoteCell, Position, WaveKind};
+    use crate::song::{Cell, Instrument, NoteCell, Position, Source, WaveKind};
 
     fn note(n: u8) -> Cell {
         Cell {

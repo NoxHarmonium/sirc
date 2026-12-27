@@ -23,7 +23,9 @@ impl App {
             } => {
                 f.push(("Source", "waveform".into()));
                 f.push(("Wave", kind.name().into()));
-                f.push(("Length", format!("{len} bytes")));
+                if !kind.is_drum() {
+                    f.push(("Length", format!("{len} bytes")));
+                }
                 f.push(("Amplitude", amp.to_string()));
                 if *kind == WaveKind::Pulse {
                     f.push(("Duty", format!("{duty} %")));

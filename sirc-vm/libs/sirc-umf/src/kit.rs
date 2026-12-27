@@ -258,3 +258,18 @@ pub fn noise(len: usize, seed: u32, amp: f64) -> Vec<i8> {
         })
         .collect()
 }
+
+/// One cycle of a drawbar-organ tone: the first, second, third and fourth harmonics.
+#[must_use]
+pub fn organ(len: usize, amp: f64) -> Vec<i8> {
+    let wave: Vec<f64> = (0..len)
+        .map(|i| {
+            let x = std::f64::consts::TAU * i as f64 / len as f64;
+            x.sin() + 0.6 * (2.0 * x).sin() + 0.4 * (3.0 * x).sin() + 0.3 * (4.0 * x).sin()
+        })
+        .collect();
+    let peak = wave.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    wave.iter()
+        .map(|v| (amp * v / peak.max(f64::EPSILON)).round() as i8)
+        .collect()
+}
