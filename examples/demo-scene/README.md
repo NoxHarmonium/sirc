@@ -46,7 +46,8 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 
 - Music outside the sunrise and the night. The sea and the rain use one voice (voice 5), which a song must leave free.
 - The sequencer interrupt.
-- More than 128 sprites in a frame, by rewriting the sprite table part way down.
+- Software exceptions, protected mode, and the processor's faults (the program only stops on one).
+- The filter's high-pass and band-pass outputs, and modulating pitch or volume.
 - PAL.
 - The serial ports and a second controller.
 
