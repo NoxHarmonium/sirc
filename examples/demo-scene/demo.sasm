@@ -311,6 +311,7 @@
 .EQU $TITLE_STRING              #0x0325
 .EQU $SPHERES                   #0x0326      ; Spheres in this scene: 128, or 64 with as many shadows
 .EQU $RAY_EXTRA_FRAMES          #1200
+.EQU $NIGHT_EXTRA_FRAMES        #2100        ; The song is 45 seconds, once through
 .EQU $SHADOW_DROP               #56          ; How far below the ball's centre the ground is
 .EQU $SHADOW_SPRITE             #0x3800      ; Sprite palette 7, whose colour 15 can be a shadow; layer S1,
                                               ; so it falls on the clouds as well as the ground
@@ -380,6 +381,7 @@ BRSR    @lib_fill
 BRSR    @lib_video_init         ; Picture off, vertical sync interrupt on
 BRSR    @lib_sound_init
 BRSR    @stress_init
+BRSR    @music_init
 BRSR    @ambient_init
 BRSR    @demo_init
 
@@ -788,6 +790,7 @@ BRSR    @demo_time_scene
 BRSR    @demo_prepare_title
 :demo_scene_run
 BRSR    @ambient_frame          ; The sea and the rain
+BRSR    @music_frame
 BRSR    @ray_numbers            ; The ray tracer's line numbers
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
@@ -827,6 +830,10 @@ STOR    (a), r1
 ADDI    r1, $SCENE_FRAMES
 MOVI    al, $SCENE
 LOAD    r2, (a)
+CMPI    r2, #4
+BRAN|!= @demo_time_not_night
+ADDI    r1, $NIGHT_EXTRA_FRAMES ; The song plays out
+:demo_time_not_night
 CMPI    r2, #5
 BRAN|!= @demo_time_usual
 ADDI    r1, $RAY_EXTRA_FRAMES   ; The ray tracer takes its time
@@ -1979,6 +1986,7 @@ MOVI    al, $TITLE_SHOWN
 MOVI    r1, #0xFFFF             ; demo_vblank must lay out the tilemap again
 STOR    (a), r1
 BRSR    @stress_scene           ; The ray tracer has the sound chip's worst case
+BRSR    @music_scene            ; The night has a song
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)

@@ -10,6 +10,7 @@ routines that could grow into the system ROM's.
 | --- | --- |
 | `make play` | Runs in a window with sound |
 | `make check` | A short run with no window; fails if the program faults |
+| `make song SONG=path.erence` | Puts an edited ERENCE song into the night scene |
 | `make bench` | Times the simulator on the ray tracer, in frames a second (a console draws 60.1) |
 
 The scenes change by themselves. **A** (the Z key) goes to the next one, **Start** (Enter) quits, and holding **B** (X) in
@@ -30,7 +31,7 @@ DMA copies in vertical blanking.
 | Swarm | 2 | 128 sprites in front of and behind a layer; **2-bit isometric tiles** (clouds) and a **2-bit status layer** (title) | none |
 | Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | none |
 | Sunrise | 3 (two orthogonal over one isometric) | Isometric **darken and lighten** bits; a line interrupt that scrolls single lines (the water); sprite shadows that darken only the ground; palette fades through 16 stages of dawn; a picture moved by copying tiles | Sea: filtered noise, its volume following the tide |
-| Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | Rain: steady filtered noise |
+| Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | A song from ERENCE on the chip's sequencers, over steady filtered noise for the rain |
 | Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag; the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
 | Ocean | 1 | **16 by 16 background tiles**; a map **two screens tall**; **8 by 8 sprites**; sprites **flipped both ways**; a line interrupt every eight lines for a depth gradient | none |
 
@@ -41,7 +42,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 
 ## Not covered yet
 
-- Music. The sea and the rain use one voice (voice 5), leaving five voices and both effect channels.
+- Music anywhere but the night scene. The sea and the rain use one voice (voice 5), which a song must leave free.
 - Effect channels playing audible sounds, the sequencer interrupt and portamento.
 - Raised ground on an offset second isometric layer (the towers only use the offset to hold one tower).
 - More than 128 sprites in a frame, by rewriting the sprite table part way down.
@@ -56,6 +57,8 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `sunrise.sasm`, `night.sasm`, `ray.sasm`, `ocean.sasm` | The other scenes, one each |
 | `sound.sasm` | The ray tracer's sound chip load |
 | `ambient.sasm` | The sea and rain noise |
+| `music.sasm`, `city.sasm`, `music.py` | The night's song: the player, its data, and what makes the data from an ERENCE export |
+| `ride.py` | Synthesises the song's ride cymbal |
 | `lib.sasm` | General routines: copying, set-up, controllers, sine, random numbers, faults |
 | `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |
 | `start.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
