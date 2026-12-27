@@ -1,11 +1,12 @@
 use super::invalid_operands;
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::{
     parsers::{
         data::override_ref_token_type_if_implied,
         instruction::{
-            parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+            parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
         },
     },
     types::object::RefType,
@@ -16,15 +17,15 @@ use device_cpu::{
     },
     registers::AddressRegisterName,
 };
+use nom::error::ErrorKind;
 use nom::error::FromExternalError;
-use nom::{branch::alt, error::ErrorKind};
 use nom_supreme::error::ErrorTree;
 
-fn tag_to_alias_instruction(tag: &str) -> Instruction {
-    match tag {
-        "BRAN" => Instruction::LoadEffectiveAddressFromIndirectImmediate,
-        "BRSR" => Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
-        _ => panic!("No tag mapping for instruction [{tag}]"),
+fn tag_to_alias_instruction(mnemonic: Mnemonic) -> Instruction {
+    match mnemonic {
+        Mnemonic::Bran => Instruction::LoadEffectiveAddressFromIndirectImmediate,
+        Mnemonic::Brsr => Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
+        _ => panic!("No instruction mapping for [{mnemonic}]"),
     }
 }
 
@@ -57,16 +58,16 @@ use super::super::shared::AsmResult;
 /// ```
 pub fn branching(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((parse_instruction_tag("BRAN"), parse_instruction_tag("BRSR")));
+    let mut instructions = parse_instruction(&[Mnemonic::Bran, Mnemonic::Brsr]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
     if status_register_update_source.is_some() {
         let error_string =
-            format!("The [{tag}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
+            format!("The [{mnemonic}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
         return Err(nom::Err::Failure(ErrorTree::from_external_error(
             i_after_instruction,
             ErrorKind::Fail,
@@ -76,7 +77,7 @@ pub fn branching(i: &str) -> AsmResult<InstructionToken> {
 
     let construct_branch_immediate_instruction = |value: u16| {
         InstructionData::Immediate(ImmediateInstructionData {
-            op_code: tag_to_alias_instruction(tag.as_str()),
+            op_code: tag_to_alias_instruction(mnemonic),
             register: AddressRegisterName::ProgramCounter.to_register_index(),
             value,
             condition_flag,
@@ -121,6 +122,6 @@ pub fn branching(i: &str) -> AsmResult<InstructionToken> {
             )),
         }
     } else {
-        invalid_operands(i_after_instruction, tag.as_str())
+        invalid_operands(i_after_instruction, mnemonic)
     }
 }

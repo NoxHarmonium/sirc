@@ -1,13 +1,14 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
 use super::reject_aliased_address_register_write;
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::{
     parsers::{
         data::override_ref_token_type_if_implied,
         instruction::{
-            parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+            parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
         },
     },
     types::object::RefType,
@@ -24,7 +25,7 @@ use nom_supreme::error::ErrorTree;
 pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("LDEA")(i)?;
+        parse_instruction(&[Mnemonic::Ldea])(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
@@ -39,9 +40,7 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
     }
 
     let construct_load_effective_address_instruction =
-        |value: u16,
-         dest_register: &AddressRegisterName,
-         address_register: &AddressRegisterName| {
+        |value: u16, dest_register: AddressRegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::LoadEffectiveAddressFromIndirectImmediate,
                 register: dest_register.to_register_index(),
@@ -52,9 +51,7 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
         };
 
     let construct_load_effective_address_pre_decrement_instruction =
-        |value: u16,
-         dest_register: &AddressRegisterName,
-         address_register: &AddressRegisterName| {
+        |value: u16, dest_register: AddressRegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::LoadEffectiveAddressFromIndirectImmediatePreDecrement,
                 register: dest_register.to_register_index(),
@@ -74,8 +71,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_instruction(
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -86,8 +83,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_instruction(
                             0x0, // Will be replaced by linker
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -102,8 +99,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_instruction(
                             0x0, // Will be replaced by linker
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -140,7 +137,7 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == address_register {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEA",
+                    Mnemonic::Ldea,
                     "pre-decrement source and destination address registers overlap",
                 )?;
             }
@@ -152,8 +149,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_pre_decrement_instruction(
                             offset.to_owned(),
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -164,8 +161,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_pre_decrement_instruction(
                             0x0, // Will be replaced by linker
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -180,8 +177,8 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_load_effective_address_pre_decrement_instruction(
                             0x0, // Will be replaced by linker
-                            dest_register,
-                            address_register,
+                            *dest_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -199,7 +196,7 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
             if dest_register == address_register {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LDEA",
+                    Mnemonic::Ldea,
                     "pre-decrement source and destination address registers overlap",
                 )?;
             }
@@ -223,7 +220,7 @@ pub fn ldea(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => invalid_operands(i_after_instruction, "LDEA"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Ldea),
     }
 }
 

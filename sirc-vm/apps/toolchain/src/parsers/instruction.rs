@@ -17,6 +17,7 @@ use device_cpu::coprocessors::processing_unit::definitions::{
 };
 use device_cpu::registers::{AddressRegisterName, RegisterName};
 
+use super::mnemonic::Mnemonic;
 use super::opcodes;
 use super::shared::{lexeme, parse_comma_sep, parse_number, parse_symbol_reference, AsmResult};
 use crate::types::data::RefToken;
@@ -360,39 +361,47 @@ pub const SHIFT_TYPES: [(&str, ShiftType); 7] = [
     ("RTR", ShiftType::RotateRight),
 ];
 
+/// Tries each of `items` in order, taking the first whose spelling matches.
+fn parse_first<'a, T: Copy, V>(
+    items: &[T],
+    spelled: impl Fn(T) -> (&'static str, V),
+    i: &'a str,
+) -> AsmResult<'a, 'a, V> {
+    let mut errors: Option<ErrorTree<&str>> = None;
+    for &item in items {
+        let (spelling, value) = spelled(item);
+        match tag::<_, _, ErrorTree<&str>>(spelling)(i) {
+            Ok((i, _)) => return Ok((i, value)),
+            Err(nom::Err::Error(error)) => {
+                errors = Some(match errors {
+                    Some(previous) => previous.or(error),
+                    None => error,
+                });
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(nom::Err::Error(
+        errors.expect("there should be at least one spelling"),
+    ))
+}
+
 /// Parses the first of the spellings that matches, and gives the value that it stands for.
 fn parse_spelled<T: Copy>(
     spellings: &'static [(&'static str, T)],
 ) -> impl FnMut(&str) -> AsmResult<T> {
-    move |i: &str| {
-        let mut errors: Option<ErrorTree<&str>> = None;
-        for &(spelling, value) in spellings {
-            match tag::<_, _, ErrorTree<&str>>(spelling)(i) {
-                Ok((i, _)) => return Ok((i, value)),
-                Err(nom::Err::Error(error)) => {
-                    errors = Some(match errors {
-                        Some(previous) => previous.or(error),
-                        None => error,
-                    });
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(nom::Err::Error(
-            errors.expect("there should be at least one spelling"),
-        ))
-    }
+    move |i: &str| parse_first(spellings, |entry| entry, i)
 }
 
 pub const MISSING_WHITESPACE: &str = "Expected whitespace between mnemonic and operands";
 
-pub fn parse_instruction_tag(
-    instruction_tag: &'static str,
-) -> impl FnMut(&str) -> AsmResult<(String, ConditionFlags, Option<StatusRegisterUpdateSource>)> + 'static
-{
+/// Parses one of `mnemonics`, with any status update source and condition code after it.
+pub fn parse_instruction(
+    mnemonics: &'static [Mnemonic],
+) -> impl FnMut(&str) -> AsmResult<(Mnemonic, ConditionFlags, Option<StatusRegisterUpdateSource>)>
+       + 'static {
     move |i: &str| {
-        let tag_parser = tag(instruction_tag);
-        let (i, tag) = tag_parser(i)?;
+        let (i, mnemonic) = parse_first(mnemonics, |mnemonic| (mnemonic.as_str(), mnemonic), i)?;
         let (i, status_register_update_source) = parse_status_register_update_source(i)?;
         let (i, condition_code_specified) = opt(char('|'))(i)?;
         let (i, condition_code) = if condition_code_specified.is_some() {
@@ -412,14 +421,7 @@ pub fn parse_instruction_tag(
         }
         let (i, _) = space0(i)?;
 
-        Ok((
-            i,
-            (
-                String::from(tag),
-                condition_code,
-                status_register_update_source,
-            ),
-        ))
+        Ok((i, (mnemonic, condition_code, status_register_update_source)))
     }
 }
 
@@ -452,64 +454,40 @@ pub fn parse_instruction_token_(i: &str) -> AsmResult<Token> {
     Ok((i, Token::Instruction(instruction_token)))
 }
 
-fn parse_address_register_(i: &str) -> AsmResult<AddressRegisterName> {
-    map(
-        alt((tag("a"), tag("s"), tag("p"), tag("l"))),
-        |tag| match tag {
-            "a" => AddressRegisterName::Address,
-            "p" => AddressRegisterName::ProgramCounter,
-            "s" => AddressRegisterName::StackPointer,
-            "l" => AddressRegisterName::LinkRegister,
-            _ => panic!("Tag mismatch between parser and handler ({tag})"),
-        },
-    )(i)
-}
+/// How each address register is written.
+pub const ADDRESS_REGISTERS: [(&str, AddressRegisterName); 4] = [
+    ("a", AddressRegisterName::Address),
+    ("s", AddressRegisterName::StackPointer),
+    ("p", AddressRegisterName::ProgramCounter),
+    ("l", AddressRegisterName::LinkRegister),
+];
+
+/// How each register is written.
+pub const REGISTERS: [(&str, RegisterName); 16] = [
+    ("r1", RegisterName::R1),
+    ("r2", RegisterName::R2),
+    ("r3", RegisterName::R3),
+    ("r4", RegisterName::R4),
+    ("r5", RegisterName::R5),
+    ("r6", RegisterName::R6),
+    ("r7", RegisterName::R7),
+    ("lh", RegisterName::Lh),
+    ("ll", RegisterName::Ll),
+    ("ah", RegisterName::Ah),
+    ("al", RegisterName::Al),
+    ("ph", RegisterName::Ph),
+    ("pl", RegisterName::Pl),
+    ("sh", RegisterName::Sh),
+    ("sl", RegisterName::Sl),
+    ("sr", RegisterName::Sr),
+];
 
 fn parse_address_register(i: &str) -> AsmResult<AddressRegisterName> {
-    lexeme(parse_address_register_)(i)
-}
-
-fn parse_register_(i: &str) -> AsmResult<&str> {
-    alt((
-        tag("r1"),
-        tag("r2"),
-        tag("r3"),
-        tag("r4"),
-        tag("r5"),
-        tag("r6"),
-        tag("r7"),
-        tag("lh"),
-        tag("ll"),
-        tag("ah"),
-        tag("al"),
-        tag("ph"),
-        tag("pl"),
-        tag("sh"),
-        tag("sl"),
-        tag("sr"),
-    ))(i)
+    lexeme(parse_spelled(&ADDRESS_REGISTERS))(i)
 }
 
 fn parse_register(i: &str) -> AsmResult<RegisterName> {
-    map(lexeme(parse_register_), |tag| match tag {
-        "r1" => RegisterName::R1,
-        "r2" => RegisterName::R2,
-        "r3" => RegisterName::R3,
-        "r4" => RegisterName::R4,
-        "r5" => RegisterName::R5,
-        "r6" => RegisterName::R6,
-        "r7" => RegisterName::R7,
-        "lh" => RegisterName::Lh,
-        "ll" => RegisterName::Ll,
-        "ah" => RegisterName::Ah,
-        "al" => RegisterName::Al,
-        "ph" => RegisterName::Ph,
-        "pl" => RegisterName::Pl,
-        "sh" => RegisterName::Sh,
-        "sl" => RegisterName::Sl,
-        "sr" => RegisterName::Sr,
-        _ => panic!("Tag mismatch between parser and handler ({tag})"),
-    })(i)
+    lexeme(parse_spelled(&REGISTERS))(i)
 }
 
 pub fn parse_instruction_token(i: &str) -> AsmResult<Token> {

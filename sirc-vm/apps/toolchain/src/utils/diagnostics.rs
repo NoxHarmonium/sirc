@@ -4,7 +4,9 @@
 //! source say anything about what the programmer meant, so everything else is used just to find
 //! out which words the parser would have accepted at the start of the statement.
 
-use crate::parsers::instruction::{CONDITION_CODES, MISSING_WHITESPACE, SHIFT_TYPES};
+use crate::parsers::instruction::{
+    ADDRESS_REGISTERS, CONDITION_CODES, MISSING_WHITESPACE, REGISTERS, SHIFT_TYPES,
+};
 use crate::parsers::shared::parse_tokens;
 use nom_supreme::error::{BaseErrorKind, Expectation, GenericErrorTree, StackContext};
 use nom_supreme::final_parser::Location;
@@ -18,11 +20,11 @@ const MAX_SUGGESTIONS: usize = 4;
 /// Words further than this from a mnemonic are not offered as a suggestion.
 const MAX_WORD_DISTANCE: usize = 2;
 
-/// Words that are never suggested as label names.
-const REGISTER_NAMES: [&str; 20] = [
-    "r1", "r2", "r3", "r4", "r5", "r6", "r7", "lh", "ll", "ah", "al", "ph", "pl", "sh", "sl", "sr",
-    "a", "s", "p", "l",
-];
+/// Whether `word` names a register, which is never suggested as a label name.
+fn is_register(word: &str) -> bool {
+    REGISTERS.iter().any(|(name, _)| *name == word)
+        || ADDRESS_REGISTERS.iter().any(|(name, _)| *name == word)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -233,7 +235,7 @@ fn operand_hint(statement: &str) -> Option<String> {
             }
         }
         if argument.is_empty()
-            && !REGISTER_NAMES.contains(&word)
+            && !is_register(word)
             && word.starts_with(|c: char| c.is_ascii_alphabetic())
             && is_fixed_by(index, &format!("@{word}"))
         {

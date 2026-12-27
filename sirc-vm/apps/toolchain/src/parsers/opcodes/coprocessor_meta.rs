@@ -2,15 +2,15 @@ use super::super::shared::AsmResult;
 use super::invalid_operands;
 use super::numeric_field;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::NumericField;
 use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData,
 };
 use device_cpu::registers::AddressRegisterName;
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
@@ -45,7 +45,7 @@ fn reject_symbol_operand<'a>(input: &'a str, tag: &str) -> AsmResult<'a, 'a, Ins
 fn reject_dma_address_register<'a>(
     input: &'a str,
     tag: &str,
-    address_register: &AddressRegisterName,
+    address_register: AddressRegisterName,
 ) -> AsmResult<'a, 'a, InstructionToken> {
     let error_string = format!(
         "The [{tag}] meta instruction only supports address registers a, l, or s; got {address_register:?}"
@@ -66,7 +66,7 @@ fn reject_dmat_register_pair(input: &str) -> AsmResult<'_, '_, InstructionToken>
 }
 
 fn dma_address_register_operand(
-    address_register: &AddressRegisterName,
+    address_register: AddressRegisterName,
 ) -> Result<u16, AddressRegisterName> {
     match address_register {
         AddressRegisterName::Address => Ok(0b00 << 6),
@@ -78,21 +78,21 @@ fn dma_address_register_operand(
 
 pub fn coprocessor_meta(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((
-        parse_instruction_tag("DMAR"),
-        parse_instruction_tag("DMAW"),
-        parse_instruction_tag("DMAT"),
-        parse_instruction_tag("MULU"),
-        parse_instruction_tag("MULS"),
-        parse_instruction_tag("DIVU"),
-        parse_instruction_tag("DIVS"),
-    ));
+    let mut instructions = parse_instruction(&[
+        Mnemonic::Dmar,
+        Mnemonic::Dmaw,
+        Mnemonic::Dmat,
+        Mnemonic::Mulu,
+        Mnemonic::Muls,
+        Mnemonic::Divu,
+        Mnemonic::Divs,
+    ]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     if status_register_update_source.is_some() {
-        return reject_status_update(i, tag.as_str());
+        return reject_status_update(i, mnemonic.as_str());
     }
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
@@ -109,31 +109,31 @@ pub fn coprocessor_meta(i: &str) -> AsmResult<InstructionToken> {
         ..Default::default()
     };
 
-    match (tag.as_str(), operands.as_slice()) {
+    match (mnemonic, operands.as_slice()) {
         (
-            "DMAR" | "DMAW",
+            Mnemonic::Dmar | Mnemonic::Dmaw,
             [
                 AddressingMode::DirectAddressRegister(address_register),
                 AddressingMode::Immediate(immediate_type),
             ],
         ) => {
-          let Ok(address_operand) = dma_address_register_operand(address_register) else {
+          let Ok(address_operand) = dma_address_register_operand(*address_register) else {
                 return reject_dma_address_register(
                     i_after_instruction,
-                    tag.as_str(),
-                    address_register,
+                    mnemonic.as_str(),
+                    *address_register,
                 );
             };
             let (count_operand, numeric_placeholders) = numeric_field(i_after_instruction, immediate_type, NumericField::DmaRegisterCount)?;
 
-            let operation = if tag == "DMAR" { 0x8 } else { 0x9 };
+            let operation = if mnemonic == Mnemonic::Dmar { 0x8 } else { 0x9 };
             let mut instruction = construct_instruction(command(DMA_COPROCESSOR_ID, operation, address_operand | count_operand));
             instruction.numeric_placeholders = numeric_placeholders;
             Ok((i, instruction))
         }
-        ("DMAR" | "DMAW", [AddressingMode::Immediate(_)]) => {
+        (Mnemonic::Dmar | Mnemonic::Dmaw, [AddressingMode::Immediate(_)]) => {
             let error_string = format!(
-                "The [{tag}] meta instruction requires an explicit address register operand (a, l, or s)"
+                "The [{mnemonic}] meta instruction requires an explicit address register operand (a, l, or s)"
             );
             Err(nom::Err::Failure(ErrorTree::from_external_error(
                 i_after_instruction,
@@ -142,7 +142,7 @@ pub fn coprocessor_meta(i: &str) -> AsmResult<InstructionToken> {
             )))
         }
         (
-            "DMAT",
+            Mnemonic::Dmat,
             [
                 AddressingMode::DirectAddressRegister(source_register),
                 AddressingMode::DirectAddressRegister(dest_register),
@@ -160,37 +160,37 @@ pub fn coprocessor_meta(i: &str) -> AsmResult<InstructionToken> {
             instruction.numeric_placeholders = numeric_placeholders;
             Ok((i, instruction))
         }
-        ("DMAT", [AddressingMode::DirectAddressRegister(_), AddressingMode::DirectAddressRegister(_), _]) => {
-            reject_symbol_operand(i_after_instruction, tag.as_str())
+        (Mnemonic::Dmat, [AddressingMode::DirectAddressRegister(_), AddressingMode::DirectAddressRegister(_), _]) => {
+            reject_symbol_operand(i_after_instruction, mnemonic.as_str())
         }
-        ("DMAT", [AddressingMode::Immediate(_)]) => {
+        (Mnemonic::Dmat, [AddressingMode::Immediate(_)]) => {
             Err(nom::Err::Failure(ErrorTree::from_external_error(
                 i_after_instruction,
                 ErrorKind::Fail,
                 "The [DMAT] meta instruction requires explicit source and destination address registers: DMAT a, l, #n",
             )))
         }
-        ("MULU", []) => Ok((
+        (Mnemonic::Mulu, []) => Ok((
             i,
             construct_instruction(command(MATHS_COPROCESSOR_ID, 0x0, 0x0)),
         )),
-        ("MULS", []) => Ok((
+        (Mnemonic::Muls, []) => Ok((
             i,
             construct_instruction(command(MATHS_COPROCESSOR_ID, 0x1, 0x0)),
         )),
-        ("DIVU", []) => Ok((
+        (Mnemonic::Divu, []) => Ok((
             i,
             construct_instruction(command(MATHS_COPROCESSOR_ID, 0x2, 0x0)),
         )),
-        ("DIVS", []) => Ok((
+        (Mnemonic::Divs, []) => Ok((
             i,
             construct_instruction(command(MATHS_COPROCESSOR_ID, 0x3, 0x0)),
         )),
         (_, [AddressingMode::Immediate(immediate_type)])
             if !matches!(immediate_type, ImmediateType::Value(_)) =>
         {
-            reject_symbol_operand(i_after_instruction, tag.as_str())
+            reject_symbol_operand(i_after_instruction, mnemonic.as_str())
         }
-        _ => invalid_operands(i_after_instruction, tag.as_str()),
+        _ => invalid_operands(i_after_instruction, mnemonic),
     }
 }

@@ -1,12 +1,12 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
-use crate::parsers::instruction::{parse_instruction_operands0, parse_instruction_tag};
+use crate::parsers::instruction::{parse_instruction, parse_instruction_operands0};
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData,
 };
 use device_cpu::registers::AddressRegisterName;
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
@@ -34,13 +34,13 @@ use nom_supreme::error::ErrorTree;
 /// ```
 pub fn meta(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((parse_instruction_tag("RETS"), parse_instruction_tag("NOOP")));
+    let mut instructions = parse_instruction(&[Mnemonic::Rets, Mnemonic::Noop]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
     if status_register_update_source.is_some() {
         let error_string =
-            format!("The [{tag}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
+            format!("The [{mnemonic}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
         return Err(nom::Err::Failure(ErrorTree::from_external_error(
             i,
             ErrorKind::Fail,
@@ -49,12 +49,12 @@ pub fn meta(i: &str) -> AsmResult<InstructionToken> {
     }
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
-    match (tag.as_str(), operands.as_slice()) {
+    match (mnemonic, operands.as_slice()) {
         // Returning from a subroutine is just loading the link register into the PC again
         // TODO: Double check that RETS instruction doesn't have security flaw
         // category=Hardware
         // Double check this doesn't provide a way for code running in non system mode to change the program segment (ph)
-        ("RETS", []) => Ok((
+        (Mnemonic::Rets, []) => Ok((
             i,
             InstructionToken {
                 input_length,
@@ -70,7 +70,7 @@ pub fn meta(i: &str) -> AsmResult<InstructionToken> {
         )),
         // Pseudo instruction - add zero to register 1 which does nothing
         // I guess any instruction with condition flag set to "NEVER" would also work
-        ("NOOP", []) => Ok((
+        (Mnemonic::Noop, []) => Ok((
             i,
             InstructionToken {
                 input_length,
@@ -85,6 +85,6 @@ pub fn meta(i: &str) -> AsmResult<InstructionToken> {
             },
         )),
 
-        (tag, _) => invalid_operands(i_after_instruction, tag),
+        _ => invalid_operands(i_after_instruction, mnemonic),
     }
 }

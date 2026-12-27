@@ -3,6 +3,7 @@ use nom_supreme::{
     error::ErrorTree,
     final_parser::{final_parser, Location},
 };
+use toolchain::parsers::mnemonic::Mnemonic;
 use toolchain::parsers::shared::parse_tokens;
 use toolchain::types::shared::Token;
 use toolchain::utils::error_formatter::format_line_with_error;
@@ -338,28 +339,11 @@ fn test_errors_at_the_end_of_the_file_are_located() {
     assert_snapshot!(report);
 }
 
-/// Every instruction mnemonic that the parser knows.
-fn mnemonics() -> Vec<&'static str> {
-    // The parser reports every mnemonic it tries, so no second list of them is needed here
-    let result =
-        final_parser::<&str, Vec<Token>, ErrorTree<&str>, ErrorTree<Location>>(parse_tokens)("?\n");
-    let tree = result.expect_err("? is not a statement").to_string();
-    let tree: &'static str = Box::leak(tree.into_boxed_str());
-    let mnemonics: Vec<&str> = tree
-        .split("expected \"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .filter(|tag| tag.len() > 1 && tag.chars().all(|c| c.is_ascii_uppercase()))
-        .collect();
-    assert!(mnemonics.len() > 40, "{mnemonics:?}");
-    mnemonics
-}
-
 #[test]
 fn test_every_operand_example_assembles() {
     use toolchain::parsers::opcodes::operand_examples;
 
-    for mnemonic in mnemonics() {
+    for &mnemonic in Mnemonic::ALL {
         let examples = operand_examples(mnemonic);
         // No examples means that the instruction takes no operands
         let lines = if examples.is_empty() {
@@ -443,7 +427,7 @@ fn test_every_supported_operand_form_has_an_example() {
         "LSL #1",
     ];
     let mut missing = Vec::new();
-    for mnemonic in mnemonics() {
+    for &mnemonic in Mnemonic::ALL {
         let listed: BTreeSet<Vec<String>> = operand_examples(mnemonic)
             .iter()
             .map(|example| split(example).into_iter().map(kind).collect())

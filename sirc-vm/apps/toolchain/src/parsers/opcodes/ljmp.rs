@@ -2,8 +2,9 @@ use super::super::shared::AsmResult;
 use super::invalid_operands;
 use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::types::object::RefType;
@@ -48,7 +49,7 @@ use nom_supreme::error::ErrorTree;
 pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("LJMP")(i)?;
+        parse_instruction(&[Mnemonic::Ljmp])(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
@@ -62,7 +63,7 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
         )));
     }
 
-    let construct_immediate_instruction = |offset: u16, source_register: &AddressRegisterName| {
+    let construct_immediate_instruction = |offset: u16, source_register: AddressRegisterName| {
         InstructionData::Immediate(ImmediateInstructionData {
             op_code: Instruction::LoadEffectiveAddressFromIndirectImmediate,
             register: AddressRegisterName::ProgramCounter.to_register_index(),
@@ -78,7 +79,7 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
             i,
             InstructionToken {
                 input_length,
-                instruction: construct_immediate_instruction(0, source_register),
+                instruction: construct_immediate_instruction(0, *source_register),
                 ..Default::default()
             },
         )),
@@ -91,7 +92,7 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_immediate_instruction(
                             offset.to_owned(),
-                            source_register,
+                            *source_register,
                         ),
                         ..Default::default()
                     },
@@ -100,7 +101,7 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
                     i,
                     InstructionToken {
                         input_length,
-                        instruction: construct_immediate_instruction(0x0, source_register),
+                        instruction: construct_immediate_instruction(0x0, *source_register),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
                             RefType::LowerWord,
@@ -112,7 +113,7 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
                     i,
                     InstructionToken {
                         input_length,
-                        instruction: construct_immediate_instruction(0x0, source_register),
+                        instruction: construct_immediate_instruction(0x0, *source_register),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
                             NumericField::Immediate16,
@@ -144,6 +145,6 @@ pub fn ljmp(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => invalid_operands(i_after_instruction, "LJMP"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Ljmp),
     }
 }

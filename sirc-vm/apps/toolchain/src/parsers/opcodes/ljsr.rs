@@ -3,8 +3,9 @@ use super::invalid_operands;
 use super::reject_aliased_address_register_write;
 use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+    parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::types::object::RefType;
@@ -48,7 +49,7 @@ use nom_supreme::error::ErrorTree;
 pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("LJSR")(i)?;
+        parse_instruction(&[Mnemonic::Ljsr])(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
@@ -62,7 +63,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
         )));
     }
 
-    let construct_immediate_instruction = |offset: u16, address_register: &AddressRegisterName| {
+    let construct_immediate_instruction = |offset: u16, address_register: AddressRegisterName| {
         InstructionData::Immediate(ImmediateInstructionData {
             op_code: Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediate,
             register: AddressRegisterName::ProgramCounter.to_register_index(),
@@ -73,7 +74,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
     };
 
     let construct_post_increment_immediate_instruction =
-        |offset: u16, address_register: &AddressRegisterName| {
+        |offset: u16, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement,
                 register: AddressRegisterName::ProgramCounter.to_register_index(),
@@ -89,7 +90,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
             i,
             InstructionToken {
                 input_length,
-                instruction: construct_immediate_instruction(0, source_register),
+                instruction: construct_immediate_instruction(0, *source_register),
                 ..Default::default()
             },
         )),
@@ -102,7 +103,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_immediate_instruction(
                             offset.to_owned(),
-                            source_register,
+                            *source_register,
                         ),
                         ..Default::default()
                     },
@@ -111,7 +112,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                     i,
                     InstructionToken {
                         input_length,
-                        instruction: construct_immediate_instruction(0x0, source_register),
+                        instruction: construct_immediate_instruction(0x0, *source_register),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
                             RefType::LowerWord,
@@ -123,7 +124,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                     i,
                     InstructionToken {
                         input_length,
-                        instruction: construct_immediate_instruction(0x0, source_register),
+                        instruction: construct_immediate_instruction(0x0, *source_register),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
                             NumericField::Immediate16,
@@ -159,14 +160,14 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
             if address_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LJSR",
+                    Mnemonic::Ljsr,
                     "post-increment source address register overlaps the implicit link-register write",
                 )?;
             }
             if address_register == &AddressRegisterName::ProgramCounter {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LJSR",
+                    Mnemonic::Ljsr,
                     "post-increment source address register overlaps the implied program-counter destination",
                 )?;
             }
@@ -178,7 +179,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_post_increment_immediate_instruction(
                             offset.to_owned(),
-                            address_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -189,7 +190,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_post_increment_immediate_instruction(
                             0x0,
-                            address_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -204,7 +205,7 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_post_increment_immediate_instruction(
                             0x0,
-                            address_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -222,14 +223,14 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
             if address_register == &AddressRegisterName::LinkRegister {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LJSR",
+                    Mnemonic::Ljsr,
                     "post-increment source address register overlaps the implicit link-register write",
                 )?;
             }
             if address_register == &AddressRegisterName::ProgramCounter {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "LJSR",
+                    Mnemonic::Ljsr,
                     "post-increment source address register overlaps the implied program-counter destination",
                 )?;
             }
@@ -254,6 +255,6 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => invalid_operands(i_after_instruction, "LJSR"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Ljsr),
     }
 }

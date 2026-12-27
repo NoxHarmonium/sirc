@@ -1,16 +1,14 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
 use super::numeric_field;
-use crate::parsers::instruction::{
-    parse_instruction_operands0, parse_instruction_tag, AddressingMode,
-};
+use crate::parsers::instruction::{parse_instruction, parse_instruction_operands0, AddressingMode};
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::NumericField;
 use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData,
 };
 use device_cpu::registers::{AddressRegisterName, RegisterName};
-use nom::branch::alt;
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
@@ -38,21 +36,21 @@ use nom_supreme::error::ErrorTree;
 /// ```
 pub fn exception(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
-    let mut instructions = alt((
-        parse_instruction_tag("EXCP"),
-        parse_instruction_tag("WAIT"),
-        parse_instruction_tag("RETE"),
-        parse_instruction_tag("RSET"),
-        parse_instruction_tag("ETFR"),
-        parse_instruction_tag("ETTR"),
-    ));
+    let mut instructions = parse_instruction(&[
+        Mnemonic::Excp,
+        Mnemonic::Wait,
+        Mnemonic::Rete,
+        Mnemonic::Rset,
+        Mnemonic::Etfr,
+        Mnemonic::Ettr,
+    ]);
 
-    let (i_after_instruction, (tag, condition_flag, status_register_update_source)) =
+    let (i_after_instruction, (mnemonic, condition_flag, status_register_update_source)) =
         instructions(i)?;
 
     if status_register_update_source.is_some() {
         let error_string =
-            format!("The [{tag}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
+            format!("The [{mnemonic}] opcode does not support an explicit status register update source. Only ALU instructions can update the status register as a side-effect.");
         return Err(nom::Err::Failure(ErrorTree::from_external_error(
             i,
             ErrorKind::Fail,
@@ -62,43 +60,43 @@ pub fn exception(i: &str) -> AsmResult<InstructionToken> {
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
-    let (base, numeric) = match (tag.as_str(), operands.as_slice()) {
-        ("EXCP", [AddressingMode::Immediate(value)]) => {
+    let (base, numeric) = match (mnemonic, operands.as_slice()) {
+        (Mnemonic::Excp, [AddressingMode::Immediate(value)]) => {
             (0x1100, Some((value, NumericField::ExceptionVector)))
         }
-        ("WAIT", []) => (0x1900, None),
-        ("RETE", []) => (0x1a00, None),
-        ("RSET", []) => (0x1b00, None),
-        ("ETFR", [AddressingMode::Immediate(value)]) => {
+        (Mnemonic::Wait, []) => (0x1900, None),
+        (Mnemonic::Rete, []) => (0x1a00, None),
+        (Mnemonic::Rset, []) => (0x1b00, None),
+        (Mnemonic::Etfr, [AddressingMode::Immediate(value)]) => {
             (0x1c30, Some((value, NumericField::ExceptionLinkIndex)))
         }
-        ("ETTR", [AddressingMode::Immediate(value)]) => {
+        (Mnemonic::Ettr, [AddressingMode::Immediate(value)]) => {
             (0x1d30, Some((value, NumericField::ExceptionLinkIndex)))
         }
         (
-            "ETFR",
+            Mnemonic::Etfr,
             [AddressingMode::DirectRegister(RegisterName::R7), AddressingMode::Immediate(value)],
         ) => (0x1c20, Some((value, NumericField::ExceptionLinkIndex))),
         (
-            "ETTR",
+            Mnemonic::Ettr,
             [AddressingMode::Immediate(value), AddressingMode::DirectRegister(RegisterName::R7)],
         ) => (0x1d20, Some((value, NumericField::ExceptionLinkIndex))),
         (
-            "ETFR",
+            Mnemonic::Etfr,
             [AddressingMode::DirectAddressRegister(AddressRegisterName::Address), AddressingMode::Immediate(value)],
         ) => (0x1c10, Some((value, NumericField::ExceptionLinkIndex))),
         (
-            "ETTR",
+            Mnemonic::Ettr,
             [AddressingMode::Immediate(value), AddressingMode::DirectAddressRegister(AddressRegisterName::Address)],
         ) => (0x1d10, Some((value, NumericField::ExceptionLinkIndex))),
         _ => {
             // These two have fixed operand positions that examples would not show
-            let syntax = match tag.as_str() {
-                "ETFR" => "ETFR #n, ETFR a, #n, or ETFR r7, #n (n = 0..7)",
-                "ETTR" => "ETTR #n, ETTR #n, a, or ETTR #n, r7 (n = 0..7)",
-                _ => return invalid_operands(i_after_instruction, tag.as_str()),
+            let syntax = match mnemonic {
+                Mnemonic::Etfr => "ETFR #n, ETFR a, #n, or ETFR r7, #n (n = 0..7)",
+                Mnemonic::Ettr => "ETTR #n, ETTR #n, a, or ETTR #n, r7 (n = 0..7)",
+                _ => return invalid_operands(i_after_instruction, mnemonic),
             };
-            let error_string = format!("Invalid addressing mode for {tag}, expected {syntax}");
+            let error_string = format!("Invalid addressing mode for {mnemonic}, expected {syntax}");
             return Err(nom::Err::Failure(ErrorTree::from_external_error(
                 i_after_instruction,
                 ErrorKind::Fail,

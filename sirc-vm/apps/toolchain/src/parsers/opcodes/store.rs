@@ -1,13 +1,14 @@
 use super::super::shared::AsmResult;
 use super::invalid_operands;
 use super::{direct_register_aliases_address_register, reject_aliased_address_register_write};
+use crate::parsers::mnemonic::Mnemonic;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::{
     parsers::{
         data::override_ref_token_type_if_implied,
         instruction::{
-            parse_instruction_operands0, parse_instruction_tag, AddressingMode, ImmediateType,
+            parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
         },
         shared::split_shift_definition_data,
     },
@@ -26,7 +27,7 @@ use nom_supreme::error::ErrorTree;
 pub fn stor(i: &str) -> AsmResult<InstructionToken> {
     let input_length = i.len();
     let (i_after_instruction, (_, condition_flag, status_register_update_source)) =
-        parse_instruction_tag("STOR")(i)?;
+        parse_instruction(&[Mnemonic::Stor])(i)?;
 
     let (i, operands) = parse_instruction_operands0(i_after_instruction)?;
 
@@ -41,7 +42,7 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
     }
 
     let construct_indirect_immediate_instruction =
-        |offset: u16, src_register: &RegisterName, address_register: &AddressRegisterName| {
+        |offset: u16, src_register: RegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::StoreRegisterToIndirectImmediate,
                 register: src_register.to_register_index(),
@@ -52,7 +53,7 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
         };
 
     let construct_indirect_immediate_pre_increment_instruction =
-        |offset: u16, src_register: &RegisterName, address_register: &AddressRegisterName| {
+        |offset: u16, src_register: RegisterName, address_register: AddressRegisterName| {
             InstructionData::Immediate(ImmediateInstructionData {
                 op_code: Instruction::StoreRegisterToIndirectImmediatePreDecrement,
                 register: src_register.to_register_index(),
@@ -73,8 +74,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             offset.to_owned(),
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -85,8 +86,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             0x0,
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -101,8 +102,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_instruction(
                             0x0,
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -163,10 +164,10 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
         // STOR -(#0, a), r1
         [AddressingMode::IndirectImmediateDisplacementPreDecrement(offset, address_register), AddressingMode::DirectRegister(src_register)] =>
         {
-            if direct_register_aliases_address_register(src_register, address_register) {
+            if direct_register_aliases_address_register(*src_register, *address_register) {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "STOR",
+                    Mnemonic::Stor,
                     "source register overlaps the pre-decrement address register",
                 )?;
             }
@@ -178,8 +179,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_pre_increment_instruction(
                             offset.to_owned(),
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         ..Default::default()
                     },
@@ -190,8 +191,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_pre_increment_instruction(
                             0x0,
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         symbol_ref: Some(override_ref_token_type_if_implied(
                             ref_token,
@@ -206,8 +207,8 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                         input_length,
                         instruction: construct_indirect_immediate_pre_increment_instruction(
                             0x0,
-                            src_register,
-                            address_register,
+                            *src_register,
+                            *address_register,
                         ),
                         numeric_placeholders: vec![NumericPlaceholder::new(
                             placeholder_name.clone(),
@@ -223,10 +224,10 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
             displacement_register,
             address_register,
         ), AddressingMode::DirectRegister(src_register)] => {
-            if direct_register_aliases_address_register(src_register, address_register) {
+            if direct_register_aliases_address_register(*src_register, *address_register) {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "STOR",
+                    Mnemonic::Stor,
                     "source register overlaps the pre-decrement address register",
                 )?;
             }
@@ -255,10 +256,10 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
             address_register,
         ), AddressingMode::DirectRegister(src_register), AddressingMode::ShiftDefinition(shift_definition_data)] =>
         {
-            if direct_register_aliases_address_register(src_register, address_register) {
+            if direct_register_aliases_address_register(*src_register, *address_register) {
                 reject_aliased_address_register_write(
                     i_after_instruction,
-                    "STOR",
+                    Mnemonic::Stor,
                     "source register overlaps the pre-decrement address register",
                 )?;
             }
@@ -284,6 +285,6 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                 }
             }))
         }
-        _ => invalid_operands(i_after_instruction, "STOR"),
+        _ => invalid_operands(i_after_instruction, Mnemonic::Stor),
     }
 }

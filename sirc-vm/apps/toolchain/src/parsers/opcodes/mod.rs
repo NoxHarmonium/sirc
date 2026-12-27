@@ -1,5 +1,5 @@
 use crate::{
-    parsers::instruction::ImmediateType,
+    parsers::{instruction::ImmediateType, mnemonic::Mnemonic},
     types::{
         numeric::{NumericField, NumericPlaceholder},
         shared::{NumberToken, NumberType},
@@ -24,7 +24,7 @@ use device_cpu::registers::{AddressRegisterName, RegisterName};
 use nom::error::{ErrorKind, FromExternalError};
 use nom_supreme::error::ErrorTree;
 
-fn address_register_halves(address_register: &AddressRegisterName) -> (RegisterName, RegisterName) {
+fn address_register_halves(address_register: AddressRegisterName) -> (RegisterName, RegisterName) {
     match address_register {
         AddressRegisterName::LinkRegister => (RegisterName::Lh, RegisterName::Ll),
         AddressRegisterName::Address => (RegisterName::Ah, RegisterName::Al),
@@ -34,20 +34,19 @@ fn address_register_halves(address_register: &AddressRegisterName) -> (RegisterN
 }
 
 fn direct_register_aliases_address_register(
-    register: &RegisterName,
-    address_register: &AddressRegisterName,
+    register: RegisterName,
+    address_register: AddressRegisterName,
 ) -> bool {
     let (high_register, low_register) = address_register_halves(address_register);
-    *register == high_register || *register == low_register
+    register == high_register || register == low_register
 }
 
 fn reject_aliased_address_register_write<'a>(
     input: &'a str,
-    instruction: &str,
+    mnemonic: Mnemonic,
     details: &str,
 ) -> Result<(), nom::Err<ErrorTree<&'a str>>> {
-    let error_string =
-        format!("Aliased register writes are undefined for {instruction}: {details}");
+    let error_string = format!("Aliased register writes are undefined for {mnemonic}: {details}");
     Err(nom::Err::Failure(ErrorTree::from_external_error(
         input,
         ErrorKind::Fail,
@@ -99,34 +98,56 @@ fn numeric_field<'a>(
 
 /// One example of each operand form that an instruction accepts, without the mnemonic.
 /// A test assembles every example, so this cannot drift from the parsers without failing.
-pub fn operand_examples(tag: &str) -> &'static [&'static str] {
-    match tag {
-        "ADDI" | "ADCI" | "SUBI" | "SBCI" | "ANDI" | "ORRI" | "XORI" | "CMNI" | "CNCI" | "CMPI"
-        | "CPCI" | "TSAI" | "TSOI" | "TSXI" => &["r1, #1", "r1, #1, LSL #1"],
-        "SHFT" => &["r1, LSL #1", "r1, LSL r2"],
-        "ADDR" | "ADCR" | "SUBR" | "SBCR" | "ANDR" | "ORRR" | "XORR" => &[
+pub fn operand_examples(mnemonic: Mnemonic) -> &'static [&'static str] {
+    match mnemonic {
+        Mnemonic::Addi
+        | Mnemonic::Adci
+        | Mnemonic::Subi
+        | Mnemonic::Sbci
+        | Mnemonic::Andi
+        | Mnemonic::Orri
+        | Mnemonic::Xori
+        | Mnemonic::Cmni
+        | Mnemonic::Cnci
+        | Mnemonic::Cmpi
+        | Mnemonic::Cpci
+        | Mnemonic::Tsai
+        | Mnemonic::Tsoi
+        | Mnemonic::Tsxi => &["r1, #1", "r1, #1, LSL #1"],
+        Mnemonic::Shft => &["r1, LSL #1", "r1, LSL r2"],
+        Mnemonic::Addr
+        | Mnemonic::Adcr
+        | Mnemonic::Subr
+        | Mnemonic::Sbcr
+        | Mnemonic::Andr
+        | Mnemonic::Orrr
+        | Mnemonic::Xorr => &[
             "r1, r2",
             "r1, r2, LSL #1",
             "r1, r2, r3",
             "r1, r2, r3, LSL #1",
         ],
-        "CMNR" | "CNCR" | "CMPR" | "CPCR" | "TSAR" | "TSOR" | "TSXR" => {
-            &["r1, r2", "r1, r2, LSL #1"]
-        }
-        "BRAN" | "BRSR" => &["#2", "@label"],
-        "COPI" => &["#1"],
-        "COPR" => &["r1"],
-        "DMAR" | "DMAW" => &["a, #1"],
-        "DMAT" => &["a, l, #1"],
-        "EXCP" => &["#64"],
-        "ETFR" => &["#1", "a, #1", "r7, #1"],
-        "ETTR" => &["#1", "#1, a", "#1, r7"],
-        "LDEA" => &["a, (#1, s)", "a, (r1, s)", "a, -(#1, s)", "a, -(r1, s)"],
-        "LDEL" => &["a, (#1, s)", "a, (r1, s)", "a, (#1, s)+", "a, (r1, s)+"],
-        "LJMP" => &["a", "a, #1", "a, @label", "a, r1"],
-        "LJSR" => &["a", "a, #1", "a, @label", "a, r1", "(#1, s)+", "(r1, s)+"],
-        "LOAD" => &["r1, (#1, a)", "r1, (r2, a)", "r1, (#1, a)+", "r1, (r2, a)+"],
-        "STOR" => &[
+        Mnemonic::Cmnr
+        | Mnemonic::Cncr
+        | Mnemonic::Cmpr
+        | Mnemonic::Cpcr
+        | Mnemonic::Tsar
+        | Mnemonic::Tsor
+        | Mnemonic::Tsxr => &["r1, r2", "r1, r2, LSL #1"],
+        Mnemonic::Bran | Mnemonic::Brsr => &["#2", "@label"],
+        Mnemonic::Copi => &["#1"],
+        Mnemonic::Copr => &["r1"],
+        Mnemonic::Dmar | Mnemonic::Dmaw => &["a, #1"],
+        Mnemonic::Dmat => &["a, l, #1"],
+        Mnemonic::Excp => &["#64"],
+        Mnemonic::Etfr => &["#1", "a, #1", "r7, #1"],
+        Mnemonic::Ettr => &["#1", "#1, a", "#1, r7"],
+        Mnemonic::Ldea => &["a, (#1, s)", "a, (r1, s)", "a, -(#1, s)", "a, -(r1, s)"],
+        Mnemonic::Ldel => &["a, (#1, s)", "a, (r1, s)", "a, (#1, s)+", "a, (r1, s)+"],
+        Mnemonic::Ljmp => &["a", "a, #1", "a, @label", "a, r1"],
+        Mnemonic::Ljsr => &["a", "a, #1", "a, @label", "a, r1", "(#1, s)+", "(r1, s)+"],
+        Mnemonic::Load => &["r1, (#1, a)", "r1, (r2, a)", "r1, (#1, a)+", "r1, (r2, a)+"],
+        Mnemonic::Stor => &[
             "(#1, a), r1",
             "(r2, a), r1",
             "(r2, a), r1, LSL #1",
@@ -134,19 +155,29 @@ pub fn operand_examples(tag: &str) -> &'static [&'static str] {
             "-(r2, a), r1",
             "-(r2, a), r1, LSL #1",
         ],
-        "MOVI" => &["r1, #1", "r1, @label"],
-        "MOVR" => &["r1, r2"],
-        _ => &[],
+        Mnemonic::Movi => &["r1, #1", "r1, @label"],
+        Mnemonic::Movr => &["r1, r2"],
+        Mnemonic::Mulu
+        | Mnemonic::Muls
+        | Mnemonic::Divu
+        | Mnemonic::Divs
+        | Mnemonic::Wait
+        | Mnemonic::Rete
+        | Mnemonic::Rset
+        | Mnemonic::Rets
+        | Mnemonic::Noop => &[],
     }
 }
 
-fn invalid_operands<'a, O>(input: &'a str, tag: &str) -> Result<O, nom::Err<ErrorTree<&'a str>>> {
-    let examples = operand_examples(tag);
+fn invalid_operands<O>(input: &str, mnemonic: Mnemonic) -> Result<O, nom::Err<ErrorTree<&str>>> {
+    let examples = operand_examples(mnemonic);
     let error_string = if examples.is_empty() {
-        format!("Invalid addressing mode for {tag}: it takes no operands")
+        format!("Invalid addressing mode for {mnemonic}: it takes no operands")
     } else {
-        let forms = examples.join(&format!("\n  {tag} "));
-        format!("Invalid addressing mode for {tag}\nexpected a form like:\n  {tag} {forms}")
+        let forms = examples.join(&format!("\n  {mnemonic} "));
+        format!(
+            "Invalid addressing mode for {mnemonic}\nexpected a form like:\n  {mnemonic} {forms}"
+        )
     };
     Err(nom::Err::Failure(ErrorTree::from_external_error(
         input,
