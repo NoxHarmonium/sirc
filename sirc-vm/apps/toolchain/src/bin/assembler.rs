@@ -57,7 +57,7 @@ fn main() -> io::Result<()> {
                 &file_contents_with_new_line,
                 &error,
             );
-            eprintln!("{error_message}\n{error}");
+            eprint!("{error_message}");
             exit(1);
         }
     };

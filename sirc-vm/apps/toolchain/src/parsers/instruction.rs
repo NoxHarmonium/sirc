@@ -3,7 +3,7 @@ use crate::types::numeric::{ConstantReference, NumericField, NumericPlaceholder}
 use nom::branch::alt;
 use nom::character::complete::{char, one_of, space0, space1};
 use nom::combinator::{cut, map, map_res, opt};
-use nom::error::{ErrorKind, FromExternalError};
+use nom::error::{ErrorKind, FromExternalError, ParseError};
 use nom::multi::many0;
 use nom::sequence::{delimited, preceded, separated_pair};
 use nom::Parser;
@@ -13,7 +13,7 @@ use nom_supreme::ParserExt;
 
 use device_cpu::coprocessors::processing_unit::definitions::{
     ConditionFlags, ImmediateInstructionData, Instruction, InstructionData, ShiftType,
-    StatusRegisterUpdateSource, MAX_SHIFT_COUNT,
+    StatusRegisterUpdateSource,
 };
 use device_cpu::registers::{AddressRegisterName, RegisterName};
 
@@ -22,7 +22,7 @@ use super::shared::{lexeme, parse_comma_sep, parse_number, parse_symbol_referenc
 use crate::types::data::RefToken;
 use crate::types::instruction::InstructionToken;
 use crate::types::object::SymbolDefinition;
-use crate::types::shared::{NumberToken, Token};
+use crate::types::shared::Token;
 
 impl Default for InstructionToken {
     fn default() -> Self {
@@ -219,37 +219,21 @@ fn parse_status_register_update_source(i: &str) -> AsmResult<Option<StatusRegist
 
 #[allow(clippy::let_and_return)]
 fn parse_shift_definition(i: &str) -> AsmResult<ShiftDefinitionData> {
-    let (i, shift_type) = parse_shift_type(i)?;
+    let (i, shift_type) = parse_spelled(&SHIFT_TYPES)(i)?;
     let (i, _) = space1(i)?;
 
     let parse_register_shift_definition = map(parse_register, |register_name| {
         ShiftDefinitionData::Register(shift_type, register_name)
     });
 
-    let parse_immediate_shift_definition = map_res(
-        parse_number,
-        |NumberToken {
-             value: shift_count, ..
-         }| {
-            if shift_count > MAX_SHIFT_COUNT {
-                let error_string = format!(
-                "Shift definitions can only be in the range of 0-{MAX_SHIFT_COUNT}, got {shift_count}"
-            );
-                Err(nom::Err::Failure(ErrorTree::from_external_error(
-                    i.to_owned(),
-                    ErrorKind::Fail,
-                    error_string.as_str(),
-                )))
-            } else {
-                Ok(ShiftDefinitionData::Immediate(
-                    shift_type,
-                    shift_count.try_into().expect(
-                        "shift_count should fit into MAX_SHIFT_COUNT as it is checked above",
-                    ),
-                ))
-            }
-        },
-    );
+    let parse_immediate_shift_definition = map_res(parse_number, |number| {
+        NumericField::ShiftCount.encode(&number).map(|shift_count| {
+            ShiftDefinitionData::Immediate(
+                shift_type,
+                u8::try_from(shift_count).expect("an encoded shift count should fit in a byte"),
+            )
+        })
+    });
 
     let result = alt((
         parse_immediate_shift_definition,
@@ -345,71 +329,62 @@ pub fn parse_instruction_operands0(i: &str) -> AsmResult<Vec<AddressingMode>> {
     }
 }
 
-fn parse_condition_code(i: &str) -> AsmResult<ConditionFlags> {
-    map(
-        alt((
-            tag("AL"),
-            tag("=="),
-            tag("!="),
-            tag("CS"),
-            tag("CC"),
-            tag("NS"),
-            tag("NC"),
-            tag("OS"),
-            tag("OC"),
-            tag("HI"),
-            tag("LO"),
-            tag(">="),
-            tag("<<"),
-            tag(">>"),
-            tag("<="),
-            tag("NV"),
-        )),
-        |code| match code {
-            "AL" => ConditionFlags::Always,
-            "==" => ConditionFlags::Equal,
-            "!=" => ConditionFlags::NotEqual,
-            "CS" => ConditionFlags::CarrySet,
-            "CC" => ConditionFlags::CarryClear,
-            "NS" => ConditionFlags::NegativeSet,
-            "NC" => ConditionFlags::NegativeClear,
-            "OS" => ConditionFlags::OverflowSet,
-            "OC" => ConditionFlags::OverflowClear,
-            "HI" => ConditionFlags::UnsignedHigher,
-            "LO" => ConditionFlags::UnsignedLowerOrSame,
-            ">=" => ConditionFlags::GreaterOrEqual,
-            "<<" => ConditionFlags::LessThan,
-            ">>" => ConditionFlags::GreaterThan,
-            "<=" => ConditionFlags::LessThanOrEqual,
-            "NV" => ConditionFlags::Never,
-            _ => panic!("Tag mismatch between parser and handler ({code})"),
-        },
-    )(i)
+/// How each condition code is written.
+pub const CONDITION_CODES: [(&str, ConditionFlags); 16] = [
+    ("AL", ConditionFlags::Always),
+    ("==", ConditionFlags::Equal),
+    ("!=", ConditionFlags::NotEqual),
+    ("CS", ConditionFlags::CarrySet),
+    ("CC", ConditionFlags::CarryClear),
+    ("NS", ConditionFlags::NegativeSet),
+    ("NC", ConditionFlags::NegativeClear),
+    ("OS", ConditionFlags::OverflowSet),
+    ("OC", ConditionFlags::OverflowClear),
+    ("HI", ConditionFlags::UnsignedHigher),
+    ("LO", ConditionFlags::UnsignedLowerOrSame),
+    (">=", ConditionFlags::GreaterOrEqual),
+    ("<<", ConditionFlags::LessThan),
+    (">>", ConditionFlags::GreaterThan),
+    ("<=", ConditionFlags::LessThanOrEqual),
+    ("NV", ConditionFlags::Never),
+];
+
+/// How each shift type is written.
+pub const SHIFT_TYPES: [(&str, ShiftType); 7] = [
+    ("NUL", ShiftType::None),
+    ("LSL", ShiftType::LogicalLeftShift),
+    ("LSR", ShiftType::LogicalRightShift),
+    ("ASL", ShiftType::ArithmeticLeftShift),
+    ("ASR", ShiftType::ArithmeticRightShift),
+    ("RTL", ShiftType::RotateLeft),
+    ("RTR", ShiftType::RotateRight),
+];
+
+/// Parses the first of the spellings that matches, and gives the value that it stands for.
+fn parse_spelled<T: Copy>(
+    spellings: &'static [(&'static str, T)],
+) -> impl FnMut(&str) -> AsmResult<T> {
+    move |i: &str| {
+        let mut errors: Option<ErrorTree<&str>> = None;
+        for &(spelling, value) in spellings {
+            match tag::<_, _, ErrorTree<&str>>(spelling)(i) {
+                Ok((i, _)) => return Ok((i, value)),
+                Err(nom::Err::Error(error)) => {
+                    errors = Some(match errors {
+                        Some(previous) => previous.or(error),
+                        None => error,
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(nom::Err::Error(
+            errors.expect("there should be at least one spelling"),
+        ))
+    }
 }
 
-fn parse_shift_type(i: &str) -> AsmResult<ShiftType> {
-    map(
-        alt((
-            tag("NUL"),
-            tag("LSL"),
-            tag("LSR"),
-            tag("ASL"),
-            tag("ASR"),
-            tag("RTL"),
-            tag("RTR"),
-        )),
-        |code| match code {
-            "NUL" => ShiftType::None,
-            "LSL" => ShiftType::LogicalLeftShift,
-            "LSR" => ShiftType::LogicalRightShift,
-            "ASL" => ShiftType::ArithmeticLeftShift,
-            "ASR" => ShiftType::ArithmeticRightShift,
-            "RTL" => ShiftType::RotateLeft,
-            "RTR" => ShiftType::RotateRight,
-            _ => panic!("Tag mismatch between parser and handler ({code})"),
-        },
-    )(i)
-}
+pub const MISSING_WHITESPACE: &str = "Expected whitespace between mnemonic and operands";
 
 pub fn parse_instruction_tag(
     instruction_tag: &'static str,
@@ -421,7 +396,7 @@ pub fn parse_instruction_tag(
         let (i, status_register_update_source) = parse_status_register_update_source(i)?;
         let (i, condition_code_specified) = opt(char('|'))(i)?;
         let (i, condition_code) = if condition_code_specified.is_some() {
-            cut(parse_condition_code.context("condition code"))(i)?
+            cut(parse_spelled(&CONDITION_CODES).context("condition code"))(i)?
         } else {
             (i, ConditionFlags::Always)
         };
@@ -432,7 +407,7 @@ pub fn parse_instruction_tag(
             return Err(nom::Err::Error(ErrorTree::from_external_error(
                 i,
                 ErrorKind::Space,
-                "Expected whitespace between mnemonic and operands",
+                MISSING_WHITESPACE,
             )));
         }
         let (i, _) = space0(i)?;

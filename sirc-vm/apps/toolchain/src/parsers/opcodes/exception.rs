@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use super::numeric_field;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode,
@@ -90,17 +91,18 @@ pub fn exception(i: &str) -> AsmResult<InstructionToken> {
             "ETTR",
             [AddressingMode::Immediate(value), AddressingMode::DirectAddressRegister(AddressRegisterName::Address)],
         ) => (0x1d10, Some((value, NumericField::ExceptionLinkIndex))),
-        modes => {
+        _ => {
+            // These two have fixed operand positions that examples would not show
             let syntax = match tag.as_str() {
-                "ETFR" => "; expected ETFR #n, ETFR a, #n, or ETFR r7, #n (n = 0..7)",
-                "ETTR" => "; expected ETTR #n, ETTR #n, a, or ETTR #n, r7 (n = 0..7)",
-                _ => "",
+                "ETFR" => "ETFR #n, ETFR a, #n, or ETFR r7, #n (n = 0..7)",
+                "ETTR" => "ETTR #n, ETTR #n, a, or ETTR #n, r7 (n = 0..7)",
+                _ => return invalid_operands(i_after_instruction, tag.as_str()),
             };
-            let error_string = format!("Invalid addressing mode for {tag}: ({modes:?}){syntax}");
+            let error_string = format!("Invalid addressing mode for {tag}, expected {syntax}");
             return Err(nom::Err::Failure(ErrorTree::from_external_error(
                 i_after_instruction,
                 ErrorKind::Fail,
-                error_string,
+                error_string.as_str(),
             )));
         }
     };

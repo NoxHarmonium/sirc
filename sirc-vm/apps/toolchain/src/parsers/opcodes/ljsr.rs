@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use super::reject_aliased_address_register_write;
 use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
@@ -253,13 +254,6 @@ pub fn ljsr(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        modes => {
-            let error_string = format!("Invalid addressing mode for LJSR: ({modes:?})");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, "LJSR"),
     }
 }

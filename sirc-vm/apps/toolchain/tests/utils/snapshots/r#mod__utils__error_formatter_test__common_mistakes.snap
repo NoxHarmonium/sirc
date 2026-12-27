@@ -1,0 +1,123 @@
+---
+source: apps/toolchain/tests/utils/error_formatter_test.rs
+expression: report
+---
+> noop
+error: unknown instruction `noop`
+hint: mnemonics and directives are upper case: `NOOP`
+> NOPE r1
+error: unknown instruction `NOPE`
+hint: did you mean `COPI`, `COPR` or `NOOP`?
+> MOV r1, #1
+error: unknown instruction `MOV`
+hint: did you mean `MOVI` or `MOVR`?
+> .WORD #1
+error: unknown directive `.WORD`
+hint: did you mean `.ORG`?
+> label:
+error: unknown instruction `label:`
+hint: labels are written `:label`
+> movi r1, #1
+error: unknown instruction `movi`
+hint: mnemonics and directives are upper case: `MOVI`
+> ???
+error: unknown instruction `???`
+> BRANCH @x
+error: unknown instruction `BRANCH`
+hint: did you mean `BRAN`?
+> ADDIr1, #1
+error: Expected whitespace between mnemonic and operands
+> ADDI[q] r1, #1
+error: unknown status register update source
+hint: use `[A]`, `[S]` or `[N]`
+> BRAN|=! @x
+error: unknown condition code `=!`
+hint: did you mean `==`, `!=`, `AL` or `CS`?
+> MOVI r1, 5
+error: expected an operand, found `5`
+hint: immediate number values must be prefixed with `#`: `#5`
+> MOVI r1 #1
+error: Invalid addressing mode for MOVI
+expected a form like:
+  MOVI r1, #1
+  MOVI r1, @label
+hint: operands are separated by commas
+> MOVI r1,
+error: expected an operand, found the end of the line
+> MOVI r1, #0xZZ
+error: unexpected `xZZ` after the end of the statement
+> MOVI r1, #70000
+error: Value 70000 does not fit in 16-bit immediate; expected -32768..65535
+> MOVI r1, label
+error: Invalid addressing mode for MOVI
+expected a form like:
+  MOVI r1, #1
+  MOVI r1, @label
+hint: labels are referenced with `@`: `@label`
+> MOVI r8, #1
+error: Invalid addressing mode for MOVI
+expected a form like:
+  MOVI r1, #1
+  MOVI r1, @label
+hint: there is no register `r8`, use `r1` to `r7`
+> LOAD r1, [a]
+error: expected an operand, found `[a]`
+hint: memory operands are written in parentheses: `(a)`
+> LOAD r1, (#1, a
+error: expected `)`, found the end of the line
+> LOAD r1, (#1, q)
+error: expected an operand, found `q`
+> STOR r1, (a)
+error: Invalid addressing mode for STOR
+expected a form like:
+  STOR (#1, a), r1
+  STOR (r2, a), r1
+  STOR (r2, a), r1, LSL #1
+  STOR -(#1, a), r1
+  STOR -(r2, a), r1
+  STOR -(r2, a), r1, LSL #1
+hint: STOR takes the address first and then the register
+> ADDR r1, r2, r3, LSX #1
+error: expected an operand, found `LSX`
+hint: did you mean `LSL` or `LSR`?
+> ADDR r1, r2, LSL #16
+error: Value 16 does not fit in shift count (range of 0-15); expected 0..15
+> SHFT r1, LSL #-1
+error: Value -1 does not fit in shift count (range of 0-15); expected 0..15
+> ADDR r1, r2, lsl #1
+error: Invalid addressing mode for ADDR
+expected a form like:
+  ADDR r1, r2
+  ADDR r1, r2, LSL #1
+  ADDR r1, r2, r3
+  ADDR r1, r2, r3, LSL #1
+hint: did you mean `LSL`?
+> ADDR r1, r2, ZZZ #1
+error: expected an operand, found `ZZZ`
+> ADDI r1, target
+error: expected an operand, found `target`
+> MOVR r1, 2
+error: expected an operand, found `2`
+> .ORG 1
+error: .ORG requires an even word address
+> ADDR r1, r2 LSL #1
+error: unexpected `LSL` after the end of the statement
+> MOVI r1, LSL #1
+error: Invalid addressing mode for MOVI
+expected a form like:
+  MOVI r1, #1
+  MOVI r1, @label
+> MOVI r1, 5 x
+error: expected an operand, found `5`
+> BRAN|==LOOP
+error: Expected whitespace between mnemonic and operands
+> ADDI[A]R1, #1
+error: Expected whitespace between mnemonic and operands
+> .DW 5
+error: expected a number, label or constant, found `5`
+hint: immediate number values must be prefixed with `#`: `#5`
+> .ORG #2
+error: expected a number, found `#2`
+hint: `.ORG` takes a number without `#`
+> .EQU X #1
+error: expected `$`, found `X`

@@ -1,3 +1,4 @@
+use super::invalid_operands;
 use crate::parsers::instruction::{
     parse_instruction_operands0, parse_instruction_tag, AddressingMode,
 };
@@ -215,13 +216,6 @@ pub fn arithmetic_register(i: &str) -> AsmResult<InstructionToken> {
                 },
             ))
         }
-        _ => {
-            let error_string = format!("The [{tag}] opcode only supports register->register or register->register->register addressing mode (e.g. ADDR y1, z2, a2 or SUBR y1, a2)");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        _ => invalid_operands(i_after_instruction, tag.as_str()),
     }
 }

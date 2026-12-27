@@ -1,4 +1,5 @@
 use super::super::shared::AsmResult;
+use super::invalid_operands;
 use crate::parsers::instruction::{parse_instruction_operands0, parse_instruction_tag};
 use crate::types::instruction::InstructionToken;
 use device_cpu::coprocessors::processing_unit::definitions::{
@@ -84,14 +85,6 @@ pub fn meta(i: &str) -> AsmResult<InstructionToken> {
             },
         )),
 
-        (tag, _modes) => {
-            let error_string =
-                format!("The [{tag}] does not support any addressing modes (e.g. NOOP or RETE)");
-            Err(nom::Err::Failure(ErrorTree::from_external_error(
-                i_after_instruction,
-                ErrorKind::Fail,
-                error_string.as_str(),
-            )))
-        }
+        (tag, _) => invalid_operands(i_after_instruction, tag),
     }
 }

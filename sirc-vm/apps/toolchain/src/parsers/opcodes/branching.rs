@@ -1,3 +1,4 @@
+use super::invalid_operands;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
 use crate::{
@@ -120,13 +121,6 @@ pub fn branching(i: &str) -> AsmResult<InstructionToken> {
             )),
         }
     } else {
-        let error_string = format!(
-            "The [{tag}] alias only supports PC-relative immediate or label operands (e.g. BRAN #-3 or BRAN @label)"
-        );
-        Err(nom::Err::Failure(ErrorTree::from_external_error(
-            i_after_instruction,
-            ErrorKind::Fail,
-            error_string.as_str(),
-        )))
+        invalid_operands(i_after_instruction, tag.as_str())
     }
 }
