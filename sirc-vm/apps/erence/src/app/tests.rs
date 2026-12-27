@@ -1225,3 +1225,15 @@ fn a_drum_picked_on_the_instruments_tab_matches_the_built_in_one_and_enters_note
     type_keys(&mut a, "z");
     assert_eq!(a.song.patterns[0][0][0].inst, Some(1));
 }
+
+#[test]
+fn an_added_instrument_takes_its_sounds_name_and_the_duration_follows_the_divider() {
+    let mut a = app();
+    a.handle_key(key(KeyCode::F(2)));
+    type_keys(&mut a, "a");
+    a.song.instruments[a.inst_sel].set_wave(WaveKind::Kick);
+    assert_eq!(a.song.instruments[a.inst_sel].name, "Kick");
+    a.song.instruments[a.inst_sel].div = 2;
+    let fields = a.instrument_fields();
+    assert!(fields.contains(&("Duration", "400 ms at C-4".to_string())));
+}
