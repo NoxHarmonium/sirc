@@ -89,6 +89,7 @@ fn parse_equ(i: &str) -> AsmResult<(String, NumericOperand)> {
 }
 
 pub fn parse_data_token_(i: &str) -> AsmResult<Token> {
+    let input_length = i.len();
     let (i, (size_bytes, value)) = parse_data(i)?;
 
     let override_value = if let DataType::SymbolRef(ref_token) = value {
@@ -103,6 +104,7 @@ pub fn parse_data_token_(i: &str) -> AsmResult<Token> {
     Ok((
         i,
         Token::Data(DataToken {
+            input_length,
             size_bytes,
             value: override_value,
         }),

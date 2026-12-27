@@ -11,17 +11,20 @@ ROM_OFFSET=2097152
 CARTRIDGE_OFFSET=4194304
 SIRCLE_RUN_ARGS=--rom ./rom.bin --cartridge ./$(NAME).bin --dev-devices
 
-rom.o: ../common/rom.sasm
+# Objects are rebuilt when the assembler changes, as an old one may no longer link or run correctly
+ASSEMBLER_SOURCES=$(shell find ../../sirc-vm/apps/toolchain/src ../../sirc-vm/devices/generic/device-cpu/src -name '*.rs')
+
+rom.o: ../common/rom.sasm $(ASSEMBLER_SOURCES)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/rom.sasm --output-file rom.o
 
 rom.bin: rom.o
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${ROM_OFFSET} --output-file rom.bin rom.o
 
-boot.o: ../common/boot.sasm
+boot.o: ../common/boot.sasm $(ASSEMBLER_SOURCES)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/boot.sasm --output-file boot.o
 
 # The program's own source files, including any listed in EXTRA_OBJECTS
-%.o: %.sasm
+%.o: %.sasm $(ASSEMBLER_SOURCES)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 $(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)

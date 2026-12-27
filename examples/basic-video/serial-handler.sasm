@@ -37,8 +37,8 @@ MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_BASE
 STOR    (a), r1
 
-; Align pointer
-MOVI    r1, #1
+; Start at the first character
+MOVI    r1, #0
 
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
@@ -108,8 +108,8 @@ MOVI    ah, $SERIAL_SEGMENT
 MOVI    al, #0
 STOR    ($SERIAL_DATA, a), r3
 
-; Increment by two because of lack of packing (a word actually is padded to a DW)
-ADDI    r2, #2
+; On to the next character
+ADDI    r2, #1
 MOVI    ah, $SCRATCH_SEGMENT
 MOVI    al, $MESSAGE_SEND_POINTER
 STOR    (a), r2

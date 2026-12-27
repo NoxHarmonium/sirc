@@ -4,6 +4,7 @@ pub mod arithmetic_register_test;
 pub mod comment_test;
 pub mod control_flow_test;
 pub mod coprocessor_test;
+mod data_test;
 pub mod mov_test;
 mod numeric_test;
 mod relocation_test;

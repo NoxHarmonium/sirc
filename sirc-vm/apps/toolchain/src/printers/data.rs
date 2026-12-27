@@ -13,6 +13,7 @@ use crate::types::numeric::NumericOperand;
 /// use toolchain::types::object::{RefType, SymbolRef};
 /// use toolchain::types::shared::{NumberToken, NumberType};
 /// let printed = print_data_token(&DataToken {
+///    input_length: 0,
 ///    size_bytes: 4,
 ///    value: DataType::SymbolRef(RefToken {
 ///        name: String::from("some_symbol"),
@@ -30,6 +31,7 @@ use crate::types::numeric::NumericOperand;
 /// use toolchain::types::object::{RefType, SymbolRef};
 /// use toolchain::types::shared::{NumberToken, NumberType};
 /// let printed = print_data_token(&DataToken {
+///    input_length: 0,
 ///    size_bytes: 2,
 ///    value: DataType::SymbolRef(RefToken {
 ///        name: String::from("some_symbol"),

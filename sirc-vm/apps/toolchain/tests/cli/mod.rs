@@ -191,7 +191,7 @@ fn unsupported_relocation_cli_does_not_write_output() {
     let mut object = assemble_object("MOVI r1, @target.l\n:target\nNOOP\n");
     object.program = assemble_object("ADDR r1, r2\nNOOP\n").program;
     let input = directory.path().join("invalid.o");
-    fs::write(&input, postcard::to_allocvec(&object).unwrap()).unwrap();
+    fs::write(&input, object.to_bytes().unwrap()).unwrap();
     let binary = directory.path().join("program.bin");
     let output = Command::new(env!("CARGO_BIN_EXE_linker"))
         .arg(input)
@@ -282,4 +282,72 @@ fn linker_writes_the_debug_map_at_the_address_the_program_is_linked_to() {
     assert!(first
         .program_to_input_offset_mapping
         .contains_key(&0x0040_0200));
+}
+
+#[test]
+fn errors_from_data_and_origin_point_at_their_own_line() {
+    for (source, expected, location) in [
+        ("; data\n.DW #123\n  .DB #256\n", "does not fit", "3:3"),
+        ("NOOP\n:a\n.DW @a\n", "does not fit", "3:1"),
+        ("NOOP\n.ORG 0x1000000\n", "address space", "2:1"),
+        ("NOOP\n\n.ORG 0x0\n.DW #1\n", "Overlaps", "4:1"),
+    ] {
+        assert_assembly_error(source, expected, location);
+    }
+}
+
+fn assert_link_error(object: &Path, segment_offset: &str, expected: &str) {
+    let binary = object.with_extension("bin");
+    let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+        .arg(object)
+        .arg("-o")
+        .arg(&binary)
+        .args(["-s", segment_offset])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains(expected), "{message}");
+    assert!(!message.contains("panicked"), "{message}");
+    assert!(!binary.exists());
+}
+
+#[test]
+fn linker_reports_errors_without_panicking() {
+    for (source, segment_offset, expected) in [
+        (
+            ".DW @far.r\n.ORG 0x8000\n:far\nNOOP\n",
+            "0",
+            "Symbol [far] is 32768 words away",
+        ),
+        ("BRAN @nowhere\n", "0", "Cannot find symbol [nowhere]"),
+        (
+            ".DQ @next\n:next\nNOOP\n",
+            "16777214",
+            "past the end of the 24 bit",
+        ),
+        (
+            ".DQ @end\n:end\n",
+            "16777214",
+            "Symbol [end] is past the end",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let (output, object) = assemble(directory.path(), "unlinkable", source);
+        assert_success(&output);
+        assert_link_error(&object, segment_offset, expected);
+    }
+}
+
+#[test]
+fn linker_refuses_an_object_from_another_format() {
+    let directory = tempdir().unwrap();
+    let object = directory.path().join("old.o");
+    // What an object file looked like before it had a header
+    fs::write(
+        &object,
+        postcard::to_allocvec(&assemble_object("NOOP\n")).unwrap(),
+    )
+    .unwrap();
+    assert_link_error(&object, "0", "old.o: incompatible object format");
 }

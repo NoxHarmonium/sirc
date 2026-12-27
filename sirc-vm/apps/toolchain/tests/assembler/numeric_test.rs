@@ -118,7 +118,10 @@ fn named_data_and_aliases_round_trip_without_resolution() {
 #[test]
 fn object_builder_rejects_unaligned_origins_even_for_direct_ast_callers() {
     let error = try_build_object(
-        vec![Token::Origin(OriginToken { offset: 1 })],
+        vec![Token::Origin(OriginToken {
+            input_length: 0,
+            offset: 1,
+        })],
         "test.sasm".into(),
         String::new(),
     )

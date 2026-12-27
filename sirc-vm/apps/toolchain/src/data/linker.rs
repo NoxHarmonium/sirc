@@ -5,58 +5,49 @@ use device_cpu::coprocessors::processing_unit::definitions::{
 use device_cpu::coprocessors::processing_unit::encoding::{decode_instruction, encode_instruction};
 use std::io;
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless
-)]
+/// One past the last word address the CPU's 24 bit address bus can reach.
+const ADDRESS_SPACE_WORDS: u64 = 0x0100_0000;
+
+fn link_error(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn resolve_16_bit_ref_value(
     ref_type: RefType,
     target_offset_words: u32,
-    program_offset_words: u32,
     full_offset: i32,
-) -> u16 {
+) -> Result<u16, String> {
     match ref_type {
-        RefType::Offset => i16::try_from(full_offset).unwrap_or_else(|_| {
-            panic!(
-                "Offset {full_offset} ({target_offset_words} - {program_offset_words}) does not fit into a 16 bit signed integer ({}-{})",
-                i16::MIN,
-                i16::MAX
-            )
-        }) as u16,
-        RefType::LowerWord => bytemuck::cast::<u32, [u16; 2]>(target_offset_words)[0],
-        RefType::UpperWord => bytemuck::cast::<u32, [u16; 2]>(target_offset_words)[1],
+        RefType::Offset => i16::try_from(full_offset)
+            .map(|offset| offset as u16)
+            .map_err(|_| {
+                format!(
+                    "is {full_offset} words away, which does not fit in a relative reference ({}..{})",
+                    i16::MIN,
+                    i16::MAX
+                )
+            }),
+        RefType::LowerWord => Ok(bytemuck::cast::<u32, [u16; 2]>(target_offset_words)[0]),
+        RefType::UpperWord => Ok(bytemuck::cast::<u32, [u16; 2]>(target_offset_words)[1]),
         RefType::FullAddress => {
-            panic!("RefType should not be FullAddress when resolving a 16-bit value (try the DQ directive)")
+            Err("is used as a full address, which needs the .DQ directive".into())
         }
-        RefType::Implied => {
-            panic!("RefType should not be Implied at this point (it should be resolved in the assembler)")
-        }
+        RefType::Implied => Err("has a reference the assembler did not resolve".into()),
     }
 }
 
 fn resolve_data_symbol_ref_bytes(
     ref_type: RefType,
     target_offset_words: u32,
-    program_offset_words: u32,
     full_offset: i32,
-) -> [u8; 4] {
-    match ref_type {
-        RefType::FullAddress => u32::to_be_bytes(target_offset_words),
-        RefType::Offset | RefType::LowerWord | RefType::UpperWord => {
-            let word_bytes = u16::to_be_bytes(resolve_16_bit_ref_value(
-                ref_type,
-                target_offset_words,
-                program_offset_words,
-                full_offset,
-            ));
-            [0x0, 0x0, word_bytes[0], word_bytes[1]]
-        }
-        RefType::Implied => {
-            panic!("RefType should not be Implied at this point (it should be resolved in the assembler)")
-        }
+) -> Result<[u8; 4], String> {
+    if ref_type == RefType::FullAddress {
+        return Ok(u32::to_be_bytes(target_offset_words));
     }
+    let [high, low] =
+        resolve_16_bit_ref_value(ref_type, target_offset_words, full_offset)?.to_be_bytes();
+    Ok([0x0, 0x0, high, low])
 }
 
 /// Patch an already merged object's symbol references without filesystem or CLI I/O.
@@ -67,53 +58,62 @@ fn resolve_data_symbol_ref_bytes(
     clippy::cast_lossless
 )]
 pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::Result<Vec<u8>> {
+    let end_words = u64::from(segment_offset)
+        + object_file.program.len() as u64 / u64::from(INSTRUCTION_SIZE_WORDS);
+    if end_words > ADDRESS_SPACE_WORDS {
+        return Err(link_error(format!(
+            "Program ends at word address 0x{end_words:X}, past the end of the 24 bit address space"
+        )));
+    }
+
     let mut linked_program = object_file.program.clone();
 
     for symbol_ref in &object_file.symbol_refs {
-        // TODO: Better error handling when target symbol is not found in linker
-        // category=Refactoring
         let target_symbol = object_file
             .symbols
             .iter()
             .find(|symbol| symbol.name == symbol_ref.name)
-            .unwrap_or_else(|| {
-                panic!(
+            .ok_or_else(|| {
+                link_error(format!(
                     "Cannot find symbol [{}] in symbol definitions. Check you have a label with that name defined in your program.",
                     symbol_ref.name
-                );
-            });
+                ))
+            })?;
+        let symbol_error = |message| link_error(format!("Symbol [{}] {message}", symbol_ref.name));
 
         // TODO: Clear up confusion between byte addressing and instruction addressing in linker
         // category=Refactoring
         // Sometimes we use words, sometimes bytes, sometimes even double words (see also debug info etc.)
         let target_offset_words = (target_symbol.offset / INSTRUCTION_SIZE_WORDS) + segment_offset;
+        // A label at the very end of the program has no word of its own.
+        if u64::from(target_offset_words) >= ADDRESS_SPACE_WORDS {
+            return Err(symbol_error(
+                "is past the end of the 24 bit address space".into(),
+            ));
+        }
         let program_offset_bytes = symbol_ref.offset as usize;
         let program_offset_words =
             (program_offset_bytes as u32 / INSTRUCTION_SIZE_WORDS) + segment_offset;
 
-        // TODO: Find a more elegant way to extract instruction in linker
-        // category=Refactoring
-        // Surely there is a better way to do this 🤦‍♀️
-        let raw_instruction: [u8; 4] = [
-            linked_program[program_offset_bytes],
-            linked_program[program_offset_bytes + 1],
-            linked_program[program_offset_bytes + 2],
-            linked_program[program_offset_bytes + 3],
-        ];
-
         let full_offset = target_offset_words as i32 - program_offset_words as i32;
 
-        if symbol_ref.data_only {
+        if let Some(data_size) = symbol_ref.data_size {
             let value_to_insert_bytes = resolve_data_symbol_ref_bytes(
                 symbol_ref.ref_type,
                 target_offset_words,
-                program_offset_words,
                 full_offset,
-            );
-            linked_program[program_offset_bytes..=program_offset_bytes + 3]
-                .copy_from_slice(&value_to_insert_bytes);
+            )
+            .map_err(symbol_error)?;
+            // A .DW takes the low two bytes, which the assembler has checked is all there is.
+            let width = usize::from(data_size);
+            linked_program[program_offset_bytes..program_offset_bytes + width]
+                .copy_from_slice(&value_to_insert_bytes[4 - width..]);
         } else {
-            let instruction = decode_instruction(raw_instruction);
+            let slot = linked_program
+                .get_mut(program_offset_bytes..)
+                .and_then(<[u8]>::first_chunk_mut::<4>)
+                .ok_or_else(|| symbol_error("is referenced past the end of the program".into()))?;
+            let instruction = decode_instruction(*slot);
             let patched_instruction = match instruction {
                 InstructionData::Immediate(data) => match data.op_code {
                     Instruction::LoadEffectiveAddressAndLinkFromIndirectImmediatePostIncrement
@@ -131,9 +131,9 @@ pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::R
                             value: resolve_16_bit_ref_value(
                                 symbol_ref.ref_type,
                                 target_offset_words,
-                                program_offset_words,
                                 full_offset,
-                            ),
+                            )
+                            .map_err(symbol_error)?,
                             condition_flag: data.condition_flag,
                             additional_flags: data.additional_flags,
                         })
@@ -165,10 +165,7 @@ pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::R
                 }
             };
 
-            let raw_patched_instruction = encode_instruction(&patched_instruction);
-
-            linked_program[program_offset_bytes..=program_offset_bytes + 3]
-                .copy_from_slice(&raw_patched_instruction);
+            *slot = encode_instruction(&patched_instruction);
         }
     }
 
@@ -182,8 +179,8 @@ mod tests {
     #[test]
     fn resolves_full_address_for_data_directive() {
         assert_eq!(
-            resolve_data_symbol_ref_bytes(RefType::FullAddress, 0x00_CAFE, 0, 0),
-            [0x00, 0x00, 0xCA, 0xFE]
+            resolve_data_symbol_ref_bytes(RefType::FullAddress, 0x00_CAFE, 0),
+            Ok([0x00, 0x00, 0xCA, 0xFE])
         );
     }
 
@@ -192,61 +189,44 @@ mod tests {
         // IB-5 (docs/reference/review/implementation-bugs.md): this used to panic --
         // "Only FullAddress ref type currently supported for data directives".
         assert_eq!(
-            resolve_data_symbol_ref_bytes(RefType::LowerWord, 0x12_CAFE, 0, 0),
-            [0x00, 0x00, 0xCA, 0xFE]
+            resolve_data_symbol_ref_bytes(RefType::LowerWord, 0x12_CAFE, 0),
+            Ok([0x00, 0x00, 0xCA, 0xFE])
         );
     }
 
     #[test]
     fn resolves_upper_word_for_data_directive() {
         assert_eq!(
-            resolve_data_symbol_ref_bytes(RefType::UpperWord, 0x12_CAFE, 0, 0),
-            [0x00, 0x00, 0x00, 0x12]
+            resolve_data_symbol_ref_bytes(RefType::UpperWord, 0x12_CAFE, 0),
+            Ok([0x00, 0x00, 0x00, 0x12])
         );
     }
 
     #[test]
     fn resolves_offset_for_data_directive() {
         assert_eq!(
-            resolve_data_symbol_ref_bytes(RefType::Offset, 100, 40, 60),
-            [0x00, 0x00, 0x00, 0x3C]
+            resolve_data_symbol_ref_bytes(RefType::Offset, 100, 60),
+            Ok([0x00, 0x00, 0x00, 0x3C])
         );
     }
 
     #[test]
     fn resolves_lower_word_for_instruction() {
         assert_eq!(
-            resolve_16_bit_ref_value(RefType::LowerWord, 0x12_CAFE, 0, 0),
-            0xCAFE
+            resolve_16_bit_ref_value(RefType::LowerWord, 0x12_CAFE, 0),
+            Ok(0xCAFE)
         );
     }
 
     #[test]
-    #[should_panic(expected = "does not fit into a 16 bit signed integer")]
-    fn offset_overflow_panics() {
-        resolve_16_bit_ref_value(RefType::Offset, 0, 0, i32::from(i16::MAX) + 1);
-    }
-}
-
-#[cfg(test)]
-mod invalid_reference_tests {
-    use super::*;
-
-    #[test]
-    #[should_panic(expected = "try the DQ directive")]
-    fn full_address_cannot_fit_in_instruction_immediate() {
-        resolve_16_bit_ref_value(RefType::FullAddress, 0, 0, 0);
-    }
-
-    #[test]
-    #[should_panic(expected = "resolved in the assembler")]
-    fn instruction_reference_must_have_an_explicit_type() {
-        resolve_16_bit_ref_value(RefType::Implied, 0, 0, 0);
-    }
-
-    #[test]
-    #[should_panic(expected = "resolved in the assembler")]
-    fn data_reference_must_have_an_explicit_type() {
-        resolve_data_symbol_ref_bytes(RefType::Implied, 0, 0, 0);
+    fn references_that_cannot_be_encoded_are_errors() {
+        for (ref_type, offset, expected) in [
+            (RefType::Offset, i32::from(i16::MAX) + 1, "does not fit"),
+            (RefType::FullAddress, 0, ".DQ directive"),
+            (RefType::Implied, 0, "did not resolve"),
+        ] {
+            let message = resolve_16_bit_ref_value(ref_type, 0, offset).unwrap_err();
+            assert!(message.contains(expected), "{message}");
+        }
     }
 }

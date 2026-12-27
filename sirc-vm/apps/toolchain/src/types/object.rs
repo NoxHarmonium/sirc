@@ -31,7 +31,8 @@ pub struct SymbolRef {
     pub name: String,
     pub offset: u32,
     pub ref_type: RefType,
-    pub data_only: bool,
+    /// The width in bytes of the data directive holding the reference, or `None` for an instruction
+    pub data_size: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Default)]
@@ -42,6 +43,32 @@ pub struct ObjectDefinition {
     pub symbol_refs: Vec<SymbolRef>,
     pub program: Vec<u8>,
     pub debug_info: Option<ObjectDebugInfo>,
+}
+
+/// The start of every object file.
+const OBJECT_MAGIC: &[u8] = b"SIRCOBJ";
+/// Increase this when the layout of an object, or of the program in it, changes.
+const OBJECT_VERSION: u8 = 1;
+
+impl ObjectDefinition {
+    /// The contents of an object file.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, postcard::Error> {
+        let mut bytes = [OBJECT_MAGIC, &[OBJECT_VERSION]].concat();
+        bytes.extend(postcard::to_allocvec(self)?);
+        Ok(bytes)
+    }
+
+    /// Reads an object file, refusing one written by an incompatible assembler.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let body = bytes
+            .strip_prefix(OBJECT_MAGIC)
+            .and_then(|rest| rest.strip_prefix(&[OBJECT_VERSION]))
+            .ok_or(
+                "incompatible object format; reassemble the file with the current assembler \
+                 (for a Makefile project, run `make clean` and then `make`)",
+            )?;
+        postcard::from_bytes(body).map_err(|error| format!("damaged object file: {error}"))
+    }
 }
 
 pub fn merge_object_definitions(

@@ -158,19 +158,14 @@
     MOVI|!= ll, @pass_message
 
     ; Copy string to buffer (simple byte copy)
-    ; -
-    ; Align source pointer because the toolchain packs words in the binary as double words where the higher word is always zero.
-    ; A fix for that is in the works
-    ; The destination pointer doesn't need the same treatment
-    MOVI r4, #1
+    MOVI r4, #0
 :print_test_copy_loop
     LOAD r5, (r4, l)  ; Load character from template (l points to string)
     STOR (r4, a), r5  ; Store to buffer
     CMPI r5, #0       ; Check for null terminator
     BRAN|== @print_test_format_number
 
-    ; Increment by two due to annoying padding for strings
-    ADDI r4, #2
+    ADDI r4, #1
     BRAN @print_test_copy_loop
 
 :print_test_format_number
@@ -196,9 +191,9 @@
     ADDI r3, #48
     ADDI r5, #48
 
-    ; Store digits at offset 11 and 13
-    STOR (#11, a), r3
-    STOR (#13, a), r5
+    ; Store digits at offset 5 and 6
+    STOR (#5, a), r3
+    STOR (#6, a), r5
 
     ; Print the buffer
     MOVI r1, $MESSAGE_BUFFER_OFFSET
