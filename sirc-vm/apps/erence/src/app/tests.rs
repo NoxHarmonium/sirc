@@ -6,7 +6,7 @@ use crate::audio::NullAudio;
 use crate::preview::SampleSource;
 use crossterm::event::{KeyEventKind, KeyEventState};
 use sirc_umf::compile::{self, RenderOpts};
-use sirc_umf::song::{Cell, NoteCell, Source, WaveKind};
+use sirc_umf::song::{Cell, NoteCell, Source, WaveKind, MAX_ROWS};
 use std::path::Path;
 
 fn key(c: KeyCode) -> KeyEvent {
@@ -124,6 +124,24 @@ fn insert_and_delete_rows_keep_the_loop_row() {
     a.cur_row = a.song.rows.len() - 1;
     a.handle_key(ctrl('d'));
     assert_eq!(a.song.loop_row, Some(a.song.rows.len() - 1));
+}
+
+#[test]
+fn duplicating_appends_a_copy_of_every_row_while_there_is_room() {
+    let mut a = app();
+    a.song.loop_row = Some(4);
+    type_keys(&mut a, "z");
+    let before = a.song.rows.clone();
+    a.handle_key(ctrl('p'));
+    assert_eq!(a.song.rows.len(), 64);
+    assert_eq!(a.song.rows[..32], before[..]);
+    assert_eq!(a.song.rows[32..], before[..]);
+    assert_eq!(a.song.loop_row, Some(4));
+    // A copy that would not fit whole is not made at all.
+    a.song.rows.resize(MAX_ROWS / 2 + 1, before[0]);
+    a.handle_key(ctrl('p'));
+    assert_eq!(a.song.rows.len(), MAX_ROWS / 2 + 1);
+    assert!(a.status.contains("No room"), "{}", a.status);
 }
 
 #[test]
