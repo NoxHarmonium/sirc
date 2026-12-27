@@ -1,5 +1,5 @@
 ; ============================================================================
-; crc-report.sasm -- STAGE 6: full integration.
+; crc-report.sasm
 ; -
 ; Computes CRC-16/XMODEM (poly 0x1021, init 0x0000, no reflection, no final
 ; XOR) over a 16-word buffer holding byte values 0x00..0x0F (one byte value
@@ -10,10 +10,9 @@
 ; monitor in monitor.sasm through EXCP -- never by touching the segment's
 ; address-register high word directly.
 ; -
-; :main runs in protected mode (SR.P set) for its entire body, per PLAN.md:
-; "The main program should run in protected mode throughout ... it must not
-; be able to write the destination segment's address-register high word
-; itself." The only direct write to `ah` anywhere in this file happens
+; :main runs in protected mode (SR.P set) for its entire body, so that it
+; cannot write the destination segment's address-register high word itself.
+; The only direct write to `ah` anywhere in this file happens
 ; before protected mode is entered (for the CRC/itoa scratch buffers, which
 ; live in writable scratch segment 1); every later address-register
 ; adjustment uses only `al` (unprivileged) or goes through the monitor trap.
@@ -22,12 +21,12 @@
 .ORG 0x0000
   .DQ @boot                          ; reset vector -- Chapter 6 "Reset and Startup": the PC is
                                     ; loaded from the stored pointer at 0x0000-0x0001, not from
-                                    ; code placed there directly (see NOTES.md).
+                                    ; code placed there directly.
 
     ; User exception vector table entries. Vector table entries live at
     ; fixed word addresses vector*2 (high word) / vector*2+1 (low word), per
     ; Chapter 6. A single ".DQ @label" emits exactly that 2-word
-    ; stored-address form (see NOTES.md, data directives), so each of
+    ; stored-address form, so each of
     ; these directives is a complete vector-table entry by itself.
     .ORG 0x0100
     .DQ @monitor_entry             ; vector 0x80 ("write_word") -> 0x100/0x101
@@ -124,7 +123,7 @@
 
 ; ============================================================================
 ; itoa5: convert a 16-bit unsigned value to 5-digit zero-padded decimal
-; ASCII, ordinary shift-subtract division (no DIVU -- see PLAN.md).
+; ASCII, ordinary shift-subtract division (no DIVU: it needs the optional maths unit).
 ; -
 ; Calling convention (this program's own design; the manual leaves calling
 ; conventions out of scope -- see Chapter 3/6): r1 = value (0-65535) on
