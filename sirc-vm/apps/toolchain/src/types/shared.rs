@@ -29,6 +29,8 @@ pub struct LabelToken {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OriginToken {
+    #[serde(skip)]
+    pub input_length: usize,
     pub offset: u32,
 }
 
@@ -48,6 +50,8 @@ impl Token {
         match self {
             Self::Instruction(token) => Some(token.input_length),
             Self::Label(token) => Some(token.input_length),
+            Self::Data(token) => Some(token.input_length),
+            Self::Origin(token) => Some(token.input_length),
             _ => None,
         }
     }

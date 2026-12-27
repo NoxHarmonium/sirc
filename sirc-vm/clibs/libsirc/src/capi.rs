@@ -92,6 +92,7 @@ fn c_str_to_comment_token(x: *const c_char) -> Token {
 
 fn u16_to_data_token(x: u16) -> Token {
     Token::Data(DataToken {
+        input_length: 0,
         size_bytes: 2,
         value: DataType::Value(NumberToken {
             value: u32::from(x),

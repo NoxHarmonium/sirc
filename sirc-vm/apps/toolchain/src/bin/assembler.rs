@@ -75,7 +75,7 @@ fn main() -> io::Result<()> {
         );
         exit(1);
     });
-    let bytes_to_write = match postcard::to_allocvec(&object_definition) {
+    let bytes_to_write = match object_definition.to_bytes() {
         Ok(bytes_to_write) => bytes_to_write,
         Err(error) => panic!("Error encoding file: {error}"),
     };

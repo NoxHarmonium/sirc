@@ -22,7 +22,8 @@ use sirc_debug_info::write_debug_map;
 
 use std::fs::{read, write};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::exit;
 
 use toolchain::types::object::{try_merge_object_definitions, ObjectDefinition};
 
@@ -39,35 +40,39 @@ struct Args {
     segment_offset: u32,
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless
-)]
-fn main() -> io::Result<()> {
-    let args = Args::parse();
+fn main() {
+    if let Err(error) = link(&Args::parse()) {
+        eprintln!("error: {error}");
+        exit(1);
+    }
+}
 
-    let object_files: Vec<ObjectDefinition> = args
+fn read_object(path: &Path) -> io::Result<ObjectDefinition> {
+    let at_path =
+        |kind, message: String| io::Error::new(kind, format!("{}: {message}", path.display()));
+    let contents = read(path).map_err(|error| at_path(error.kind(), error.to_string()))?;
+    ObjectDefinition::from_bytes(&contents)
+        .map_err(|message| at_path(io::ErrorKind::InvalidData, message))
+}
+
+fn link(args: &Args) -> io::Result<()> {
+    let object_files = args
         .input_files
         .iter()
-        // TODO: Handle IO errors in linker
-        // category=Refactoring
-        .map(|object_file_path| read(object_file_path).unwrap())
-        .map(|file_contents| postcard::from_bytes(&file_contents).unwrap())
-        .collect();
+        .map(|path| read_object(path))
+        .collect::<io::Result<Vec<_>>>()?;
 
     let (object_file, debug_info_map) = try_merge_object_definitions(&object_files)
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
 
     let linked_program = link_object(&object_file, args.segment_offset)?;
 
-    write(args.output_file.clone(), linked_program)?;
+    write(&args.output_file, linked_program)?;
 
     // The debugger looks positions up by the physical address the program counter has.
     write_debug_map(
         &debug_info_map.offset_by(args.segment_offset),
-        args.output_file,
+        args.output_file.clone(),
     )?;
 
     Ok(())

@@ -195,7 +195,7 @@ pub fn try_build_object(
             Token::Origin(data) => {
                 if data.offset & 1 != 0 {
                     return Err(AssemblyError {
-                        input_offset: 0,
+                        input_offset: file_position,
                         message: ".ORG requires an even word address".into(),
                     });
                 }

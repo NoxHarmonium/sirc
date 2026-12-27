@@ -28,6 +28,9 @@ pub enum DataType {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DataToken {
+    /// Where the directive starts, as the parser input length left there
+    #[serde(skip)]
+    pub input_length: usize,
     pub size_bytes: u8,
     pub value: DataType,
 }

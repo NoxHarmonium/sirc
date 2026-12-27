@@ -254,7 +254,14 @@ fn parse_origin_token(i: &str) -> AsmResult<Token> {
             ".ORG requires an even word address",
         )));
     }
-    Ok((i, Token::Origin(OriginToken { offset })))
+    let input_length = start.len();
+    Ok((
+        i,
+        Token::Origin(OriginToken {
+            input_length,
+            offset,
+        }),
+    ))
 }
 
 fn parse_comment_(i: &str) -> AsmResult<Token> {
