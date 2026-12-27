@@ -1,0 +1,302 @@
+; The eighth scene: an earthquake, in Mode 2. The back layer is the terrain. The front layer holds
+; the blocks that rise, which lie unseen on the ground until it is scrolled up; cliff tiles rewritten
+; under them fill the gap, and cracks open by rewriting two tiles of the ground. quake.py drew it all.
+;
+; The video memory is the ocean's: quake_scene borrows it, and calls ocean_init to put it back.
+
+.EQU $VIDEO_SEGMENT             #0x0060
+.EQU $WRAM_SEGMENT              #0x0000
+.EQU $PPU_CONFIG                #0x0000
+.EQU $PPU_TILE_SIZE             #0x0001
+.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
+.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
+.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
+.EQU $PPU_BG1_TILE_ADDR         #0x0006
+.EQU $PPU_BG2_TILE_ADDR         #0x0007
+.EQU $PPU_BG3_TILE_ADDR         #0x0008
+.EQU $PPU_BG1_SCROLL_X          #0x000A
+.EQU $PPU_BG2_SCROLL_X          #0x000B
+.EQU $PPU_BG1_SCROLL_Y          #0x000E
+.EQU $PPU_BG2_SCROLL_Y          #0x000F
+.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
+.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
+.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
+.EQU $PPU_INTERRUPT_CONTROL     #0x0016
+.EQU $CONFIG_BLANK              #0x8000
+.EQU $QUAKE_CONFIG              #0x0601      ; Mode 2, no sprites
+.EQU $PALETTE                   #0x6020      ; 16 entries, borrowed and put back
+.EQU $QUAKE_PALETTE             #0x2002
+.EQU $STATUS_MAP                #0xF000      ; demo.sasm's title
+.EQU $FONT_TILES                #0xA000
+.EQU $TEXT_PALETTE              #0xC002
+.EQU $FRONT_MAP                 #0x9C00      ; The ocean's third map,
+.EQU $FRONT_TILES               #0xAC00      ; its 16x16 tiles,
+.EQU $GROUND_MAP                #0xCC00      ; its first map
+.EQU $GROUND_TILES              #0xD880      ; and its second. The cracks are tiles 0 and 1
+.EQU $CLIFF_TILES               #0xAD40      ; Front tile 5 on: 7 cliffs
+.EQU $SCENE                     #0x031B
+.EQU $SCENE_START               #0x0320
+.EQU $LIB_FRAMES                #0x0200
+.EQU $SHOWN                     #0x4A20      ; The height whose tiles are in video memory
+.EQU $STEP                      #0x4A21      ; The height wanted, 0 to 7
+.EQU $SCROLL_X                  #0x4A22
+.EQU $SCROLL_Y                  #0x4A23      ; The ground's; the front is 2 * $STEP further
+.EQU $BORROWED                  #0x4A24
+.EQU $RUMBLE                    #0x4A25      ; ambient.sasm's volume for the noise
+.EQU $SAVED                     #0x4A30      ; 16 words of palette
+
+;;;;;;; When the scene changes, from demo_prepare_title
+
+:quake_scene
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #7
+BRAN|== @quake_load
+MOVI    al, $BORROWED
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @quake_scene_done
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $CONFIG_BLANK
+STOR    (a), r1
+MOVI    r1, $SAVED
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $PALETTE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+BRSR    @ocean_init
+BRAN    @quake_scene_done
+:quake_load
+MOVI    al, $BORROWED
+MOVI    r1, #1
+STOR    (a), r1
+MOVI    al, $SHOWN
+MOVI    r1, #0xFFFF
+STOR    (a), r1
+MOVI    al, $STEP
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $CONFIG_BLANK
+STOR    (a), r1
+MOVI    r1, $PALETTE
+MOVI    r2, $VIDEO_SEGMENT
+MOVI    r3, $SAVED
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    r2, @quake_palette.u
+MOVI    r1, @quake_palette.l
+MOVI    r3, $PALETTE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    r2, @quake_ground_tiles.u
+MOVI    r1, @quake_ground_tiles.l
+MOVI    r3, $GROUND_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #1408                   ; 22 tiles
+BRSR    @lib_memcpy
+MOVI    r2, @quake_ground_map.u
+MOVI    r1, @quake_ground_map.l
+MOVI    r3, $GROUND_MAP
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #1024
+BRSR    @lib_memcpy
+MOVI    r2, @quake_front_tiles.u
+MOVI    r1, @quake_front_tiles.l
+MOVI    r3, $FRONT_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #320                    ; 5 tiles; the cliffs follow each frame
+BRSR    @lib_memcpy
+MOVI    r2, @quake_front_map.u
+MOVI    r1, @quake_front_map.l
+MOVI    r3, $FRONT_MAP
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #1024
+BRSR    @lib_memcpy
+BRSR    @quake_update
+:quake_scene_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; Each frame, from demo_update: calm, tremor, two buckles' worth of quake, and settling
+
+:quake_update
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r7, (a)
+MOVI    al, $SCENE_START
+LOAD    r1, (a)
+SUBR    r7, r1                  ; r7 = frames since the scene began
+
+; The height: from frame 200, one step every 23
+MOVI    r1, #0
+CMPI    r7, #200
+BRAN|<< @quake_height
+MOVR    r2, r7
+SUBI    r2, #200
+MOVR    r1, r2
+SHFT[N] r1, LSL #3
+ADDR    r1, r2
+ADDR    r1, r2
+ADDR    r1, r2                  ; 11 times
+SHFT[N] r1, LSR #8
+CMPI    r1, #7
+BRAN|<< @quake_height
+MOVI    r1, #7
+:quake_height
+MOVI    al, $STEP
+STOR    (a), r1
+
+; The shaking: r3 is 0 (still), 1 (tremor) or 2 (quake)
+MOVI    r3, #0
+CMPI    r7, #110
+BRAN|<< @quake_shake
+MOVI    r3, #1
+CMPI    r7, #190
+BRAN|<< @quake_shake
+MOVI    r3, #2
+CMPI    r7, #390
+BRAN|<< @quake_shake
+MOVI    r3, #1
+CMPI    r7, #460
+BRAN|<< @quake_shake
+MOVI    r3, #0
+:quake_shake
+MOVI    r4, #0                  ; The jolt across and down
+MOVI    r5, #0
+MOVI    r6, #0                  ; The noise's volume
+CMPI    r3, #0
+BRAN|== @quake_scroll
+BRSR    @lib_random
+MOVI    ah, $WRAM_SEGMENT
+MOVR    r4, r1
+MOVR    r5, r1
+SHFT[N] r5, LSR #8
+CMPI    r3, #2
+BRAN|== @quake_big
+ANDI    r4, #0x0003             ; -1 to 2
+ANDI    r5, #0x0003
+SUBI    r4, #1
+SUBI    r5, #1
+MOVI    r6, #60
+BRAN    @quake_scroll
+:quake_big
+ANDI    r4, #0x0007             ; -3 to 4
+ANDI    r5, #0x0007
+SUBI    r4, #3
+SUBI    r5, #3
+MOVI    r6, #150
+:quake_scroll
+MOVI    al, $RUMBLE
+STOR    (a), r6
+MOVR    r1, r7
+SHFT[N] r1, LSR #1
+ADDI    r1, #64
+ADDR    r1, r4
+MOVI    al, $SCROLL_X
+STOR    (a), r1
+MOVR    r1, r7
+SHFT[N] r1, LSR #2
+ADDI    r1, #32
+ADDR    r1, r5
+MOVI    al, $SCROLL_Y
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; In vertical blanking. r2 = the brightness bits
+
+:quake_vblank
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+MOVI    r1, $QUAKE_CONFIG
+ORRR    r1, r2
+STOR    ($PPU_CONFIG, a), r1
+MOVI    r1, #0
+STOR    ($PPU_TILE_SIZE, a), r1
+MOVI    r1, $FRONT_MAP
+STOR    ($PPU_BG1_TILEMAP_ADDR, a), r1
+MOVI    r1, $GROUND_MAP
+STOR    ($PPU_BG2_TILEMAP_ADDR, a), r1
+MOVI    r1, $STATUS_MAP
+STOR    ($PPU_BG3_TILEMAP_ADDR, a), r1
+MOVI    r1, $FRONT_TILES
+STOR    ($PPU_BG1_TILE_ADDR, a), r1
+MOVI    r1, $GROUND_TILES
+STOR    ($PPU_BG2_TILE_ADDR, a), r1
+MOVI    r1, $FONT_TILES
+STOR    ($PPU_BG3_TILE_ADDR, a), r1
+MOVI    r1, $QUAKE_PALETTE
+STOR    ($PPU_BG1_PALETTE_CONFIG, a), r1
+STOR    ($PPU_BG2_PALETTE_CONFIG, a), r1
+MOVI    r1, $TEXT_PALETTE
+STOR    ($PPU_BG3_PALETTE_CONFIG, a), r1
+MOVI    r1, #0x0001             ; Vertical sync only
+STOR    ($PPU_INTERRUPT_CONTROL, a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCROLL_X
+LOAD    r3, (a)
+MOVI    al, $SCROLL_Y
+LOAD    r4, (a)
+MOVI    al, $STEP
+LOAD    r5, (a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+STOR    ($PPU_BG1_SCROLL_X, a), r3
+STOR    ($PPU_BG2_SCROLL_X, a), r3
+STOR    ($PPU_BG2_SCROLL_Y, a), r4
+MOVR    r1, r5
+SHFT[N] r1, LSL #1
+ADDR    r1, r4
+STOR    ($PPU_BG1_SCROLL_Y, a), r1  ; 2 pixels higher a step
+
+; New tiles when the height changes
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SHOWN
+LOAD    r1, (a)
+CMPR    r1, r5
+BRAN|== @quake_vblank_done
+STOR    (a), r5
+STOR -(s), r5
+MOVR    r1, r5                  ; 7 tiles, 448 words, a height
+SHFT[N] r1, LSL #6
+MOVR    r2, r1
+SHFT[N] r2, LSL #3
+SUBR    r2, r1
+MOVR    r1, r2
+MOVI    r3, @quake_cliffs.l
+ADDR    r1, r3
+MOVI    r2, @quake_cliffs.u
+MOVI    r3, $CLIFF_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #448
+BRSR    @lib_memcpy
+LOAD r1, (s)+
+SHFT[N] r1, LSL #7              ; 2 tiles, 128 words
+MOVI    r3, @quake_cracks.l
+ADDR    r1, r3
+MOVI    r2, @quake_cracks.u
+MOVI    r3, $GROUND_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #128
+BRSR    @lib_memcpy
+:quake_vblank_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS

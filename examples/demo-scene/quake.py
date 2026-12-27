@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Draws the earthquake scene's terrain and writes it as quake_art.sasm: original art, from noise.
+
+The scene has two isometric layers. The back one is the whole terrain, flat. The front one holds
+only the blocks that are going to rise: at height 0 they lie exactly on the ground and can't be
+seen. As quake.sasm scrolls the front layer up, the gap under each block is filled by cliff tiles,
+of which there is one set for each height. Cracks open in the back layer the same way, by
+rewriting the tiles under them.
+
+usage: quake.py > quake_art.sasm
+"""
+
+import math
+import random
+
+CELLS = 32  # The map's size each way
+SIZE = 16  # Texels in a tile each way
+HEIGHTS = 8  # Steps of 2 pixels: 0 to 14
+
+# Palette entries 1 to 15. Entry 0 is transparent
+COLOURS = [
+    (0, 0, 0),
+    (46, 74, 36),  # 1 grass, dark
+    (66, 98, 46),  # 2 grass
+    (92, 120, 54),  # 3 grass, light
+    (132, 126, 74),  # 4 dry grass
+    (84, 62, 42),  # 5 earth, dark
+    (118, 90, 60),  # 6 earth
+    (178, 160, 116),  # 7 sand
+    (32, 60, 88),  # 8 water, deep
+    (46, 84, 114),  # 9 water
+    (92, 132, 150),  # 10 water, light
+    (70, 66, 62),  # 11 rock, dark
+    (106, 100, 92),  # 12 rock
+    (142, 134, 120),  # 13 rock, light
+    (26, 18, 12),  # 14 the dark of a crack
+    (150, 108, 72),  # 15 a layer in a cliff
+]
+CRACK = 14
+
+# name: (colours, weights)
+GROUND = {
+    "grass": ((2, 1, 3), (12, 3, 2)),
+    "forest": ((1, 2, 14), (10, 4, 1)),
+    "meadow": ((3, 2, 4), (8, 4, 3)),
+    "dry": ((4, 3, 6), (10, 3, 2)),
+    "earth": ((6, 5, 4), (10, 3, 2)),
+    "sand": ((7, 4, 6), (14, 2, 1)),
+    "shallows": ((9, 10, 8), (12, 3, 2)),
+    "water": ((8, 9), (12, 3)),
+    "rock": ((12, 11, 13), (10, 4, 3)),
+    "peak": ((13, 12, 11), (10, 4, 1)),
+}
+RAISED = ("grass", "meadow", "dry", "rock")  # Kinds that a block's top may be
+
+
+def texture(name, seed):
+    rnd = random.Random(f"{name}{seed}")
+    colours, weights = GROUND[name]
+    tile = [[rnd.choices(colours, weights)[0] for _ in range(SIZE)] for _ in range(SIZE)]
+    if name in ("water", "shallows"):
+        tile = [[colours[0]] * SIZE for _ in range(SIZE)]
+        for _ in range(7):  # Ripples, level on the screen: along u and v together
+            u, v = rnd.randrange(SIZE), rnd.randrange(SIZE)
+            for i in range(rnd.randint(2, 4)):
+                tile[(v - i) % SIZE][(u + i) % SIZE] = colours[1]
+    return tile
+
+
+def noise(seed, spacing):
+    """Value noise that wraps round the map."""
+    rnd = random.Random(seed)
+    n = CELLS // spacing
+    lattice = [[rnd.random() for _ in range(n)] for _ in range(n)]
+
+    def at(u, v):
+        x, y = u / spacing, v / spacing
+        x0, y0 = int(x), int(y)
+        fx, fy = x - x0, y - y0
+        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+
+        def p(i, j):
+            return lattice[j % n][i % n]
+
+        top = p(x0, y0) * (1 - fx) + p(x0 + 1, y0) * fx
+        bottom = p(x0, y0 + 1) * (1 - fx) + p(x0 + 1, y0 + 1) * fx
+        return top * (1 - fy) + bottom * fy
+
+    return at
+
+
+def terrain():
+    broad, fine, damp = noise(11, 8), noise(23, 4), noise(31, 4)
+    kinds = {}
+    for v in range(CELLS):
+        for u in range(CELLS):
+            h = 0.72 * broad(u, v) + 0.28 * fine(u, v)
+            if h < 0.30:
+                kind = "water"
+            elif h < 0.36:
+                kind = "shallows"
+            elif h < 0.41:
+                kind = "sand"
+            elif h < 0.62:
+                kind = "forest" if damp(u, v) > 0.62 else "meadow" if damp(u, v) < 0.36 else "grass"
+            elif h < 0.69:
+                kind = "dry" if damp(u, v) < 0.6 else "earth"
+            elif h < 0.78:
+                kind = "rock"
+            else:
+                kind = "peak"
+            kinds[u, v] = kind
+    return kinds
+
+
+def raised_blocks(kinds):
+    """Clumps of dry land that will rise."""
+    lift = noise(47, 4)
+    return {
+        c for c, k in kinds.items() if lift(*c) > 0.60 and k not in ("water", "shallows", "sand")
+    }
+
+
+def cracks(kinds, raised):
+    """Two fissures, one along u and one along v, over flat land clear of the cliffs."""
+    taken = {((u + du) % CELLS, (v + dv) % CELLS) for u, v in raised for du in (0, 1) for dv in (0, 1)}
+    found = {}
+    rnd = random.Random(5)
+    for axis in (0, 1):
+        for line in (5, 14, 22, 29):
+            for i in range(CELLS):
+                c = (i, line) if axis == 0 else (line, i)
+                if c not in taken and kinds[c] not in ("water", "shallows") and rnd.random() < 0.93:
+                    found[c] = axis
+    return found
+
+
+def crack_tile(axis, step, base):
+    """The base tile with a fissure along u (axis 0) or v, wider at each step."""
+    rnd = random.Random(f"crack{axis}")
+    jag = [8 + rnd.randint(-2, 2) for _ in range(SIZE + 1)]
+    jag[0] = jag[SIZE] = 8  # Neighbouring cells join up
+    tile = [row[:] for row in base]
+    for along in range(SIZE):
+        width = step * (0.8 if step < 4 else 0.95)
+        for across in range(SIZE):
+            d = across - jag[along]
+            if step and -width / 2 <= d < width / 2:
+                u, v = (along, across) if axis == 0 else (across, along)
+                tile[v][u] = 5 if d < -width / 2 + 1 and width > 2 else CRACK
+    return tile
+
+
+def cliff_tile(pattern, height):
+    """What shows in an empty front cell below raised neighbours, for one height.
+
+    pattern's bits say which of the cells (u-1, v), (u, v-1) and (u-1, v-1) are raised. A pixel
+    (u, v) of this cell is wall if the pixel k above it, which is texel (u-k, v-k), is raised.
+    """
+    tile = [[0] * SIZE for _ in range(SIZE)]
+    bit = {(-1, 0): 1, (0, -1): 2, (-1, -1): 4}
+    for v in range(SIZE):
+        for u in range(SIZE):
+            for k in range(1, height + 1):
+                cell = ((u - k) // SIZE, (v - k) // SIZE)
+                if cell != (0, 0) and pattern & bit[cell]:
+                    # Which edge was crossed: +u is the right-hand face, in shadow
+                    right = (u - k) // SIZE != (u - k + 1) // SIZE
+                    depth = height - k  # Pixels above the foot of the wall
+                    from_top = k
+                    grain = (u * 7 + v * 3) % 11 == 0
+                    if from_top <= 2:
+                        colour = 1 if right else 3  # Turf hanging over the edge
+                    elif depth % 6 == 2:
+                        colour = 6 if right else 15
+                    elif right:
+                        colour = 11 if grain else 5
+                    else:
+                        colour = 12 if grain else 6
+                    tile[v][u] = colour
+                    break
+    return tile
+
+
+def staircase(tile):
+    """A tile in Mode 2's format (SIRCADA reference manual, section 7.4)."""
+    words = [0] * 64
+    for v in range(SIZE):
+        for u in range(SIZE):
+            i = (u - v) % 4
+            a, b = u - i // 2, v + (0, 1, 1, 2)[i]
+            word = 16 * (((a - b) % 16) // 4) + a % 16
+            words[word] |= tile[v][u] << (12 - 4 * i)
+    return words
+
+
+def data(label, words):
+    words = words + [0] * (len(words) % 2)
+    lines = [f".DQ #0x{a:04X}{b:04X}" for a, b in zip(words[::2], words[1::2])]
+    print(f":{label}")
+    print("\n".join(lines))
+
+
+def main():
+    kinds = terrain()
+    raised = raised_blocks(kinds)
+    split = cracks(kinds, raised)
+
+    # The back layer. Tiles 0 and 1 are the cracks, rewritten as they open: they start as grass
+    plain = texture("grass", 0)
+    ground_tiles = [plain, plain]
+    numbers = {}
+    for kind in GROUND:
+        for variant in (0, 1):
+            numbers[kind, variant] = len(ground_tiles)
+            ground_tiles.append(texture(kind, variant))
+    pick = random.Random(9)
+    variants = {c: pick.randrange(2) for c in kinds}
+    ground_map = []
+    for v in range(CELLS):
+        for u in range(CELLS):
+            c = (u, v)
+            ground_map.append(split[c] if c in split else numbers[kinds[c], variants[c]])
+
+    # The front layer: tile 0 empty, then the tops, then a cliff for each pattern of neighbours
+    tops = [(k if k in RAISED else "grass") for k in GROUND]
+    tops = list(dict.fromkeys(tops))
+    front_tiles = [[[0] * SIZE for _ in range(SIZE)]] + [texture(k, 0) for k in tops]
+    first_cliff = len(front_tiles)
+    front_map = []
+    for v in range(CELLS):
+        for u in range(CELLS):
+            if (u, v) in raised:
+                kind = kinds[u, v] if kinds[u, v] in RAISED else "grass"
+                front_map.append(1 + tops.index(kind))
+                continue
+            pattern = 0
+            for bit, (du, dv) in ((1, (-1, 0)), (2, (0, -1)), (4, (-1, -1))):
+                if ((u + du) % CELLS, (v + dv) % CELLS) in raised:
+                    pattern |= bit
+            front_map.append(first_cliff + pattern - 1 if pattern else 0)
+
+    assert len(ground_tiles) <= 30 and first_cliff + 7 <= 16, "over the scene's video memory"
+
+    palette = [(r >> 3) << 10 | (g >> 3) << 5 | b >> 3 for r, g, b in COLOURS]
+    print("; The earthquake scene's art. Made by quake.py: don't edit it")
+    print(f"; {len(ground_tiles)} ground tiles, {first_cliff} front tiles before the 7 cliffs\n")
+    data("quake_palette", palette)
+    data("quake_ground_tiles", [w for t in ground_tiles for w in staircase(t)])
+    data("quake_ground_map", ground_map)
+    data("quake_front_tiles", [w for t in front_tiles for w in staircase(t)])
+    data("quake_front_map", front_map)
+    data(
+        "quake_cliffs",
+        [w for h in range(HEIGHTS) for p in range(1, 8) for w in staircase(cliff_tile(p, 2 * h))],
+    )
+    data(
+        "quake_cracks",
+        [w for s in range(HEIGHTS) for axis in (0, 1) for w in staircase(crack_tile(axis, s, plain))],
+    )
+
+
+main()

@@ -18,6 +18,9 @@
 .EQU $RAIN                      #5
 .EQU $NOTE_ON                   #0x8030      ; Note 48
 .EQU $RAIN_VOLUME               #44
+.EQU $QUAKE                     #7
+.EQU $QUAKE_NOTE                #0x8018      ; The same noise two octaves down: a rumble
+.EQU $RUMBLE                    #0x4A25      ; quake.sasm's volume for it
 
 ;;;;;;; Set-up, after lib_sound_init, while the screen is blank
 
@@ -58,6 +61,8 @@ BRAN|== @ambient_this
 MOVI    r3, $RAIN
 CMPI    r2, #4
 BRAN|== @ambient_this
+CMPI    r2, $QUAKE
+BRAN|== @ambient_this
 MOVI    r1, #0                      ; A quiet scene. stress_scene has stopped the voice
 MOVI    al, $PLAYING
 STOR    (a), r1
@@ -75,8 +80,15 @@ STOR    (#0, a), r1                 ; The processor's, not a sequencer's
 STOR    (#1, a), r1
 STOR    (#3, a), r3                 ; Instrument
 MOVI    r1, $NOTE_ON
+CMPI    r2, $QUAKE
+MOVI|== r1, $QUAKE_NOTE
 STOR    (#6, a), r1
 :ambient_volume
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RUMBLE
+LOAD    r4, (a)
+CMPI    r2, $QUAKE
+BRAN|== @ambient_fade
 MOVI    r4, $RAIN_VOLUME
 CMPI    r3, $RAIN
 BRAN|== @ambient_fade
