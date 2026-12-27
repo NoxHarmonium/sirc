@@ -44,6 +44,17 @@
 .EQU $RAY_TILES                 #0x9100      ; Tile 0 is empty, then 12 rows of 12
 .EQU $LAMP_TILE                 #0xABD0      ; Tile 189 of the font's set
 .EQU $LAMP_CELL                 #0xF03E      ; Row 1, column 30
+; The line numbers in the top left corner, both read from the chip's VLINE register: the line the
+; split's interrupt ran on (143), and the line by which vertical blanking's work was done
+.EQU $PPU_VLINE                 #0x001A
+.EQU $DIGIT_TILES               #0xA370      ; Tiles 55 to 63 of the font's set: the digits 0 to 8,
+.EQU $DIGIT_NINE                #0xA7C0      ; and tile 124: 9
+.EQU $SPLIT_SEEN                #0x48D0
+.EQU $BLANK_SEEN                #0x48D1
+.EQU $NUMBER_ENTRIES            #0x48D2      ; 6 words: both numbers' cells, ready to copy
+.EQU $SCENE_NOW                 #0x031B      ; demo.sasm's $SCENE
+.EQU $SPLIT_CELLS               #0xF021      ; Row 1, column 1
+.EQU $BLANK_CELLS               #0xF041      ; Row 2, column 1
 .EQU $TERRAIN_TILES             #0x8000
 .EQU $TERRAIN_MAP               #0xE800
 .EQU $SPLIT_LINE                #143
@@ -106,6 +117,25 @@ MOVI    r3, $LAMP_TILE
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_fill
+MOVI    r1, @ray_digits.l
+MOVI    r2, @ray_digits.u
+MOVI    r3, $DIGIT_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #144
+BRSR    @lib_memcpy
+MOVI    r1, @ray_digit_nine.l
+MOVI    r2, @ray_digit_nine.u
+MOVI    r3, $DIGIT_NINE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    ah, $VIDEO_SEGMENT      ; The digits are white on black
+MOVI    al, #0x6009
+MOVI    r1, #0x7FFF
+STOR    (a), r1
+MOVI    al, #0x600A
+MOVI    r1, #0
+STOR    (a), r1
 ; Cells: column 10 and row 4 onwards
 MOVI    r7, #0                  ; Cell
 MOVI    r6, #0                  ; Column
@@ -940,8 +970,88 @@ ADDI    r1, #0x9110             ; Tile 1
 MOVI    lh, $VIDEO_SEGMENT
 MOVR    ll, r1
 DMAT    a, l, #192
+
+; The line numbers, as ray_numbers left them. The blank's line is read last, so that it covers all
+; the work above
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NUMBER_ENTRIES
+LOAD    r1, (#0, a)
+LOAD    r2, (#1, a)
+LOAD    r3, (#2, a)
+LOAD    r4, (#3, a)
+LOAD    r5, (#4, a)
+LOAD    r6, (#5, a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $SPLIT_CELLS
+STOR    (#0, a), r1
+STOR    (#1, a), r2
+STOR    (#2, a), r3
+MOVI    al, $BLANK_CELLS
+STOR    (#0, a), r4
+STOR    (#1, a), r5
+STOR    (#2, a), r6
+MOVI    al, $PPU_VLINE
+LOAD    r1, (a)
+ANDI    r1, #0x01FF
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BLANK_SEEN
+STOR    (a), r1
 LOAD ll, (s)+
 LOAD lh, (s)+
+RETS
+
+;;;;;;; Each frame, from demo_update: turns the two line numbers into digits, outside the blank
+
+:ray_numbers
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE_NOW
+LOAD    r1, (a)
+CMPI    r1, #5
+BRAN|!= @ray_numbers_done
+MOVI    al, $SPLIT_SEEN
+LOAD    r1, (a)
+MOVI    r3, $NUMBER_ENTRIES
+BRSR    @ray_number
+MOVI    al, $BLANK_SEEN
+LOAD    r1, (a)
+MOVI    r3, #0x48D5             ; $NUMBER_ENTRIES + 3
+BRSR    @ray_number
+:ray_numbers_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Three digits of r1 (under 1000) as status layer entries at r3. No divide: the maths coprocessor
+; is the ray tracer's. ah is working memory
+:ray_number
+MOVI    r4, #100
+BRAN    @ray_digit
+:ray_tens
+MOVI    r4, #10
+BRAN    @ray_digit
+:ray_units
+MOVI    r4, #1
+:ray_digit
+MOVI    r2, #55                 ; The tile of digit 0
+:ray_digit_count
+CMPR    r1, r4
+BRAN|CS @ray_digit_counted
+SUBR    r1, r4
+ADDI    r2, #1
+BRAN    @ray_digit_count
+:ray_digit_counted
+CMPI    r2, #64
+MOVI|== r2, #124                ; 9 is elsewhere
+ORRI    r2, #0x3000             ; In front of everything, palette selection 4
+MOVR    al, r3
+STOR    (a), r2
+ADDI    r3, #1
+CMPI    r4, #100
+BRAN|== @ray_tens
+CMPI    r4, #10
+BRAN|== @ray_units
 RETS
 
 ;;;;;;; The line interrupt at the split, entered from demo_line_irq with ah, al and r1 saved
@@ -968,6 +1078,12 @@ MOVI    r1, #0
 STOR    ($PPU_BG2_SCROLL_Y, a), r1
 MOVI    r1, $SPLIT_LINE
 STOR    ($PPU_LINE_COMPARE, a), r1   ; Writing the line again acknowledges the interrupt
+MOVI    al, $PPU_VLINE
+LOAD    r1, (a)
+ANDI    r1, #0x01FF
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SPLIT_SEEN
+STOR    (a), r1
 LOAD r2, (s)+
 LOAD r1, (s)+
 LOAD al, (s)+
@@ -975,6 +1091,90 @@ LOAD ah, (s)+
 RETE
 
 ;;;;;;; Data
+
+; 5 by 7 digits in 8 by 8 tiles: colour 9 on colour 10
+:ray_digits
+.DQ #0xAA999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xA9AA99AA
+.DQ #0xA9A9A9AA
+.DQ #0xA99AA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA999AAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAA9AAAA
+.DQ #0xAA99AAAA
+.DQ #0xAAA9AAAA
+.DQ #0xAAA9AAAA
+.DQ #0xAAA9AAAA
+.DQ #0xAAA9AAAA
+.DQ #0xAA999AAA
+.DQ #0xAAAAAAAA
+.DQ #0xAA999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xAAAAA9AA
+.DQ #0xAAA99AAA
+.DQ #0xAA9AAAAA
+.DQ #0xA9AAAAAA
+.DQ #0xA99999AA
+.DQ #0xAAAAAAAA
+.DQ #0xA9999AAA
+.DQ #0xAAAAA9AA
+.DQ #0xAAAAA9AA
+.DQ #0xAA999AAA
+.DQ #0xAAAAA9AA
+.DQ #0xAAAAA9AA
+.DQ #0xA9999AAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAAA9AAA
+.DQ #0xAAA99AAA
+.DQ #0xAA9A9AAA
+.DQ #0xA9AA9AAA
+.DQ #0xA99999AA
+.DQ #0xAAAA9AAA
+.DQ #0xAAAA9AAA
+.DQ #0xAAAAAAAA
+.DQ #0xA99999AA
+.DQ #0xA9AAAAAA
+.DQ #0xA9999AAA
+.DQ #0xAAAAA9AA
+.DQ #0xAAAAA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA999AAA
+.DQ #0xAAAAAAAA
+.DQ #0xAAA99AAA
+.DQ #0xAA9AAAAA
+.DQ #0xA9AAAAAA
+.DQ #0xA9999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA999AAA
+.DQ #0xAAAAAAAA
+.DQ #0xA99999AA
+.DQ #0xAAAAA9AA
+.DQ #0xAAAA9AAA
+.DQ #0xAAA9AAAA
+.DQ #0xAA9AAAAA
+.DQ #0xAA9AAAAA
+.DQ #0xAA9AAAAA
+.DQ #0xAAAAAAAA
+.DQ #0xAA999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA999AAA
+.DQ #0xAAAAAAAA
+:ray_digit_nine
+.DQ #0xAA999AAA
+.DQ #0xA9AAA9AA
+.DQ #0xA9AAA9AA
+.DQ #0xAA9999AA
+.DQ #0xAAAAA9AA
+.DQ #0xAAAA9AAA
+.DQ #0xAA99AAAA
+.DQ #0xAAAAAAAA
 
 ; Two spheres: centre, radius^2, C.C - r^2, first colour, reflection shift, light shift, sheen
 :ray_sphere_data
