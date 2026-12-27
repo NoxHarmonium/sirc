@@ -1,0 +1,33 @@
+---
+source: apps/toolchain/tests/utils/error_formatter_test.rs
+expression: report
+---
+error: expected an operand, found the end of the line
+  --> test.sasm:2:9
+1 | NOOP
+2 | MOVI r1,
+  |         ^
+
+error: expected a number, label or constant, found the end of the line
+  --> test.sasm:2:4
+1 | NOOP
+2 | .DW
+  |    ^
+
+error: expected a number, found the end of the line
+  --> test.sasm:2:5
+1 | NOOP
+2 | .ORG
+  |     ^
+
+error: expected `#` or `$`, found the end of the line
+  --> test.sasm:2:8
+1 | NOOP
+2 | .EQU $A
+  |        ^
+
+error: expected `)`, found the end of the line
+  --> test.sasm:2:16
+1 | NOOP
+2 | LOAD r1, (#1, a
+  |                ^

@@ -24,7 +24,12 @@ fn test_no_input() {
         input,
         "Expected parsing to fail for invalid LOAD addressing mode",
     );
-    assert_snapshot!(combined, @"error: expected a statement");
+    assert_snapshot!(combined, @"
+    error: expected a statement
+      --> test.sasm:1:1
+    1 | 
+      | ^
+    ");
 }
 
 #[test]
@@ -120,8 +125,10 @@ fn test_store_invalid_addressing_mode_error_context() {
     expected a form like:
       STOR (#1, a), r1
       STOR (r2, a), r1
+      STOR (r2, a), r1, LSL #1
       STOR -(#1, a), r1
       STOR -(r2, a), r1
+      STOR -(r2, a), r1, LSL #1
     ");
 }
 
@@ -161,6 +168,7 @@ fn test_arithmetic_register_invalid_mode_error_context() {
     3 | ADDR r3, r4
     expected a form like:
       ADDR r1, r2
+      ADDR r1, r2, LSL #1
       ADDR r1, r2, r3
       ADDR r1, r2, r3, LSL #1
     ");
@@ -225,6 +233,7 @@ fn test_ljmp_invalid_mode_error_context() {
     expected a form like:
       LJMP a
       LJMP a, #1
+      LJMP a, @label
       LJMP a, r1
     ");
 }
@@ -247,6 +256,7 @@ fn test_ljsr_invalid_mode_error_context() {
     expected a form like:
       LJSR a
       LJSR a, #1
+      LJSR a, @label
       LJSR a, r1
       LJSR (#1, s)+
       LJSR (r1, s)+
@@ -290,6 +300,13 @@ fn test_common_mistakes() {
         "STOR r1, (a)",
         "ADDR r1, r2, r3, LSX #1",
         "ADDR r1, r2, LSL #16",
+        "SHFT r1, LSL #-1",
+        "ADDR r1, r2, lsl #1",
+        "ADDR r1, r2, ZZZ #1",
+        "ADDI r1, target",
+        "MOVR r1, 2",
+        ".ORG 1",
+        "ADDR r1, r2 LSL #1",
         ".DW 5",
         ".ORG #2",
         ".EQU X #1",
@@ -302,13 +319,28 @@ fn test_common_mistakes() {
 }
 
 #[test]
-fn test_every_operand_example_assembles() {
-    use toolchain::parsers::opcodes::operand_examples;
+fn test_errors_at_the_end_of_the_file_are_located() {
+    let report: String = [
+        "NOOP\nMOVI r1,\n",
+        "NOOP\n.DW\n",
+        "NOOP\n.ORG\n",
+        "NOOP\n.EQU $A\n",
+        "NOOP\nLOAD r1, (#1, a\n",
+    ]
+    .iter()
+    .map(|source| test_error_formatting(source, source))
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert_snapshot!(report);
+}
 
+/// Every instruction mnemonic that the parser knows.
+fn mnemonics() -> Vec<&'static str> {
     // The parser reports every mnemonic it tries, so no second list of them is needed here
     let result =
         final_parser::<&str, Vec<Token>, ErrorTree<&str>, ErrorTree<Location>>(parse_tokens)("?\n");
     let tree = result.expect_err("? is not a statement").to_string();
+    let tree: &'static str = Box::leak(tree.into_boxed_str());
     let mnemonics: Vec<&str> = tree
         .split("expected \"")
         .skip(1)
@@ -316,8 +348,14 @@ fn test_every_operand_example_assembles() {
         .filter(|tag| tag.len() > 1 && tag.chars().all(|c| c.is_ascii_uppercase()))
         .collect();
     assert!(mnemonics.len() > 40, "{mnemonics:?}");
+    mnemonics
+}
 
-    for mnemonic in mnemonics {
+#[test]
+fn test_every_operand_example_assembles() {
+    use toolchain::parsers::opcodes::operand_examples;
+
+    for mnemonic in mnemonics() {
         let examples = operand_examples(mnemonic);
         // No examples means that the instruction takes no operands
         let lines = if examples.is_empty() {
@@ -336,4 +374,102 @@ fn test_every_operand_example_assembles() {
             assert!(result.is_ok(), "{line}: {}", result.unwrap_err());
         }
     }
+}
+
+/// The kind of an operand, ignoring which register or value it happens to use.
+fn kind(operand: &str) -> String {
+    match operand {
+        "r1" | "r2" | "r3" | "r7" => "register".to_string(),
+        "a" | "s" | "l" => "address register".to_string(),
+        "#1" | "#2" | "#64" | "$c" => "value".to_string(),
+        "@label" => "label".to_string(),
+        _ if operand.starts_with("LSL ") => "shift".to_string(),
+        _ => {
+            // Which registers and displacement are used does not matter, only the shape
+            let prefix = if operand.starts_with('-') { "-" } else { "" };
+            let suffix = if operand.ends_with('+') { "+" } else { "" };
+            let inner = operand.trim_start_matches('-').trim_end_matches('+');
+            let offset = if inner.starts_with("(r") {
+                "register"
+            } else {
+                "value"
+            };
+            format!("{prefix}({offset}){suffix}")
+        }
+    }
+}
+
+/// Splits an example at the commas that are not inside parentheses.
+fn split(operands: &str) -> Vec<&str> {
+    let mut depth = 0;
+    operands
+        .split(|c| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            c == ',' && depth == 0
+        })
+        .map(str::trim)
+        .collect()
+}
+
+/// Tries every short combination of operands, so that a form which assembles but is not listed
+/// in the examples fails here.
+#[test]
+fn test_every_supported_operand_form_has_an_example() {
+    use std::collections::BTreeSet;
+    use toolchain::parsers::opcodes::operand_examples;
+
+    let operands = [
+        "r1",
+        "r7",
+        "a",
+        "#1",
+        "@label",
+        "(#1, a)",
+        "(@label, a)",
+        "(a)",
+        "(r2, a)",
+        "(#1, s)+",
+        "(r2, s)+",
+        "-(#1, s)",
+        "-(r2, s)",
+        "LSL #1",
+    ];
+    let mut missing = Vec::new();
+    for mnemonic in mnemonics() {
+        let listed: BTreeSet<Vec<String>> = operand_examples(mnemonic)
+            .iter()
+            .map(|example| split(example).into_iter().map(kind).collect())
+            .collect();
+        let mut lines: Vec<Vec<&str>> = vec![Vec::new()];
+        let mut unlisted = BTreeSet::new();
+        for length in 1..=4 {
+            lines = lines
+                .iter()
+                .flat_map(|line| {
+                    operands
+                        .iter()
+                        // Only shifts can follow three operands
+                        .filter(move |operand| length < 4 || operand.starts_with("LSL"))
+                        .map(move |operand| [line.as_slice(), &[operand]].concat())
+                })
+                .collect();
+            for line in &lines {
+                let source = format!("{mnemonic} {}\n", line.join(", "));
+                if parse_tokens(&source).is_ok() {
+                    let kinds: Vec<String> = line.iter().map(|o| kind(o)).collect();
+                    if !listed.contains(&kinds) {
+                        unlisted.insert(kinds.join(", "));
+                    }
+                }
+            }
+        }
+        if !unlisted.is_empty() {
+            missing.push(format!("{mnemonic}: {unlisted:?}"));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }

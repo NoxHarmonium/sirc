@@ -4,7 +4,8 @@
 //! source say anything about what the programmer meant, so everything else is used just to find
 //! out which words the parser would have accepted at the start of the statement.
 
-use crate::parsers::instruction::MISSING_WHITESPACE;
+use crate::parsers::instruction::{CONDITION_CODES, MISSING_WHITESPACE, SHIFT_TYPES};
+use crate::parsers::shared::parse_tokens;
 use nom_supreme::error::{BaseErrorKind, Expectation, GenericErrorTree, StackContext};
 use nom_supreme::final_parser::Location;
 use std::error::Error;
@@ -17,10 +18,11 @@ const MAX_SUGGESTIONS: usize = 4;
 /// Words further than this from a mnemonic are not offered as a suggestion.
 const MAX_WORD_DISTANCE: usize = 2;
 
-const CONDITION_CODES: [&str; 16] = [
-    "AL", "==", "!=", "CS", "CC", "NS", "NC", "OS", "OC", "HI", "LO", ">=", "<<", ">>", "<=", "NV",
+/// Words that are never suggested as label names.
+const REGISTER_NAMES: [&str; 20] = [
+    "r1", "r2", "r3", "r4", "r5", "r6", "r7", "lh", "ll", "ah", "al", "ph", "pl", "sh", "sl", "sr",
+    "a", "s", "p", "l",
 ];
-const SHIFT_TYPES: [&str; 7] = ["NUL", "LSL", "LSR", "ASL", "ASR", "RTL", "RTR"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -157,49 +159,90 @@ fn split_operands(text: &str) -> Vec<&str> {
     .collect()
 }
 
+fn parses(line: &str) -> bool {
+    parse_tokens(&format!("{line}\n")).is_ok()
+}
+
 /// Looks for common mistakes in the operands of a statement.
+///
+/// The mistake is guessed from how an operand is spelled, so every suggested correction is parsed
+/// first. A hint is only given if following it produces a statement that the assembler accepts.
 fn operand_hint(statement: &str) -> Option<String> {
     let code = statement.split(';').next().unwrap_or_default().trim();
-    let (mnemonic, operands) = code.split_once(char::is_whitespace)?;
-    // `.EQU $NAME #1` separates its two parts with a space
-    if mnemonic == ".EQU" {
-        return None;
-    }
-    let operands = split_operands(operands);
-    if mnemonic.starts_with("STOR")
-        && matches!(operands.as_slice(), [first, second] if !first.contains('(') && second.contains('('))
-    {
-        return Some("STOR takes the address first and then the register".to_string());
-    }
-    for operand in operands {
-        let word = first_word(operand);
-        let is_shift = SHIFT_TYPES.contains(&word);
-        if operand.starts_with(|c: char| c.is_ascii_digit()) {
+    let (mnemonic, text) = code.split_once(char::is_whitespace)?;
+    let operands = split_operands(text);
+    let rewritten = |operands: &[&str]| format!("{mnemonic} {}", operands.join(", "));
+    let is_fixed_by = |index: usize, replacement: &str| {
+        let mut fixed = operands.clone();
+        fixed[index] = replacement;
+        parses(&rewritten(&fixed))
+    };
+
+    if let [first, second] = operands.as_slice() {
+        if first.starts_with('r') && second.contains('(') && parses(&rewritten(&[second, first])) {
             return Some(format!(
-                "immediate number values must be prefixed with `#`: `#{word}`"
+                "{mnemonic} takes the address first and then the register"
             ));
         }
-        if operand.starts_with('[') {
-            return Some("memory operands are written in parentheses, e.g. `(#0, a)`".to_string());
-        }
+    }
+    for (index, &operand) in operands.iter().enumerate() {
+        let word = first_word(operand);
+        let argument = operand[word.len()..].trim_start();
+
         if let Some(number) = word.strip_prefix('r') {
             if number.parse::<u32>().is_ok_and(|n| !(1..=7).contains(&n)) {
                 return Some(format!("there is no register `{word}`, use `r1` to `r7`"));
             }
         }
-        if word.len() == 3 && !is_shift && word.chars().all(|c| c.is_ascii_uppercase()) {
-            let suggestions = closest(word, &SHIFT_TYPES, MAX_WORD_DISTANCE);
-            return Some(format!("did you mean {}?", quoted_list(&suggestions)));
+        if operand.starts_with(|c: char| c.is_ascii_digit())
+            && is_fixed_by(index, &format!("#{word}"))
+        {
+            return Some(format!(
+                "immediate number values must be prefixed with `#`: `#{word}`"
+            ));
         }
-        let is_name = word.len() > 2 && word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-        if is_name {
+        if let Some(number) = operand.strip_prefix('#') {
+            if mnemonic == ".ORG" && is_fixed_by(index, number) {
+                return Some("`.ORG` takes a number without `#`".to_string());
+            }
+        }
+        if let Some(inner) = operand.strip_prefix('[').and_then(|o| o.strip_suffix(']')) {
+            let fixed = format!("({inner})");
+            if is_fixed_by(index, &fixed) {
+                return Some(format!(
+                    "memory operands are written in parentheses: `{fixed}`"
+                ));
+            }
+        }
+        // A shift type, possibly misspelled or in lower case
+        if !argument.is_empty() && word.len() == 3 {
+            let shifts: Vec<&str> = SHIFT_TYPES.iter().map(|(name, _)| *name).collect();
+            // Only the nearest matches, so that an exact one in the wrong case stands alone
+            let suggestions = (0..=1)
+                .map(|distance| {
+                    closest(word, &shifts, distance)
+                        .into_iter()
+                        .filter(|shift| is_fixed_by(index, &format!("{shift} {argument}")))
+                        .collect::<Vec<_>>()
+                })
+                .find(|found| !found.is_empty())
+                .unwrap_or_default();
+            if !suggestions.is_empty() {
+                return Some(format!("did you mean {}?", quoted_list(&suggestions)));
+            }
+        }
+        if !REGISTER_NAMES.contains(&word)
+            && word.starts_with(|c: char| c.is_ascii_alphabetic())
+            && is_fixed_by(index, &format!("@{word}"))
+        {
             return Some(format!("labels are referenced with `@`: `@{word}`"));
         }
-        if mnemonic == ".ORG" && operand.starts_with('#') {
-            return Some("`.ORG` takes a number without `#`".to_string());
-        }
-        if !is_shift && !operand.contains('(') && operand.contains(char::is_whitespace) {
-            return Some("operands are separated by commas".to_string());
+        if argument.contains(|c: char| !c.is_whitespace()) && !operand.contains('(') {
+            let mut fixed = operands.clone();
+            fixed.splice(index..=index, [word, argument]);
+            if parses(&rewritten(&fixed)) {
+                return Some("operands are separated by commas".to_string());
+            }
         }
     }
     None
@@ -266,11 +309,18 @@ pub fn diagnose(source: &str, tree: &ParseErrorTree) -> Diagnostic {
             .and_then(|text| text.get(column.saturating_sub(1)..))
             .unwrap_or_default()
     };
-    let diagnostic = |(line, column): Position, message: String, hint: Option<String>| Diagnostic {
-        line,
-        column,
-        message,
-        hint,
+    // The parser can consume the last newline, which puts a failure past the final line
+    let diagnostic = |(mut line, mut column): Position, message: String, hint: Option<String>| {
+        if line > lines.len() {
+            line = lines.len().max(1);
+            column = lines.last().map_or(0, |text| text.len()) + 1;
+        }
+        Diagnostic {
+            line,
+            column,
+            message,
+            hint,
+        }
     };
 
     let deepest: Vec<&Leaf> = leaves
@@ -347,7 +397,8 @@ pub fn diagnose(source: &str, tree: &ParseErrorTree) -> Diagnostic {
         .iter()
         .any(|leaf| leaf.contexts.contains(&"condition code"))
     {
-        let suggestions = closest(found, &CONDITION_CODES, usize::MAX);
+        let codes: Vec<&str> = CONDITION_CODES.iter().map(|(name, _)| *name).collect();
+        let suggestions = closest(found, &codes, usize::MAX);
         return diagnostic(
             furthest,
             format!("unknown condition code `{found}`"),

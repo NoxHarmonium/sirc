@@ -40,6 +40,7 @@ hint: immediate number values must be prefixed with `#`: `#5`
 error: Invalid addressing mode for MOVI
 expected a form like:
   MOVI r1, #1
+  MOVI r1, @label
 hint: operands are separated by commas
 > MOVI r1,
 error: expected an operand, found the end of the line
@@ -51,15 +52,17 @@ error: Value 70000 does not fit in 16-bit immediate; expected -32768..65535
 error: Invalid addressing mode for MOVI
 expected a form like:
   MOVI r1, #1
+  MOVI r1, @label
 hint: labels are referenced with `@`: `@label`
 > MOVI r8, #1
 error: Invalid addressing mode for MOVI
 expected a form like:
   MOVI r1, #1
+  MOVI r1, @label
 hint: there is no register `r8`, use `r1` to `r7`
 > LOAD r1, [a]
 error: expected an operand, found `[a]`
-hint: memory operands are written in parentheses, e.g. `(#0, a)`
+hint: memory operands are written in parentheses: `(a)`
 > LOAD r1, (#1, a
 error: expected `)`, found the end of the line
 > LOAD r1, (#1, q)
@@ -69,14 +72,36 @@ error: Invalid addressing mode for STOR
 expected a form like:
   STOR (#1, a), r1
   STOR (r2, a), r1
+  STOR (r2, a), r1, LSL #1
   STOR -(#1, a), r1
   STOR -(r2, a), r1
+  STOR -(r2, a), r1, LSL #1
 hint: STOR takes the address first and then the register
 > ADDR r1, r2, r3, LSX #1
 error: expected an operand, found `LSX`
-hint: did you mean `LSL`, `LSR`, `ASL` or `ASR`?
+hint: did you mean `LSL` or `LSR`?
 > ADDR r1, r2, LSL #16
-error: Shift definitions can only be in the range of 0-15, got 16
+error: Value 16 does not fit in shift count (range of 0-15); expected 0..15
+> SHFT r1, LSL #-1
+error: Value -1 does not fit in shift count (range of 0-15); expected 0..15
+> ADDR r1, r2, lsl #1
+error: Invalid addressing mode for ADDR
+expected a form like:
+  ADDR r1, r2
+  ADDR r1, r2, LSL #1
+  ADDR r1, r2, r3
+  ADDR r1, r2, r3, LSL #1
+hint: did you mean `LSL`?
+> ADDR r1, r2, ZZZ #1
+error: expected an operand, found `ZZZ`
+> ADDI r1, target
+error: expected an operand, found `target`
+> MOVR r1, 2
+error: expected an operand, found `2`
+> .ORG 1
+error: .ORG requires an even word address
+> ADDR r1, r2 LSL #1
+error: unexpected `LSL` after the end of the statement
 > .DW 5
 error: expected a number, label or constant, found `5`
 hint: immediate number values must be prefixed with `#`: `#5`

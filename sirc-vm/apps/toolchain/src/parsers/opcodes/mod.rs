@@ -104,9 +104,12 @@ pub fn operand_examples(tag: &str) -> &'static [&'static str] {
         "ADDI" | "ADCI" | "SUBI" | "SBCI" | "ANDI" | "ORRI" | "XORI" | "CMNI" | "CNCI" | "CMPI"
         | "CPCI" | "TSAI" | "TSOI" | "TSXI" => &["r1, #1", "r1, #1, LSL #1"],
         "SHFT" => &["r1, LSL #1", "r1, LSL r2"],
-        "ADDR" | "ADCR" | "SUBR" | "SBCR" | "ANDR" | "ORRR" | "XORR" => {
-            &["r1, r2", "r1, r2, r3", "r1, r2, r3, LSL #1"]
-        }
+        "ADDR" | "ADCR" | "SUBR" | "SBCR" | "ANDR" | "ORRR" | "XORR" => &[
+            "r1, r2",
+            "r1, r2, LSL #1",
+            "r1, r2, r3",
+            "r1, r2, r3, LSL #1",
+        ],
         "CMNR" | "CNCR" | "CMPR" | "CPCR" | "TSAR" | "TSOR" | "TSXR" => {
             &["r1, r2", "r1, r2, LSL #1"]
         }
@@ -120,11 +123,18 @@ pub fn operand_examples(tag: &str) -> &'static [&'static str] {
         "ETTR" => &["#1", "#1, a", "#1, r7"],
         "LDEA" => &["a, (#1, s)", "a, (r1, s)", "a, -(#1, s)", "a, -(r1, s)"],
         "LDEL" => &["a, (#1, s)", "a, (r1, s)", "a, (#1, s)+", "a, (r1, s)+"],
-        "LJMP" => &["a", "a, #1", "a, r1"],
-        "LJSR" => &["a", "a, #1", "a, r1", "(#1, s)+", "(r1, s)+"],
+        "LJMP" => &["a", "a, #1", "a, @label", "a, r1"],
+        "LJSR" => &["a", "a, #1", "a, @label", "a, r1", "(#1, s)+", "(r1, s)+"],
         "LOAD" => &["r1, (#1, a)", "r1, (r2, a)", "r1, (#1, a)+", "r1, (r2, a)+"],
-        "STOR" => &["(#1, a), r1", "(r2, a), r1", "-(#1, a), r1", "-(r2, a), r1"],
-        "MOVI" => &["r1, #1"],
+        "STOR" => &[
+            "(#1, a), r1",
+            "(r2, a), r1",
+            "(r2, a), r1, LSL #1",
+            "-(#1, a), r1",
+            "-(r2, a), r1",
+            "-(r2, a), r1, LSL #1",
+        ],
+        "MOVI" => &["r1, #1", "r1, @label"],
         "MOVR" => &["r1, r2"],
         _ => &[],
     }
