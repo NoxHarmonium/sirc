@@ -106,9 +106,14 @@ pub enum Dialog {
     Browser(Box<Browser>),
     Midi(MidiPick),
     Euclid(Euclid),
-    /// The list of keys, until the next one.
-    Help,
+    /// The list of keys, until a key that does not scroll it.
+    Help {
+        scroll: usize,
+    },
 }
+
+/// More than the lines of any help screen: as far as it is worth scrolling.
+const HELP_SCROLL_END: usize = 16;
 
 /// Something that loses work, waiting for `y`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,8 +263,12 @@ impl App {
             Some(Dialog::Prompt(_)) => return self.prompt_key(key),
             Some(Dialog::Browser(_)) => return self.browser_key(key),
             Some(Dialog::Midi(_)) => return self.midi_key(key),
-            Some(Dialog::Help) => {
-                self.dialog = None;
+            Some(Dialog::Help { ref mut scroll }) => {
+                match key.code {
+                    KeyCode::Up => *scroll = scroll.saturating_sub(1),
+                    KeyCode::Down => *scroll = (*scroll + 1).min(HELP_SCROLL_END),
+                    _ => self.dialog = None,
+                }
                 return None;
             }
             Some(Dialog::Euclid(_)) => {
@@ -380,7 +389,7 @@ impl App {
                 self.open_prompt(PromptKind::ExportWav, n);
             }
             A::ShowTab(tab) => self.tab = tab,
-            A::Help => self.dialog = Some(Dialog::Help),
+            A::Help => self.dialog = Some(Dialog::Help { scroll: 0 }),
             A::PlayFromStart => return Some(Effect::Play { from_row: 0 }),
             A::PlayFromCursor => {
                 // A pattern that the order does not name can only be played by itself.

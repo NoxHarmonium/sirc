@@ -56,7 +56,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Some(Dialog::Midi(pick)) => draw_midi(f, body, app, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
         Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
-        Some(Dialog::Help) => draw_help(f, body, app.tab),
+        Some(Dialog::Help { scroll }) => draw_help(f, body, app.tab, *scroll),
         None => {}
     }
 }
@@ -265,12 +265,15 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// The keys of the tab, and those that work everywhere.
-fn draw_help(f: &mut Frame, area: Rect, tab: Tab) {
+fn draw_help(f: &mut Frame, area: Rect, tab: Tab, scroll: usize) {
     let (name, own): (&str, &[&str]) = match tab {
         Tab::Pattern => (
             "pattern",
             &[
-                "z-m, q-p notes  1 note off  Del clear  [ ] octave  ; ' instrument",
+                "Arrows move  Tab/Shift-Tab channel  PgUp/PgDn 16 rows  Home/End",
+                "z-m, q-p notes  1 note off  Del or . clear  [ ] octave",
+                "; ' current instrument  0-9 A-F in the instrument column",
+                "0-9 and + - in the fine pitch column",
                 "Ins add row  ^D delete row  ^A add 16 rows  ^P double the pattern",
                 "< > previous/next pattern  ^K independent copy  ^G euclidean rhythm",
                 "l loop here  \\ mute  / solo  Space play or stop",
@@ -304,10 +307,18 @@ fn draw_help(f: &mut Frame, area: Rect, tab: Tab) {
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" Keys: {name} "))
-        .title_bottom(" any key closes ");
+        .title_bottom(" Up/Down scroll, any other key closes ");
+    // No further than brings the last line into sight.
+    let past = lines
+        .len()
+        .saturating_sub(usize::from(block.inner(area).height));
+    let scroll = u16::try_from(scroll.min(past)).unwrap_or(u16::MAX);
     f.render_widget(Clear, area);
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: true })
+            .scroll((scroll, 0))
+            .block(block),
         area,
     );
 }
@@ -442,32 +453,27 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// Which pattern is on screen, where the order plays it, and what is being heard.
+/// Which pattern is on screen, where the order plays it, and what is being heard. All of it fits
+/// 80 columns.
 fn pattern_title(app: &App) -> Line<'static> {
     let place = app.entry_of_current().map_or_else(
-        || "not in the order".to_string(),
+        || "Not in the order".to_string(),
         |e| {
             let uses = app.uses_of_current();
-            let shared = if uses > 1 {
-                format!(", used by {uses} entries")
+            if uses > 1 {
+                format!("Entry {e:02X} · Used by {uses} entries")
             } else {
-                String::new()
-            };
-            format!("entry {e:02X} ({} in song){shared}", app.song.order.len())
+                format!("Entry {e:02X}")
+            }
         },
     );
+    // The entry being heard and its pattern, or the pattern going round by itself.
     let playing = app.play_position().map_or_else(String::new, |at| match at {
-        (Some(entry), pattern, _) => {
-            format!("  playing entry {entry:02X}, pattern {pattern:02X}")
-        }
-        (None, pattern, _) => format!("  playing pattern {pattern:02X} round"),
+        (Some(entry), pattern, _) => format!(" · Playing {entry:02X}/{pattern:02X}"),
+        (None, pattern, _) => format!(" · Looping {pattern:02X}"),
     });
-    let count = app.song.patterns.len();
     Line::from(Span::styled(
-        format!(
-            "Pattern {:02X} ({count} in song), {place}{playing}",
-            app.cur_pattern
-        ),
+        format!("Pattern {:02X} · {place}{playing}", app.cur_pattern),
         Style::default().fg(Color::Cyan),
     ))
 }
@@ -759,7 +765,37 @@ mod tests {
         a.cur_entry = 1;
         let s = screen(&a, 100, 24);
         assert!(s.contains("L000"), "{s}");
-        assert!(s.contains("used by 2 entries"), "{s}");
+        assert!(s.contains("Used by 2 entries"), "{s}");
+    }
+
+    #[test]
+    fn a_short_terminal_scrolls_the_help() {
+        let mut a = app();
+        a.dialog = Some(Dialog::Help { scroll: 0 });
+        assert!(!screen(&a, 80, 14).contains("^Q quit"));
+        a.dialog = Some(Dialog::Help { scroll: 99 });
+        let s = screen(&a, 80, 14);
+        assert!(s.contains("^Q quit") && s.contains("? this help"), "{s}");
+    }
+
+    #[test]
+    fn the_pattern_header_of_a_shared_pattern_fits_while_playing() {
+        let mut a = app();
+        a.song.order = vec![0, 0];
+        a.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::F(5),
+        ));
+        let title: String = pattern_title(&a)
+            .spans
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect();
+        assert!(title.contains("Used by 2 entries"), "{title}");
+        // The longest it gets, with what is playing.
+        assert!(
+            title.chars().count() + " · Playing FF/FF".len() <= 80,
+            "{title}"
+        );
     }
 
     #[test]
@@ -817,7 +853,7 @@ mod tests {
     fn the_help_screen_lists_every_tab_in_an_ordinary_terminal() {
         let mut a = app();
         assert!(screen(&a, 80, 24).contains("? all keys"));
-        a.dialog = Some(Dialog::Help);
+        a.dialog = Some(Dialog::Help { scroll: 0 });
         for (tab, own) in [
             (Tab::Pattern, "Space play or stop"),
             (Tab::Instruments, "audition"),
@@ -826,7 +862,7 @@ mod tests {
         ] {
             a.tab = tab;
             let s = screen(&a, 80, 24);
-            for text in [own, "^R import MIDI", "^Q quit", "any key closes"] {
+            for text in [own, "^R import MIDI", "^Q quit", "any other key closes"] {
                 assert!(s.contains(text), "{text}: {s}");
             }
         }

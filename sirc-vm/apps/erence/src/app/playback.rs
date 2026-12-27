@@ -125,7 +125,8 @@ impl App {
         self.moved.clear();
         self.heard_row = self.play.as_ref().and_then(|_| self.audio.row());
         self.checker.update(&self.song);
-        if self.playing() && self.audio.overrun() {
+        // A question waiting for `y` stays on screen, or the `y` would answer one out of sight.
+        if self.armed.is_none() && self.playing() && self.audio.overrun() {
             self.fail("The sequencer missed a tick: lengthen the tick");
         }
     }
