@@ -1178,6 +1178,8 @@ fn the_key_after_the_help_screen_only_closes_it() {
     let mut a = app();
     type_keys(&mut a, "?");
     assert!(matches!(a.dialog, Some(Dialog::Help { .. })));
+    // As drawing it on a short terminal would.
+    a.help_end.set(3);
     a.handle_key(key(KeyCode::Down));
     assert!(matches!(a.dialog, Some(Dialog::Help { scroll: 1 })));
     type_keys(&mut a, "z");

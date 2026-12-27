@@ -56,7 +56,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Some(Dialog::Midi(pick)) => draw_midi(f, body, app, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
         Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
-        Some(Dialog::Help { scroll }) => draw_help(f, body, app.tab, *scroll),
+        Some(Dialog::Help { scroll }) => draw_help(f, body, app, *scroll),
         None => {}
     }
 }
@@ -265,8 +265,8 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// The keys of the tab, and those that work everywhere.
-fn draw_help(f: &mut Frame, area: Rect, tab: Tab, scroll: usize) {
-    let (name, own): (&str, &[&str]) = match tab {
+fn draw_help(f: &mut Frame, area: Rect, app: &App, scroll: usize) {
+    let (name, own): (&str, &[&str]) = match app.tab {
         Tab::Pattern => (
             "pattern",
             &[
@@ -308,19 +308,16 @@ fn draw_help(f: &mut Frame, area: Rect, tab: Tab, scroll: usize) {
         .borders(Borders::ALL)
         .title(format!(" Keys: {name} "))
         .title_bottom(" Up/Down scroll, any other key closes ");
-    // No further than brings the last line into sight.
-    let past = lines
-        .len()
-        .saturating_sub(usize::from(block.inner(area).height));
-    let scroll = u16::try_from(scroll.min(past)).unwrap_or(u16::MAX);
+    let inner = block.inner(area);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: true });
+    // No further than brings the last line into sight, counting the lines as they wrap.
+    let end = text
+        .line_count(inner.width)
+        .saturating_sub(usize::from(inner.height));
+    app.help_end.set(end);
+    let scroll = u16::try_from(scroll.min(end)).unwrap_or(u16::MAX);
     f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: true })
-            .scroll((scroll, 0))
-            .block(block),
-        area,
-    );
+    f.render_widget(text.scroll((scroll, 0)).block(block), area);
 }
 
 /// What the background check has found, ahead of the key help so that it is not cut off.
@@ -776,6 +773,25 @@ mod tests {
         a.dialog = Some(Dialog::Help { scroll: 99 });
         let s = screen(&a, 80, 14);
         assert!(s.contains("^Q quit") && s.contains("? this help"), "{s}");
+    }
+
+    #[test]
+    fn help_that_wraps_in_a_narrow_terminal_scrolls_to_its_end() {
+        let mut a = app();
+        a.dialog = Some(Dialog::Help { scroll: 0 });
+        assert!(!screen(&a, 60, 19).contains("? this help"));
+        // Down goes as far as the last line and no further, so Up answers at once.
+        for _ in 0..50 {
+            a.handle_key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Down,
+            ));
+        }
+        let s = screen(&a, 60, 19);
+        assert!(s.contains("? this help"), "{s}");
+        assert!(
+            matches!(a.dialog, Some(Dialog::Help { scroll }) if scroll == a.help_end.get()),
+            "{s}"
+        );
     }
 
     #[test]

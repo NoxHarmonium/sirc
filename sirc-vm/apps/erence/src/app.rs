@@ -1,6 +1,7 @@
 //! ERENCE application state and key handling. Nothing here touches the terminal, so the whole
 //! editor can be driven from tests.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -112,9 +113,6 @@ pub enum Dialog {
     },
 }
 
-/// More than the lines of any help screen: as far as it is worth scrolling.
-const HELP_SCROLL_END: usize = 16;
-
 /// Something that loses work, waiting for `y`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Confirm {
@@ -159,6 +157,9 @@ pub struct App {
     pub quit: bool,
     /// What has been asked for and is waiting for `y`.
     armed: Option<Confirm>,
+    /// How far the help screen scrolls at the size it was last drawn: only the drawing knows how
+    /// its lines wrap.
+    pub help_end: Cell<usize>,
     audio: Box<dyn Audio>,
     play: Option<Playing>,
     pub checker: Checker,
@@ -199,6 +200,7 @@ impl App {
             status_err: false,
             quit: false,
             armed: None,
+            help_end: Cell::new(0),
             audio,
             play: None,
             checker: Checker::new(),
@@ -266,7 +268,7 @@ impl App {
             Some(Dialog::Help { ref mut scroll }) => {
                 match key.code {
                     KeyCode::Up => *scroll = scroll.saturating_sub(1),
-                    KeyCode::Down => *scroll = (*scroll + 1).min(HELP_SCROLL_END),
+                    KeyCode::Down => *scroll = (*scroll + 1).min(self.help_end.get()),
                     _ => self.dialog = None,
                 }
                 return None;
