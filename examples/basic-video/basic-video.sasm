@@ -716,6 +716,3 @@ RETS
 .DW #61
 .DW #61
 .DW #0
-
-; TODO: Why do I need this here to make this file parse???
-NOOP

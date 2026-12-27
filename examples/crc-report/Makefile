@@ -4,7 +4,7 @@
 # to decimal ASCII, and writes the digits into a separate memory-mapped
 # "file" segment via a software-exception trap into a supervisor monitor
 # routine (the main program runs in protected mode and cannot reach that
-# segment directly). See PLAN.md in this directory for the full spec.
+# segment directly). See README.md in this directory.
 
 # --no-default-features disables the video device
 NAME=crc-report
@@ -28,7 +28,7 @@ inspect: run
 	hexdump -C ./report_file.bin | head -4
 
 # The report file must hold the ASCII digits "20797" (CRC-16/XMODEM of bytes 0x00 to 0x0F is 0x513D),
-# one digit per 16-bit word (hex 0032 0030 0037 0039 0037). The value was worked out independently of the program, see NOTES.md.
+# one digit per 16-bit word (hex 0032 0030 0037 0039 0037). The value was worked out independently of the program, see README.md.
 check: run
 	od -An -tx1 -N10 ./report_file.bin | tr -d ' \n' | diff -u - ./report_file.expected
 

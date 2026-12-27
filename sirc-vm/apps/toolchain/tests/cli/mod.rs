@@ -351,3 +351,12 @@ fn linker_refuses_an_object_from_another_format() {
     .unwrap();
     assert_link_error(&object, "0", "old.o: incompatible object format");
 }
+
+#[test]
+fn a_file_can_end_in_any_whitespace_or_none() {
+    for source in [".DW #1", "NOOP\n:end\n.DW #0\n\n\n  ", "NOOP ; no newline"] {
+        let directory = tempdir().unwrap();
+        let (output, _) = assemble(directory.path(), "ending", source);
+        assert_success(&output);
+    }
+}

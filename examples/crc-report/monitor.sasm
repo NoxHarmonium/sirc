@@ -1,5 +1,5 @@
 ; ============================================================================
-; monitor.sasm -- STAGE 5/6: the real supervisor-mode monitor.
+; monitor.sasm -- the supervisor-mode monitor.
 ; -
 ; Reached only via EXCP from the main program in crc-report.sasm, which runs
 ; in protected mode throughout (see the comment above :main there). Two user
