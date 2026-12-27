@@ -169,10 +169,14 @@ impl App {
         match std::fs::read_to_string(path) {
             Ok(text) => match Song::from_text(&text, path.parent()) {
                 Ok((song, warnings)) => {
+                    // The new song has patterns of its own.
+                    if self.playing_alone().is_some() {
+                        self.stop_playback();
+                    }
                     self.song = song;
                     self.path = Some(path.to_path_buf());
                     self.dirty = false;
-                    self.cur_row = 0;
+                    self.show_start();
                     self.cur_inst = 0;
                     self.inst_sel = 0;
                     // The new song may have fewer fields than the one that was open.
@@ -295,7 +299,7 @@ impl App {
         None
     }
 
-    /// Replaces the pattern with the chosen parts.
+    /// Replaces the pattern on screen with the chosen parts.
     fn import_midi(&mut self) -> Option<Effect> {
         let Some(Dialog::Midi(pick)) = &self.dialog else {
             return None;
@@ -309,10 +313,15 @@ impl App {
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
         let summary = imported.summary();
         self.dialog = None;
-        self.song.rows = imported.rows;
+        *self.pattern_mut() = imported.rows;
         self.song.tick = imported.tick;
         self.song.speed = imported.speed;
-        self.song.loop_row = None;
+        // A file that is the whole song plays once. In an arrangement the loop is left alone.
+        if self.song.order == [self.cur_pattern] {
+            self.song.loop_to = None;
+        } else {
+            self.adjust_loop(self.cur_pattern, |row| row);
+        }
         self.cur_row = 0;
         self.touch();
         self.info(summary);

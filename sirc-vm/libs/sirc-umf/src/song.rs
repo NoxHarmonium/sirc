@@ -1,6 +1,10 @@
 //! The ERENCE song model: a tracker-style table of rows and six channel columns, plus the
 //! instruments, channel settings and filter that go with it, and a plain-text file format.
 //!
+//! A song is a set of patterns, each a table of rows, and the order they are played in. A pattern
+//! may be played any number of times. The chip knows nothing of patterns: the compiler lays them
+//! end to end, in order, and compiles the one long table that makes.
+//!
 //! A row is a fixed number of sequencer ticks (`speed`). Each channel column holds events
 //! (note on, note off, instrument and fine-pitch changes). The compiler (`crate::compile`) turns
 //! each column into one SIRCAS instruction stream.
@@ -14,7 +18,11 @@ use crate::wav;
 pub const CHANNELS: usize = 6;
 pub const MAX_INSTRUMENTS: usize = 256;
 pub const MAX_NOTE: u8 = 119;
+/// The most rows a pattern holds.
 pub const MAX_ROWS: usize = 4096;
+pub const MAX_PATTERNS: usize = 256;
+/// The most entries the order holds.
+pub const MAX_ORDER: usize = 256;
 /// Fine pitch is a signed 13-bit value.
 pub const FINE_MIN: i16 = -4096;
 pub const FINE_MAX: i16 = 4095;
@@ -121,6 +129,17 @@ impl Cell {
 }
 
 pub type Row = [Cell; CHANNELS];
+
+pub type Pattern = Vec<Row>;
+
+/// A row of one of the order's entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Position {
+    /// Index into [`Song::order`].
+    pub entry: usize,
+    /// Row of that entry's pattern.
+    pub row: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaveKind {
@@ -393,9 +412,11 @@ pub struct Song {
     pub filter: FilterCfg,
     pub channels: [ChannelCfg; CHANNELS],
     pub instruments: Vec<Instrument>,
-    pub rows: Vec<Row>,
-    /// Row to jump back to at the end, or `None` to stop.
-    pub loop_row: Option<usize>,
+    pub patterns: Vec<Pattern>,
+    /// The patterns as they are played, by index. It is never empty.
+    pub order: Vec<usize>,
+    /// Where to jump back to at the end, or `None` to stop.
+    pub loop_to: Option<Position>,
 }
 
 impl Default for Song {
@@ -412,8 +433,9 @@ impl Default for Song {
                 Instrument::wave("Saw", WaveKind::Saw),
                 Instrument::wave("Square", WaveKind::Square),
             ],
-            rows: vec![[Cell::default(); CHANNELS]; 32],
-            loop_row: Some(0),
+            patterns: vec![vec![[Cell::default(); CHANNELS]; 32]],
+            order: vec![0],
+            loop_to: Some(Position::default()),
         }
     }
 }
@@ -431,10 +453,59 @@ impl Song {
         60_000.0 / (self.tick_ms() * f64::from(self.speed) * 4.0)
     }
 
-    /// Output samples in one pass through the table.
+    /// The rows as they are played: each entry's pattern in turn.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.order.iter().flat_map(|&p| &self.patterns[p])
+    }
+
+    /// Rows in one pass through the order.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.order.iter().map(|&p| self.patterns[p].len()).sum()
+    }
+
+    /// The played row that the first row of an entry is.
+    #[must_use]
+    pub fn entry_start(&self, entry: usize) -> usize {
+        self.order[..entry]
+            .iter()
+            .map(|&p| self.patterns[p].len())
+            .sum()
+    }
+
+    /// The entry and pattern row that a played row is, or `None` past the last.
+    #[must_use]
+    pub fn position(&self, mut row: usize) -> Option<Position> {
+        for (entry, &p) in self.order.iter().enumerate() {
+            let len = self.patterns[p].len();
+            if row < len {
+                return Some(Position { entry, row });
+            }
+            row -= len;
+        }
+        None
+    }
+
+    /// The played row to jump back to at the end, or `None` to stop. A loop position that is not
+    /// in the song gives a row past the last.
+    #[must_use]
+    pub fn loop_row(&self) -> Option<usize> {
+        let l = self.loop_to?;
+        let inside = self
+            .order
+            .get(l.entry)
+            .is_some_and(|&p| l.row < self.patterns[p].len());
+        Some(if inside {
+            self.entry_start(l.entry) + l.row
+        } else {
+            self.row_count()
+        })
+    }
+
+    /// Output samples in one pass through the order.
     #[must_use]
     pub fn pass_frames(&self) -> u64 {
-        self.rows.len() as u64 * u64::from(self.speed) * u64::from(self.tick)
+        self.row_count() as u64 * u64::from(self.speed) * u64::from(self.tick)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -456,9 +527,13 @@ impl Song {
             "filter mode={} cutoff={} res={} vol={} pan={}",
             f.mode, f.cutoff, f.resonance, f.volume, f.pan
         );
-        match self.loop_row {
-            Some(r) => {
-                let _ = writeln!(s, "loop {r}");
+        match self.loop_to {
+            // The first entry is not written, which is how a song of one pattern always was.
+            Some(Position { entry: 0, row }) => {
+                let _ = writeln!(s, "loop {row}");
+            }
+            Some(Position { entry, row }) => {
+                let _ = writeln!(s, "loop {entry}:{row}");
             }
             None => {
                 let _ = writeln!(s, "loop none");
@@ -524,10 +599,18 @@ impl Song {
                 }
             }
         }
-        let _ = writeln!(s, "rows {}", self.rows.len());
-        for row in &self.rows {
-            let line: Vec<String> = row.iter().map(Cell::to_text).collect();
-            let _ = writeln!(s, "{}", line.join(" | "));
+        // One pattern, played once, needs no order.
+        if self.patterns.len() > 1 || self.order != [0] {
+            let order: Vec<String> = self.order.iter().map(usize::to_string).collect();
+            let _ = writeln!(s, "order {}", order.join(" "));
+        }
+        // The patterns are numbered as they come.
+        for pattern in &self.patterns {
+            let _ = writeln!(s, "rows {}", pattern.len());
+            for row in pattern {
+                let line: Vec<String> = row.iter().map(Cell::to_text).collect();
+                let _ = writeln!(s, "{}", line.join(" | "));
+            }
         }
         s
     }
@@ -545,7 +628,8 @@ impl Song {
         }
         let mut song = Self {
             instruments: Vec::new(),
-            rows: Vec::new(),
+            patterns: Vec::new(),
+            loop_to: Some(Position::default()),
             ..Self::default()
         };
         let mut warnings = Vec::new();
@@ -554,9 +638,6 @@ impl Song {
         for (n, line) in lines {
             let err = |m: String| format!("line {}: {m}", n + 1);
             if let Some(count) = expect_rows {
-                if line.trim().is_empty() && song.rows.len() == count {
-                    continue;
-                }
                 let cells: Vec<&str> = line.split('|').collect();
                 if cells.len() != CHANNELS {
                     return Err(err(format!("row needs {CHANNELS} cells")));
@@ -565,7 +646,14 @@ impl Song {
                 for (c, t) in cells.iter().enumerate() {
                     row[c] = Cell::from_text(t).map_err(err)?;
                 }
-                song.rows.push(row);
+                let pattern = song
+                    .patterns
+                    .last_mut()
+                    .ok_or_else(|| err("no pattern".into()))?;
+                pattern.push(row);
+                if pattern.len() == count {
+                    expect_rows = None;
+                }
                 continue;
             }
             let line = line.trim();
@@ -579,10 +667,24 @@ impl Song {
                 "speed" => song.speed = rest.parse().map_err(|_| err("bad speed".into()))?,
                 "master" => song.master_vol = rest.parse().map_err(|_| err("bad master".into()))?,
                 "loop" => {
-                    song.loop_row = if rest == "none" {
+                    song.loop_to = if rest == "none" {
                         None
                     } else {
-                        Some(rest.parse().map_err(|_| err("bad loop".into()))?)
+                        let (entry, row) = rest.split_once(':').unwrap_or(("0", rest));
+                        let bad = |_| err("bad loop".into());
+                        Some(Position {
+                            entry: entry.parse().map_err(bad)?,
+                            row: row.parse().map_err(bad)?,
+                        })
+                    }
+                }
+                "order" => {
+                    song.order = rest
+                        .split_whitespace()
+                        .map(|p| p.parse().map_err(|_| err("bad order".into())))
+                        .collect::<Result<_, _>>()?;
+                    if song.order.is_empty() || song.order.len() > MAX_ORDER {
+                        return Err(err("order length out of range".into()));
                     }
                 }
                 "filter" => {
@@ -699,22 +801,27 @@ impl Song {
                     if count == 0 || count > MAX_ROWS {
                         return Err(err("row count out of range".into()));
                     }
+                    if song.patterns.len() >= MAX_PATTERNS {
+                        return Err(err("too many patterns".into()));
+                    }
+                    song.patterns.push(Vec::new());
                     expect_rows = Some(count);
                 }
                 _ => return Err(err(format!("unknown directive {key:?}"))),
             }
         }
-        match expect_rows {
-            Some(count) if song.rows.len() == count => {}
-            Some(count) => {
-                return Err(format!("expected {count} rows, found {}", song.rows.len()));
-            }
-            None => return Err("no rows section".into()),
+        if let Some(count) = expect_rows {
+            let found = song.patterns.last().map_or(0, Vec::len);
+            return Err(format!("expected {count} rows, found {found}"));
         }
-        if let Some(l) = song.loop_row {
-            if l >= song.rows.len() {
-                return Err(format!("loop row {l} is past the last row"));
-            }
+        if song.patterns.is_empty() {
+            return Err("no rows section".into());
+        }
+        if let Some(p) = song.order.iter().find(|&&p| p >= song.patterns.len()) {
+            return Err(format!("order names pattern {p}, which does not exist"));
+        }
+        if song.loop_row() == Some(song.row_count()) {
+            return Err("loop row is past the last row".into());
         }
         for (i, name) in names {
             if let Some(inst) = song.instruments.get_mut(i) {
@@ -759,7 +866,10 @@ mod tests {
     #[test]
     fn a_loop_row_past_the_end_does_not_parse() {
         let mut s = Song::default();
-        s.loop_row = Some(s.rows.len());
+        s.loop_to = Some(Position {
+            entry: 0,
+            row: s.patterns[0].len(),
+        });
         let error = Song::from_text(&s.to_text(), None).unwrap_err();
         assert!(error.contains("loop row"), "{error}");
     }
@@ -804,13 +914,13 @@ mod tests {
             title: "A tune".into(),
             ..Song::default()
         };
-        s.rows[0][0] = Cell {
+        s.patterns[0][0][0] = Cell {
             note: NoteCell::On(39),
             inst: Some(1),
             fine: None,
         };
-        s.rows[4][2].note = NoteCell::Off;
-        s.loop_row = Some(2);
+        s.patterns[0][4][2].note = NoteCell::Off;
+        s.loop_to = Some(Position { entry: 0, row: 2 });
         s.channels[1].porta = 640;
         s.channels[5].modulator = Some(ModRoute {
             dest: 1,
@@ -822,6 +932,52 @@ mod tests {
         let (back, warnings) = Song::from_text(&text, None).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(back, s);
+    }
+
+    fn arranged() -> Song {
+        let mut second = vec![[Cell::default(); CHANNELS]; 8];
+        second[0][0].note = NoteCell::On(39);
+        Song {
+            patterns: vec![vec![[Cell::default(); CHANNELS]; 4], second],
+            order: vec![0, 1, 0],
+            loop_to: Some(Position { entry: 1, row: 2 }),
+            ..Song::default()
+        }
+    }
+
+    #[test]
+    fn patterns_are_laid_end_to_end_in_order() {
+        let s = arranged();
+        assert_eq!(s.row_count(), 16);
+        assert_eq!(s.rows().count(), 16);
+        assert_eq!(s.rows().nth(4).unwrap()[0].note, NoteCell::On(39));
+        assert_eq!(s.entry_start(2), 12);
+        assert_eq!(s.position(13), Some(Position { entry: 2, row: 1 }));
+        assert_eq!(s.position(16), None);
+        assert_eq!(s.loop_row(), Some(6));
+    }
+
+    #[test]
+    fn an_arrangement_round_trips() {
+        let s = arranged();
+        let text = s.to_text();
+        assert!(text.contains("\norder 0 1 0\n"), "{text}");
+        assert!(text.contains("\nloop 1:2\n"), "{text}");
+        assert_eq!(Song::from_text(&text, None).unwrap().0, s);
+        // One pattern played once is written as it always was.
+        assert!(!Song::default().to_text().contains("order"));
+    }
+
+    #[test]
+    fn a_bad_arrangement_does_not_parse() {
+        let mut s = arranged();
+        s.order = vec![0, 2];
+        s.loop_to = None;
+        let error = Song::from_text(&s.to_text(), None).unwrap_err();
+        assert!(error.contains("pattern 2"), "{error}");
+        let text = arranged().to_text();
+        let cut = &text[..text.len() - 20];
+        assert!(Song::from_text(cut, None).is_err());
     }
 
     #[test]

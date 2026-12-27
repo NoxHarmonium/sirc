@@ -3,10 +3,10 @@
 use super::effect::Effect;
 use super::*;
 use crate::audio::NullAudio;
-use crate::preview::SampleSource;
+use crate::preview::{RowMove, SampleSource};
 use crossterm::event::{KeyEventKind, KeyEventState};
 use sirc_umf::compile::{self, RenderOpts};
-use sirc_umf::song::{Cell, NoteCell, Source, WaveKind, MAX_ROWS};
+use sirc_umf::song::{Cell, NoteCell, Position, Source, WaveKind, CHANNELS, MAX_ROWS};
 use std::path::Path;
 
 fn key(c: KeyCode) -> KeyEvent {
@@ -39,10 +39,10 @@ fn type_keys(a: &mut App, s: &str) {
 fn piano_keys_enter_notes_and_advance() {
     let mut a = app();
     type_keys(&mut a, "z"); // C-4
-    assert_eq!(a.song.rows[0][0].note, NoteCell::On(39));
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::On(39));
     assert_eq!(a.cur_row, 1);
     type_keys(&mut a, "q"); // C-5
-    assert_eq!(a.song.rows[1][0].note, NoteCell::On(51));
+    assert_eq!(a.song.patterns[0][1][0].note, NoteCell::On(51));
     assert!(a.dirty);
 }
 
@@ -50,19 +50,19 @@ fn piano_keys_enter_notes_and_advance() {
 fn octave_keys_shift_notes() {
     let mut a = app();
     type_keys(&mut a, "]z");
-    assert_eq!(a.song.rows[0][0].note, NoteCell::On(51));
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::On(51));
     type_keys(&mut a, "[[z");
-    assert_eq!(a.song.rows[1][0].note, NoteCell::On(27));
+    assert_eq!(a.song.patterns[0][1][0].note, NoteCell::On(27));
 }
 
 #[test]
 fn note_off_and_clear() {
     let mut a = app();
     type_keys(&mut a, "1");
-    assert_eq!(a.song.rows[0][0].note, NoteCell::Off);
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::Off);
     a.handle_key(key(KeyCode::Up));
     a.handle_key(key(KeyCode::Delete));
-    assert_eq!(a.song.rows[0][0].note, NoteCell::None);
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::None);
 }
 
 #[test]
@@ -70,10 +70,10 @@ fn current_instrument_is_written_when_it_changes() {
     let mut a = app();
     a.cur_inst = 2;
     type_keys(&mut a, "z");
-    assert_eq!(a.song.rows[0][0].inst, Some(2));
+    assert_eq!(a.song.patterns[0][0][0].inst, Some(2));
     // The same instrument again needs no new instrument cell.
     type_keys(&mut a, "x");
-    assert_eq!(a.song.rows[1][0].inst, None);
+    assert_eq!(a.song.patterns[0][1][0].inst, None);
 }
 
 #[test]
@@ -81,12 +81,12 @@ fn instrument_and_fine_fields_take_typed_values() {
     let mut a = app();
     a.handle_key(key(KeyCode::Right));
     type_keys(&mut a, "2");
-    assert_eq!(a.song.rows[0][0].inst, Some(2));
+    assert_eq!(a.song.patterns[0][0][0].inst, Some(2));
     a.handle_key(key(KeyCode::Right));
     type_keys(&mut a, "125-");
-    assert_eq!(a.song.rows[0][0].fine, Some(-125));
+    assert_eq!(a.song.patterns[0][0][0].fine, Some(-125));
     type_keys(&mut a, "9999");
-    assert_eq!(a.song.rows[0][0].fine, Some(-4096));
+    assert_eq!(a.song.patterns[0][0][0].fine, Some(-4096));
 }
 
 #[test]
@@ -105,42 +105,45 @@ fn movement_wraps_between_channels() {
 #[test]
 fn insert_and_delete_rows_keep_the_loop_row() {
     let mut a = app();
-    a.song.loop_row = Some(4);
+    a.song.loop_to = Some(Position { entry: 0, row: 4 });
     a.cur_row = 2;
     a.handle_key(key(KeyCode::Insert));
-    assert_eq!(a.song.rows.len(), 33);
-    assert_eq!(a.song.loop_row, Some(5));
+    assert_eq!(a.song.patterns[0].len(), 33);
+    assert_eq!(a.song.loop_row(), Some(5));
     a.handle_key(ctrl('d'));
-    assert_eq!(a.song.rows.len(), 32);
-    assert_eq!(a.song.loop_row, Some(4), "deleted above it");
+    assert_eq!(a.song.patterns[0].len(), 32);
+    assert_eq!(a.song.loop_row(), Some(4), "deleted above it");
     // Deleting the loop row itself, or one below it, leaves the number.
     for row in [4, 9] {
         a.cur_row = row;
         a.handle_key(ctrl('d'));
-        assert_eq!(a.song.loop_row, Some(4), "deleted row {row}");
+        assert_eq!(a.song.loop_row(), Some(4), "deleted row {row}");
     }
     // Unless it was the last row.
-    a.song.loop_row = Some(a.song.rows.len() - 1);
-    a.cur_row = a.song.rows.len() - 1;
+    a.song.loop_to = Some(Position {
+        entry: 0,
+        row: a.song.patterns[0].len() - 1,
+    });
+    a.cur_row = a.song.patterns[0].len() - 1;
     a.handle_key(ctrl('d'));
-    assert_eq!(a.song.loop_row, Some(a.song.rows.len() - 1));
+    assert_eq!(a.song.loop_row(), Some(a.song.patterns[0].len() - 1));
 }
 
 #[test]
 fn duplicating_appends_a_copy_of_every_row_while_there_is_room() {
     let mut a = app();
-    a.song.loop_row = Some(4);
+    a.song.loop_to = Some(Position { entry: 0, row: 4 });
     type_keys(&mut a, "z");
-    let before = a.song.rows.clone();
+    let before = a.song.patterns[0].clone();
     a.handle_key(ctrl('p'));
-    assert_eq!(a.song.rows.len(), 64);
-    assert_eq!(a.song.rows[..32], before[..]);
-    assert_eq!(a.song.rows[32..], before[..]);
-    assert_eq!(a.song.loop_row, Some(4));
+    assert_eq!(a.song.patterns[0].len(), 64);
+    assert_eq!(a.song.patterns[0][..32], before[..]);
+    assert_eq!(a.song.patterns[0][32..], before[..]);
+    assert_eq!(a.song.loop_row(), Some(4));
     // A copy that would not fit whole is not made at all.
-    a.song.rows.resize(MAX_ROWS / 2 + 1, before[0]);
+    a.song.patterns[0].resize(MAX_ROWS / 2 + 1, before[0]);
     a.handle_key(ctrl('p'));
-    assert_eq!(a.song.rows.len(), MAX_ROWS / 2 + 1);
+    assert_eq!(a.song.patterns[0].len(), MAX_ROWS / 2 + 1);
     assert!(a.status.contains("No room"), "{}", a.status);
 }
 
@@ -149,9 +152,9 @@ fn loop_row_toggles() {
     let mut a = app();
     a.cur_row = 3;
     type_keys(&mut a, "l");
-    assert_eq!(a.song.loop_row, Some(3));
+    assert_eq!(a.song.loop_row(), Some(3));
     type_keys(&mut a, "l");
-    assert_eq!(a.song.loop_row, None);
+    assert_eq!(a.song.loop_row(), None);
 }
 
 #[test]
@@ -200,12 +203,12 @@ fn tabs_and_instrument_editing() {
 #[test]
 fn deleting_an_instrument_renumbers_notes() {
     let mut a = app();
-    a.song.rows[0][0] = Cell {
+    a.song.patterns[0][0][0] = Cell {
         note: NoteCell::On(10),
         inst: Some(2),
         fine: None,
     };
-    a.song.rows[1][0] = Cell {
+    a.song.patterns[0][1][0] = Cell {
         note: NoteCell::On(10),
         inst: Some(1),
         fine: None,
@@ -215,8 +218,8 @@ fn deleting_an_instrument_renumbers_notes() {
     a.handle_key(key(KeyCode::Delete));
     type_keys(&mut a, "y");
     assert_eq!(a.song.instruments.len(), 2);
-    assert_eq!(a.song.rows[0][0].inst, Some(1));
-    assert_eq!(a.song.rows[1][0].inst, None);
+    assert_eq!(a.song.patterns[0][0][0].inst, Some(1));
+    assert_eq!(a.song.patterns[0][1][0].inst, None);
 }
 
 #[test]
@@ -351,14 +354,14 @@ fn two_notes() -> (App, Recording) {
     let audio = Recording::default();
     let mut a = app();
     a.audio = Box::new(audio.clone());
-    a.song.rows.truncate(8);
-    a.song.loop_row = None;
-    a.song.rows[0][0] = Cell {
+    a.song.patterns[0].truncate(8);
+    a.song.loop_to = None;
+    a.song.patterns[0][0][0] = Cell {
         note: NoteCell::On(39),
         inst: Some(0),
         fine: None,
     };
-    a.song.rows[4][0].note = NoteCell::On(51);
+    a.song.patterns[0][4][0].note = NoteCell::On(51);
     (a, audio)
 }
 
@@ -383,7 +386,7 @@ fn edits_and_mutes_reach_the_preview_while_it_plays_but_not_the_chip() {
     a.handle_key(key(KeyCode::F(5)));
     a.refresh();
     assert_eq!(sent(&audio), 0, "nothing has changed");
-    a.song.rows[2][1].note = NoteCell::Off;
+    a.song.patterns[0][2][1].note = NoteCell::Off;
     a.refresh();
     a.refresh();
     assert_eq!(sent(&audio), 1, "once for each change");
@@ -392,7 +395,7 @@ fn edits_and_mutes_reach_the_preview_while_it_plays_but_not_the_chip() {
     assert_eq!(sent(&audio), 2);
     assert!(audio.0.borrow().updates[1].1[0], "channel 1 is muted");
     a.handle_key(key(KeyCode::F(8)));
-    a.song.rows[2][1].note = NoteCell::None;
+    a.song.patterns[0][2][1].note = NoteCell::None;
     a.refresh();
     assert_eq!(sent(&audio), 2);
 }
@@ -464,10 +467,10 @@ fn a_midi_file_is_picked_from_and_replaces_the_pattern() {
     a.handle_key(key(KeyCode::Enter));
     assert!(a.midi().is_none(), "{}", a.status);
     assert!(a.dirty);
-    assert_eq!(a.song.loop_row, None);
-    assert_eq!(a.song.rows[0][0].note, NoteCell::None);
-    assert_eq!(a.song.rows[0][1].note, NoteCell::On(51));
-    assert_eq!(a.song.rows[4][3].note, NoteCell::On(53));
+    assert_eq!(a.song.loop_row(), None);
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::None);
+    assert_eq!(a.song.patterns[0][0][1].note, NoteCell::On(51));
+    assert_eq!(a.song.patterns[0][4][3].note, NoteCell::On(53));
     assert!(a.status.starts_with("Imported 4 notes"), "{}", a.status);
     compile::compile(&a.song, [false; CHANNELS]).unwrap();
 }
@@ -801,7 +804,7 @@ fn a_tune_played_on_the_keys_is_saved_reopened_exported_and_rendered() {
     assert_eq!(b.song.to_text(), a.song.to_text(), "{}", b.status);
     assert_eq!(b.path.as_deref(), Some(tune.as_path()));
     // C, E and G in the fourth octave, the C above, and the note off
-    let phrase: Vec<NoteCell> = b.song.rows[..5].iter().map(|r| r[0].note).collect();
+    let phrase: Vec<NoteCell> = b.song.patterns[0][..5].iter().map(|r| r[0].note).collect();
     let on = |n| NoteCell::On(n);
     assert_eq!(phrase, [on(39), on(43), on(46), on(51), NoteCell::Off]);
 
@@ -848,7 +851,7 @@ fn a_key_asks_for_sound_without_making_any() {
             over_song: false
         })
     );
-    assert_eq!(a.song.rows[0][0].note, NoteCell::On(39));
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::On(39));
     assert_eq!(
         a.update(key(KeyCode::F(6))),
         Some(Effect::Play { from_row: 1 })
@@ -914,7 +917,7 @@ fn control_n_starts_a_new_song_and_asks_first_if_there_are_changes() {
     a.handle_key(ctrl('n'));
     type_keys(&mut a, "y");
     assert!(a.path.is_none() && !a.dirty);
-    assert_eq!(a.song.rows[0][0].note, NoteCell::None);
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::None);
     assert_eq!((a.cur_row, a.cur_ch), (0, 0));
 
     // With nothing to lose it does not ask.
@@ -935,17 +938,17 @@ fn typing_an_instrument_selects_it_for_the_notes_that_follow() {
     a.field = Field::Note;
     type_keys(&mut a, "x");
     // The note takes instrument 2, which is already in effect, so its column stays empty.
-    assert_eq!(a.song.rows[1][0].inst, None);
-    assert_eq!(a.state_at(2, 0).0, 2);
+    assert_eq!(a.song.patterns[0][1][0].inst, None);
+    assert_eq!(a.instrument_at(2, 0), Some(2));
 }
 
 #[test]
 fn a_euclidean_rhythm_fills_the_channel() {
     let mut a = app();
     a.cur_ch = 2;
-    a.song.rows[1][2].note = NoteCell::On(10);
-    a.song.rows[1][2].fine = Some(7);
-    a.song.rows[0][0].note = NoteCell::On(39);
+    a.song.patterns[0][1][2].note = NoteCell::On(10);
+    a.song.patterns[0][1][2].fine = Some(7);
+    a.song.patterns[0][0][0].note = NoteCell::On(39);
     a.handle_key(ctrl('g'));
     // Note off one row after each hit.
     for _ in 0..5 {
@@ -954,7 +957,7 @@ fn a_euclidean_rhythm_fills_the_channel() {
     a.handle_key(key(KeyCode::Right));
     a.handle_key(key(KeyCode::Enter));
     assert!(a.dialog.is_none() && a.dirty);
-    let got: String = a.song.rows[..10]
+    let got: String = a.song.patterns[0][..10]
         .iter()
         .map(|r| match r[2].note {
             NoteCell::On(_) => 'x',
@@ -963,11 +966,11 @@ fn a_euclidean_rhythm_fills_the_channel() {
         })
         .collect();
     assert_eq!(got, "x=.x=.x=x=");
-    assert_eq!(a.song.rows[0][2].inst, Some(0));
-    assert_eq!(a.song.rows[3][2].inst, None);
-    assert_eq!(a.song.rows[1][2].fine, Some(7), "fine pitch is kept");
+    assert_eq!(a.song.patterns[0][0][2].inst, Some(0));
+    assert_eq!(a.song.patterns[0][3][2].inst, None);
+    assert_eq!(a.song.patterns[0][1][2].fine, Some(7), "fine pitch is kept");
     assert_eq!(
-        a.song.rows[0][0].note,
+        a.song.patterns[0][0][0].note,
         NoteCell::On(39),
         "other channels too"
     );
@@ -983,5 +986,145 @@ fn escape_leaves_the_pattern_alone_and_the_piano_sets_the_note() {
     assert_eq!(a.song, before);
     a.handle_key(ctrl('g'));
     a.handle_key(key(KeyCode::Enter));
-    assert_eq!(a.song.rows[0][0].note, NoteCell::On(41));
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::On(41));
+}
+
+/// A song of an eight row pattern, then a copy of it, with the copy on screen.
+fn two_patterns() -> App {
+    let mut a = app();
+    a.song.patterns[0].truncate(8);
+    type_keys(&mut a, "z");
+    a.cur_row = 0;
+    a.handle_key(ctrl('k'));
+    a
+}
+
+fn notes(a: &App, pattern: usize) -> NoteCell {
+    a.song.patterns[pattern][0][0].note
+}
+
+#[test]
+fn a_copied_pattern_follows_the_original_and_changes_alone() {
+    let mut a = two_patterns();
+    assert_eq!(a.song.order, [0, 1]);
+    assert_eq!((a.cur_pattern, a.cur_entry), (1, 1));
+    type_keys(&mut a, "x");
+    assert_ne!(notes(&a, 0), notes(&a, 1));
+    type_keys(&mut a, "<");
+    assert_eq!((a.cur_pattern, a.cur_entry), (0, 0));
+    type_keys(&mut a, ">>");
+    assert_eq!(a.cur_pattern, 1);
+}
+
+#[test]
+fn the_order_is_edited_on_the_arrange_screen() {
+    let mut a = two_patterns();
+    a.handle_key(key(KeyCode::F(4)));
+    // Loop back to the copy, play it twice, and move the repeat to the front.
+    type_keys(&mut a, "la");
+    assert_eq!(a.song.order, [0, 1, 1]);
+    assert_eq!(a.song.loop_to, Some(Position { entry: 1, row: 0 }));
+    type_keys(&mut a, "[[");
+    assert_eq!(a.song.order, [1, 0, 1]);
+    assert_eq!(a.song.loop_to, Some(Position { entry: 2, row: 0 }));
+    a.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        a.song.order,
+        [1, 0, 1],
+        "there is no pattern after the last"
+    );
+    a.handle_key(key(KeyCode::Left));
+    assert_eq!(a.song.order, [0, 0, 1]);
+    a.handle_key(key(KeyCode::Delete));
+    assert_eq!(a.song.order, [0, 1]);
+    assert_eq!(a.song.loop_to, Some(Position { entry: 1, row: 0 }));
+    a.handle_key(key(KeyCode::Down));
+    a.handle_key(key(KeyCode::Enter));
+    assert_eq!((a.tab, a.cur_pattern), (Tab::Pattern, 1));
+}
+
+#[test]
+fn a_new_pattern_is_empty_and_the_last_entry_stays() {
+    let mut a = two_patterns();
+    a.handle_key(key(KeyCode::F(4)));
+    type_keys(&mut a, "n");
+    assert_eq!(a.song.order, [0, 1, 2]);
+    assert_eq!(a.song.patterns[2], vec![[Cell::default(); CHANNELS]; 8]);
+    for _ in 0..3 {
+        a.handle_key(key(KeyCode::Delete));
+    }
+    assert_eq!(a.song.order.len(), 1);
+    assert!(a.status_err, "{}", a.status);
+}
+
+#[test]
+fn unused_patterns_are_deleted_on_y_and_the_rest_renumbered() {
+    let mut a = two_patterns();
+    a.handle_key(key(KeyCode::F(4)));
+    a.handle_key(key(KeyCode::Up));
+    a.handle_key(key(KeyCode::Delete));
+    assert_eq!(a.unused_patterns(), [0]);
+    let played: Vec<_> = a.song.rows().copied().collect();
+    type_keys(&mut a, "xy");
+    assert_eq!((a.song.patterns.len(), &a.song.order[..]), (1, &[0][..]));
+    assert_eq!(a.song.rows().copied().collect::<Vec<_>>(), played);
+    assert_eq!(a.cur_pattern, 0);
+}
+
+#[test]
+fn a_row_edit_is_told_to_the_preview_wherever_the_pattern_plays() {
+    let mut a = two_patterns();
+    a.song.order = vec![1, 0, 1];
+    a.cur_entry = 0;
+    a.cur_row = 2;
+    let update = |a: &mut App, k: KeyEvent| {
+        a.moved.clear();
+        a.handle_key(k);
+        a.moved.clone()
+    };
+    assert_eq!(
+        update(&mut a, key(KeyCode::Insert)),
+        [RowMove::Inserted(2), RowMove::Inserted(19)]
+    );
+    assert_eq!(
+        update(&mut a, ctrl('d')),
+        [RowMove::Deleted(2), RowMove::Deleted(18)]
+    );
+}
+
+#[test]
+fn a_pattern_plays_by_itself_with_f9() {
+    let recording = Recording::default();
+    let mut a = two_patterns();
+    a.audio = Box::new(recording.clone());
+    a.handle_key(key(KeyCode::F(9)));
+    a.refresh();
+    let (entry, pattern, _) = a.play_position().expect("playing");
+    assert_eq!((entry, pattern), (None, 1));
+    // Going to another pattern leaves it playing, with no marker there.
+    type_keys(&mut a, "<");
+    a.refresh();
+    assert_eq!(a.play_row(), None);
+    assert_eq!(a.play_position().map(|p| p.1), Some(1));
+    // Only the pattern playing is sent on, so a row put into another one moves nothing.
+    a.handle_key(key(KeyCode::Insert));
+    a.refresh();
+    let heard = recording.0.borrow();
+    assert_eq!(heard.updates.last().unwrap().0.order, [1]);
+    assert_eq!(heard.moves, []);
+}
+
+#[test]
+fn an_entry_added_while_playing_moves_the_rows_after_it() {
+    let recording = Recording::default();
+    let mut a = two_patterns();
+    a.audio = Box::new(recording.clone());
+    a.handle_key(key(KeyCode::F(5)));
+    a.handle_key(key(KeyCode::F(4)));
+    a.handle_key(key(KeyCode::Up));
+    type_keys(&mut a, "a");
+    a.refresh();
+    let heard = recording.0.borrow();
+    assert_eq!(heard.updates.last().unwrap().0.order, [0, 0, 1]);
+    assert_eq!(heard.moves, vec![RowMove::Inserted(8); 8]);
 }

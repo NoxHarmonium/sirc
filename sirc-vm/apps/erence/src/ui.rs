@@ -24,8 +24,8 @@ const FG_FINE: Color = Color::Rgb(255, 190, 110);
 const FG_OFF: Color = Color::Rgb(255, 120, 120);
 
 /// The message, the background check, the keys that work anywhere, and the tab's own keys, which
-/// wrap onto a second line.
-const STATUS_LINES: u16 = 5;
+/// wrap onto a second and third line.
+const STATUS_LINES: u16 = 6;
 const FILE_KEYS: &str = "^N new  ^O open  ^S save  ^R import MIDI  ^E export  ^W WAV  ^Q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
@@ -41,6 +41,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Tab::Pattern => draw_pattern(f, body, app),
         Tab::Instruments => draw_instruments(f, body, app),
         Tab::Song => draw_song(f, body, app),
+        Tab::Arrange => draw_arrange(f, body, app),
     }
     draw_status(f, status, app);
     match &app.dialog {
@@ -196,6 +197,7 @@ fn draw_title(f: &mut Frame, area: Rect, app: &App) {
         tab(Tab::Pattern, "F1 Pattern"),
         tab(Tab::Instruments, "F2 Instruments"),
         tab(Tab::Song, "F3 Song"),
+        tab(Tab::Arrange, "F4 Arrange"),
         Span::raw(format!(
             "  {}{}  {}",
             app.song.title,
@@ -214,12 +216,15 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from row  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  < > pattern  ^K copy it  l loop  \\ mute  / solo  Space play  F6 from row  F9 pattern  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
         }
         Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
+        Tab::Arrange => {
+            "keys: Up/Down entry  Left/Right pattern  a repeat  k copy  n new  Del remove  [ ] move  l loop  Enter edit  x delete unused  Space play"
+        }
     };
     let (check, check_color) = check_summary(app);
     let lines = vec![
@@ -295,14 +300,15 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
         first_ch
     };
 
+    let pattern = app.pattern();
     let height = usize::from(area.height);
-    let rows_visible = height.saturating_sub(2).max(1);
+    let rows_visible = height.saturating_sub(3).max(1);
     let top = app
         .cur_row
         .saturating_sub(rows_visible / 2)
-        .min(app.song.rows.len().saturating_sub(rows_visible));
+        .min(pattern.len().saturating_sub(rows_visible));
 
-    let mut lines: Vec<Line> = Vec::new();
+    let mut lines: Vec<Line> = vec![pattern_title(app)];
     // Header: channel numbers and mute marks.
     let mut head = vec![Span::raw(" ".repeat(GUTTER))];
     let mute = app.effective_mute();
@@ -334,7 +340,7 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
     )));
 
     let playing_row = app.play_row();
-    for r in top..(top + rows_visible).min(app.song.rows.len()) {
+    for (r, row) in pattern.iter().enumerate().skip(top).take(rows_visible) {
         let is_cursor = r == app.cur_row;
         let is_play = playing_row == Some(r);
         let base = if is_play {
@@ -346,21 +352,93 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default()
         };
-        let marker = if app.song.loop_row == Some(r) {
-            'L'
-        } else {
-            ' '
-        };
+        let loops_here = app
+            .song
+            .loop_to
+            .is_some_and(|l| l.row == r && app.song.order[l.entry] == app.cur_pattern);
+        let marker = if loops_here { 'L' } else { ' ' };
         let mut spans = vec![Span::styled(
             format!("{marker}{r:03X} "),
             base.fg(if r % 4 == 0 { Color::Gray } else { FG_DIM }),
         )];
-        for c in first_ch..first_ch + visible_ch {
+        for (c, cell) in row.iter().enumerate().skip(first_ch).take(visible_ch) {
             let cursor_field = (is_cursor && c == app.cur_ch).then_some(app.field);
-            spans.extend(cell_spans(&app.song.rows[r][c], cursor_field, base));
+            spans.extend(cell_spans(cell, cursor_field, base));
             spans.push(Span::styled(" ", base));
         }
         lines.push(Line::from(spans));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// Which pattern is on screen, where the order plays it, and what is being heard.
+fn pattern_title(app: &App) -> Line<'static> {
+    let place = app.entry_of_current().map_or_else(
+        || "not in the order".to_string(),
+        |e| format!("entry {} of {}", e + 1, app.song.order.len()),
+    );
+    let playing = app.play_position().map_or_else(String::new, |at| match at {
+        (Some(entry), pattern, _) => {
+            format!("  playing entry {}, pattern {pattern:02X}", entry + 1)
+        }
+        (None, pattern, _) => format!("  playing pattern {pattern:02X} round"),
+    });
+    Line::from(Span::styled(
+        format!(
+            "Pattern {:02X} of {:02X}, {place}{playing}",
+            app.cur_pattern,
+            app.song.patterns.len() - 1
+        ),
+        Style::default().fg(Color::Cyan),
+    ))
+}
+
+/// The order, an entry to a line.
+fn draw_arrange(f: &mut Frame, area: Rect, app: &App) {
+    let playing = app.play_position().and_then(|(entry, _, _)| entry);
+    let mut lines = vec![Line::from(Span::styled(
+        "  entry  pattern  rows  from row",
+        Style::default().fg(FG_DIM),
+    ))];
+    // The header, and the line that lists what is not in the order.
+    let shown = usize::from(area.height).saturating_sub(3).max(1);
+    let first = app.cur_entry.saturating_sub(shown / 2);
+    let first = first.min(app.song.order.len().saturating_sub(shown));
+    let mut start = app.song.entry_start(first);
+    for (e, &p) in app.song.order.iter().enumerate().skip(first).take(shown) {
+        let style = if playing == Some(e) {
+            Style::default().bg(BG_PLAY)
+        } else if e == app.cur_entry {
+            Style::default().bg(BG_CURSOR)
+        } else {
+            Style::default()
+        };
+        let marker = match app.song.loop_to {
+            Some(l) if l.entry == e => 'L',
+            _ => ' ',
+        };
+        let rows = app.song.patterns[p].len();
+        lines.push(Line::from(Span::styled(
+            format!(
+                "{marker} {:>5}  {:>7}  {rows:>4}  {start:>8X}",
+                e + 1,
+                format!("{p:02X}")
+            ),
+            style,
+        )));
+        start += rows;
+    }
+    let unused: Vec<String> = app
+        .unused_patterns()
+        .iter()
+        .map(|p| format!("{p:02X}"))
+        .collect();
+    if !unused.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            format!("  not in the order: {}", unused.join(" ")),
+            Style::default().fg(FG_DIM),
+        )));
     }
     f.render_widget(Paragraph::new(lines), area);
 }
@@ -524,7 +602,7 @@ mod tests {
 
     fn app() -> App {
         let mut s = Song::default();
-        s.rows[0][0] = Cell {
+        s.patterns[0][0][0] = Cell {
             note: NoteCell::On(39),
             inst: Some(1),
             fine: Some(-5),
@@ -563,6 +641,32 @@ mod tests {
     }
 
     #[test]
+    fn the_arrange_screen_lists_the_order() {
+        let mut a = app();
+        a.song.patterns.push(a.song.patterns[0].clone());
+        a.song.patterns.push(a.song.patterns[0].clone());
+        a.song.order = vec![0, 1];
+        a.tab = Tab::Arrange;
+        let s = screen(&a, 100, 24);
+        for text in ["F4 Arrange", "from row", "not in the order: 02"] {
+            assert!(s.contains(text), "{text}: {s}");
+        }
+        let _ = screen(&a, 1, 1);
+    }
+
+    #[test]
+    fn the_euclid_dialog_shows_its_rhythm() {
+        let mut a = app();
+        a.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('g'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        let s = screen(&a, 80, 24);
+        assert!(s.contains("Euclidean rhythm: CH1"), "{s}");
+        assert!(s.contains("x..x..x."), "{s}");
+    }
+
+    #[test]
     fn prompt_is_drawn() {
         let mut a = app();
         a.dialog = Some(Dialog::Prompt(Prompt {
@@ -598,7 +702,7 @@ mod tests {
         let mut a = app();
         assert!(screen(&a, 100, 24).contains("checking..."));
         // No instrument has this number.
-        a.song.rows[0][0].inst = Some(200);
+        a.song.patterns[0][0][0].inst = Some(200);
         for _ in 0..2000 {
             a.refresh();
             if a.checker.report().is_some_and(|(_, current)| current) {

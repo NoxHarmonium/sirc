@@ -17,8 +17,12 @@ pub(super) enum Effect {
         note: u8,
         over_song: bool,
     },
-    /// Play from a row with ERENCE's own sequencer.
+    /// Play the song from one of its played rows with ERENCE's own sequencer.
     Play {
+        from_row: usize,
+    },
+    /// Play the pattern on screen round by itself, from one of its rows.
+    PlayPattern {
         from_row: usize,
     },
     /// Play from the top on the chip's sequencers.
@@ -52,13 +56,16 @@ impl App {
                     self.audition(instrument, note);
                 }
             }
-            Effect::Play { from_row } => self.start_playback(from_row),
+            Effect::Play { from_row } => self.start_playback(from_row, None),
+            Effect::PlayPattern { from_row } => {
+                self.start_playback(from_row, Some(self.cur_pattern));
+            }
             Effect::PlayOnChip => self.start_chip_playback(),
             Effect::TogglePlay => {
                 if self.playing() {
                     self.stop_playback();
                 } else {
-                    self.start_playback(0);
+                    self.start_playback(0, None);
                 }
             }
             Effect::Stop => self.stop_playback(),

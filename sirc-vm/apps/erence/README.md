@@ -3,8 +3,8 @@
 **E**vent **R**ecording, **E**diting, **N**otation and **C**omposition **E**nvironment: a tracker-style terminal editor
 for SIRCAS sequences, part of SIRCUMF (the SIRC Unified Music Framework).
 
-You write music in a table of rows and six channel columns, set up the instruments, and play it back through the SIRCAS
-reference model. You export it as SIRC assembly that links into a program, like sirc-tiledit does for graphics.
+You write music in patterns, each a table of rows and six channel columns, arrange them into a song, set up the
+instruments, and play it back through the SIRCAS reference model. You export it as SIRC assembly that links into a program, like sirc-tiledit does for graphics.
 
 ```bash
 cargo run --release -p erence -- song.erence          # edit (starts a new song if the file does not exist)
@@ -24,12 +24,48 @@ cargo run --release -p erence -- --export out.sasm song.erence
 | Digits | In the instrument field, hex; in the fine field, decimal (`-` makes it negative) |
 | Delete or Backspace | Clear the field |
 | Insert, Ctrl-D, Ctrl-A | Insert a row, delete a row, append 16 rows |
-| Ctrl-P | Duplicate the pattern: append a copy of every row |
+| Ctrl-P | Double the pattern: append a copy of every row |
+| `<` `>` | Previous / next pattern |
+| Ctrl-K | Copy the pattern to a new one, played after it |
+| Ctrl-G | Fill the channel with a Euclidean rhythm |
+| F9 | Play this pattern round |
 | `l` | Loop the song back to this row (press again to remove the loop) |
 | `\` and `/` | Mute / solo the channel |
 | Space, F5, F6, F7 or Esc | Play, play from the top, play from the cursor, stop |
 | F8 | Play on the chip's sequencers, from the top |
 | Ctrl-R | Import notes from a MIDI file |
+
+## Patterns and the song
+
+A song is a set of patterns and the order they are played in. To build one, write a pattern, press Ctrl-K to copy it, and
+change the copy: the original stays as it was. F4 is the order:
+
+| Key | Arrange tab (F4) |
+| --- | --- |
+| Up, Down | Select an entry. F1 shows its pattern, and so does Enter |
+| Left, Right | Change which pattern the entry plays |
+| `a` or Insert | Play the pattern again after this entry |
+| `k` | Copy the pattern to a new one, played after this entry |
+| `n` | Play a new, empty pattern after this entry |
+| Delete or Backspace | Take the entry out of the order. The pattern is kept |
+| `[` `]` | Move the entry up / down |
+| `l` | Loop the song back to this entry (press again to remove the loop) |
+| `x` | Delete the patterns that are not in the order, after asking |
+
+F5 plays the song from the top, F6 from the cursor and F9 the pattern on screen by itself. `l` on the pattern tab loops
+to a row part way through a pattern.
+
+The SIRCAS sequencer has no patterns, so playing on the chip, rendering and exporting lay the patterns end to end into
+one. A pattern played twice takes twice the audio memory. A note with no instrument plays the one last named in the
+channel, which may be in an earlier pattern, so name it at the first note of each channel in a pattern. ERENCE does this as you type a note.
+
+## Euclidean rhythms
+
+Ctrl-G spreads a number of hits as evenly as possible over a number of steps (3 hits in 8 steps is `x..x..x.`), one row
+to a step, and repeats the cycle down the pattern. Set the hits, steps, rotation, note (the piano keys work), instrument
+and whether a note off follows each hit. Enter replaces the notes and instruments of the cursor's channel in this pattern.
+
+## Instruments
 
 F2 is the instrument editor: choose a generated waveform (sine, saw, square, triangle, pulse, noise) or import a WAV
 file, and set the envelope, loop and pitch divider. Piano keys audition the instrument. `a` adds an instrument, `k` clones the selected
@@ -67,7 +103,7 @@ type or paste a path, press `/` for one from the root or Tab for one that starts
 Ctrl-R reads a Standard MIDI File and lists its parts, one for each track and MIDI channel with notes. Press 1 to 6
 to add the selected part to that channel, or to take it off; 0 takes it off them all. Several parts can share a channel,
 which suits a file that splits a section over parts that seldom play together. Set the length limit with Left and Right
-(512 rows to start with) and press Enter. The pattern is replaced, the tick (and for a very slow file the ticks a row) is
+(512 rows to start with) and press Enter. The pattern on screen is replaced, the tick (and for a very slow file the ticks a row) is
 set from the file's first tempo, and the instruments are left as they are: each channel starts on the instrument selected
 in the pattern.
 
@@ -81,9 +117,10 @@ it cannot make out. It does the same for one valid thing: a SMPTE offset on fram
 
 A row lasts `speed` sequencer ticks, and a tick is `tick` output samples. Each channel column compiles to one
 instruction stream: a note on becomes `INST`, `FINE` and `NOTE` (only the ones that changed), a note off is `STOP`, and
-empty rows are merged into `WAIT`s (split at the 8191-tick limit). A loop ends the stream with a `GOTO` back to the loop
-row; without a loop it ends with `END 0`. The tracker has no pattern re-use, because the chip's sequencer has none: a
-repeated bar is repeated in audio memory, and the status line shows how much of the 64 KB is used.
+empty rows are merged into `WAIT`s (split at the 8191-tick limit). The patterns are compiled as one long table, in
+order. A loop ends the stream with a `GOTO` back to the loop
+row; without a loop it ends with `END 0`. Patterns are not re-used in the output, because the chip's sequencer has no way to: a
+repeated pattern is repeated in audio memory, and the status line shows how much of the 64 KB is used.
 
 At the loop row the compiler forgets which instrument and fine value are selected, so the first note after it states
 them again and the loop plays the same on every pass.
@@ -109,7 +146,9 @@ with ERENCE's own render.
 ## The song file
 
 Songs are plain text so they diff well. The first line is `ERENCE 1`, then settings (`tick`, `speed`, `master`,
-`filter`, `loop`, `channel`, `inst`), then a `rows` section with one line per row and six cells separated by `|`. A cell
+`filter`, `loop`, `channel`, `inst`, `order`), then a `rows` section for each pattern, with one line per row and six cells
+separated by `|`. `order` lists patterns by number, from 0, and `loop 2:8` is row 8 of the third entry (`loop 8` is row 8
+of the first). A cell
 is `note instrument fine`: `C-4 01 +0000`, with dots for an empty field and `===` for a note off. Imported samples are
 stored as paths relative to the song file. See `examples/erence/demo.erence`.
 

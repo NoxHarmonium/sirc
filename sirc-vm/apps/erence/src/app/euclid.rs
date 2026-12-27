@@ -143,7 +143,7 @@ impl App {
         // Rows since the last hit.
         let mut since = None;
         let mut first = true;
-        for (r, row) in self.song.rows.iter_mut().enumerate() {
+        for (r, row) in self.pattern_mut().iter_mut().enumerate() {
             let cell = &mut row[ch];
             cell.inst = None;
             if cycle[r % cycle.len()] {
