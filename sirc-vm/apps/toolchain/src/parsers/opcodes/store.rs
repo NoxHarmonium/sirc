@@ -284,9 +284,6 @@ pub fn stor(i: &str) -> AsmResult<InstructionToken> {
                 }
             }))
         }
-        // TODO: Investigate ways of improving parse failure error messages
-        // category=Toolchain
-        // Better error message without being too verbose?
         _ => invalid_operands(i_after_instruction, "STOR"),
     }
 }
