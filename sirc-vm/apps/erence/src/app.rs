@@ -17,6 +17,7 @@ use effect::Effect;
 use keys::{global_action, GlobalAction};
 
 mod effect;
+mod euclid;
 mod files;
 mod instruments;
 mod keys;
@@ -86,6 +87,8 @@ pub struct MidiPick {
 const IMPORT_ROWS: usize = 512;
 const IMPORT_ROWS_STEP: usize = 64;
 
+pub use euclid::Euclid;
+
 pub struct Prompt {
     pub kind: PromptKind,
     pub buf: String,
@@ -96,6 +99,7 @@ pub enum Dialog {
     Prompt(Prompt),
     Browser(Box<Browser>),
     Midi(MidiPick),
+    Euclid(Euclid),
 }
 
 /// Something that loses work, waiting for `y`.
@@ -124,6 +128,8 @@ pub struct App {
     pub mute: [bool; CHANNELS],
     pub solo: Option<usize>,
     pub dialog: Option<Dialog>,
+    /// The rhythm last asked for.
+    euclid: Euclid,
     heard_row: Option<usize>,
     /// Rows put in and taken out that the preview has not been told of.
     moved: Vec<RowMove>,
@@ -162,6 +168,7 @@ impl App {
             mute: [false; CHANNELS],
             solo: None,
             dialog: None,
+            euclid: Euclid::default(),
             heard_row: None,
             moved: Vec::new(),
             last_dir: None,
@@ -234,6 +241,10 @@ impl App {
             Some(Dialog::Prompt(_)) => return self.prompt_key(key),
             Some(Dialog::Browser(_)) => return self.browser_key(key),
             Some(Dialog::Midi(_)) => return self.midi_key(key),
+            Some(Dialog::Euclid(_)) => {
+                self.euclid_key(key);
+                return None;
+            }
             None => {}
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

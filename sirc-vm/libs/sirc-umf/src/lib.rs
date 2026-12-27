@@ -9,6 +9,7 @@ pub mod core;
 pub mod filter;
 pub mod i2s;
 pub mod kit;
+pub mod rhythm;
 pub mod song;
 pub mod wav;
 

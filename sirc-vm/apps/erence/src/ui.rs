@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, WidgetRef, Wrap};
 use ratatui::Frame;
 use sirc_umf::song::{Cell, NoteCell, CHANNELS};
 
-use crate::app::{App, Dialog, Field, MidiPick, Prompt, Tab};
+use crate::app::{App, Dialog, Euclid, Field, MidiPick, Prompt, Tab};
 use crate::browse::Browser;
 
 const GUTTER: usize = 6;
@@ -47,6 +47,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Some(Dialog::Browser(browser)) => draw_browser(f, body, browser),
         Some(Dialog::Midi(pick)) => draw_midi(f, body, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
+        Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
         None => {}
     }
 }
@@ -66,6 +67,50 @@ fn draw_prompt(f: &mut Frame, area: Rect, prompt: &Prompt) {
         .title(format!(" {} ", prompt.kind.label()));
     let text = format!("{}_", prompt.buf);
     f.render_widget(Paragraph::new(text).block(block), r);
+}
+
+/// The settings of a Euclidean rhythm, and one cycle of it.
+fn draw_euclid(f: &mut Frame, area: Rect, app: &App, euclid: &Euclid) {
+    let mut lines: Vec<Line> = euclid
+        .fields()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, value))| {
+            let style = if i == euclid.field {
+                Style::default().bg(BG_CURSOR)
+            } else {
+                Style::default()
+            };
+            Line::from(Span::styled(format!(" {label:<14}{value:<14}"), style))
+        })
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        format!(" {}", euclid.preview()),
+        Style::default().fg(FG_NOTE),
+    )));
+    lines.push(Line::from(Span::styled(
+        " Replaces the channel's notes",
+        Style::default().fg(FG_DIM),
+    )));
+    lines.push(Line::from(Span::styled(
+        " Enter apply  Esc cancel",
+        Style::default().fg(FG_DIM),
+    )));
+    // Room for the longest cycle, within what there is.
+    let w = area.width.min(68);
+    let h = area.height.min(lines.len() as u16 + 2);
+    let r = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    f.render_widget(Clear, r);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" Euclidean rhythm: CH{} ", app.cur_ch + 1));
+    f.render_widget(Paragraph::new(lines).block(block), r);
 }
 
 /// The parts of a MIDI file, and the channels they are to go into.
@@ -169,7 +214,7 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from row  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  l loop  \\ mute  / solo  Space play  F6 from row  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"

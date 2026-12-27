@@ -938,3 +938,50 @@ fn typing_an_instrument_selects_it_for_the_notes_that_follow() {
     assert_eq!(a.song.rows[1][0].inst, None);
     assert_eq!(a.state_at(2, 0).0, 2);
 }
+
+#[test]
+fn a_euclidean_rhythm_fills_the_channel() {
+    let mut a = app();
+    a.cur_ch = 2;
+    a.song.rows[1][2].note = NoteCell::On(10);
+    a.song.rows[1][2].fine = Some(7);
+    a.song.rows[0][0].note = NoteCell::On(39);
+    a.handle_key(ctrl('g'));
+    // Note off one row after each hit.
+    for _ in 0..5 {
+        a.handle_key(key(KeyCode::Down));
+    }
+    a.handle_key(key(KeyCode::Right));
+    a.handle_key(key(KeyCode::Enter));
+    assert!(a.dialog.is_none() && a.dirty);
+    let got: String = a.song.rows[..10]
+        .iter()
+        .map(|r| match r[2].note {
+            NoteCell::On(_) => 'x',
+            NoteCell::Off => '=',
+            NoteCell::None => '.',
+        })
+        .collect();
+    assert_eq!(got, "x=.x=.x=x=");
+    assert_eq!(a.song.rows[0][2].inst, Some(0));
+    assert_eq!(a.song.rows[3][2].inst, None);
+    assert_eq!(a.song.rows[1][2].fine, Some(7), "fine pitch is kept");
+    assert_eq!(
+        a.song.rows[0][0].note,
+        NoteCell::On(39),
+        "other channels too"
+    );
+}
+
+#[test]
+fn escape_leaves_the_pattern_alone_and_the_piano_sets_the_note() {
+    let mut a = app();
+    let before = a.song.clone();
+    a.handle_key(ctrl('g'));
+    a.handle_key(key(KeyCode::Char('x')));
+    a.handle_key(key(KeyCode::Esc));
+    assert_eq!(a.song, before);
+    a.handle_key(ctrl('g'));
+    a.handle_key(key(KeyCode::Enter));
+    assert_eq!(a.song.rows[0][0].note, NoteCell::On(41));
+}

@@ -109,6 +109,7 @@ impl App {
                     self.info(format!("Duplicated {rows} rows"));
                 }
             }
+            A::Euclid => self.open_euclid(),
             A::ToggleMute => {
                 self.mute[self.cur_ch] = !self.mute[self.cur_ch];
                 let m = self.mute[self.cur_ch];

@@ -44,6 +44,20 @@ pub(super) enum MidiAction {
     Cancel,
 }
 
+/// Something asked for in the Euclidean rhythm dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EuclidAction {
+    PreviousField,
+    NextField,
+    /// Change the selected field by one step down (-1) or up (1), or by a big step.
+    Adjust {
+        direction: i64,
+        big: bool,
+    },
+    Apply,
+    Cancel,
+}
+
 /// Something the user asked for on the pattern screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PatternAction {
@@ -59,6 +73,8 @@ pub(super) enum PatternAction {
     AppendRows,
     /// Append a copy of every row.
     DuplicateRows,
+    /// Open the Euclidean rhythm dialog for the channel.
+    Euclid,
     ToggleMute,
     ToggleSolo,
     ToggleLoopRow,
@@ -204,6 +220,21 @@ pub(super) fn midi_action(key: KeyEvent) -> Option<MidiAction> {
     })
 }
 
+/// The action `key` asks for in the Euclidean rhythm dialog.
+pub(super) fn euclid_action(key: KeyEvent) -> Option<EuclidAction> {
+    use EuclidAction as A;
+    let big = key.modifiers.contains(KeyModifiers::SHIFT);
+    Some(match key.code {
+        KeyCode::Up => A::PreviousField,
+        KeyCode::Down => A::NextField,
+        KeyCode::Left => A::Adjust { direction: -1, big },
+        KeyCode::Right => A::Adjust { direction: 1, big },
+        KeyCode::Enter => A::Apply,
+        KeyCode::Esc => A::Cancel,
+        _ => return None,
+    })
+}
+
 /// The action `key` asks for on the pattern screen, with the cursor in `field`.
 pub(super) fn pattern_action(key: KeyEvent, field: Field) -> Option<PatternAction> {
     use PatternAction as A;
@@ -224,6 +255,7 @@ pub(super) fn pattern_action(key: KeyEvent, field: Field) -> Option<PatternActio
         KeyCode::Char('d') if ctrl => A::DeleteRow,
         KeyCode::Char('a') if ctrl => A::AppendRows,
         KeyCode::Char('p') if ctrl => A::DuplicateRows,
+        KeyCode::Char('g') if ctrl => A::Euclid,
         KeyCode::Char('\\') => A::ToggleMute,
         KeyCode::Char('/') => A::ToggleSolo,
         KeyCode::Char('l') => A::ToggleLoopRow,
