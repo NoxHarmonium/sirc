@@ -44,8 +44,8 @@ change the copy: the original stays as it was. F4 is the order:
 | --- | --- |
 | Up, Down | Select an entry. F1 shows its pattern, and so does Enter |
 | Left, Right | Change which pattern the entry plays |
-| `a` or Insert | Play the pattern again after this entry |
-| `k` | Copy the pattern to a new one, played after this entry |
+| `a` or Insert | Reuse the pattern after this entry: editing it changes both |
+| `k` | Make an independent copy of the pattern, played after this entry |
 | `n` | Play a new, empty pattern after this entry |
 | Delete or Backspace | Take the entry out of the order. The pattern is kept |
 | `[` `]` | Move the entry up / down |
@@ -63,7 +63,8 @@ channel, which may be in an earlier pattern, so name it at the first note of eac
 
 Ctrl-G spreads a number of hits as evenly as possible over a number of steps (3 hits in 8 steps is `x..x..x.`), one row
 to a step, and repeats the cycle down the pattern. Set the hits, steps, rotation, note (the piano keys work), instrument
-and whether a note off follows each hit. Enter replaces the notes and instruments of the cursor's channel in this pattern.
+and whether a note off follows each hit. Enter replaces the notes and instruments of the cursor's channel in this pattern,
+asking first if it holds any.
 
 ## Instruments
 
@@ -103,8 +104,9 @@ type or paste a path, press `/` for one from the root or Tab for one that starts
 Ctrl-R reads a Standard MIDI File and lists its parts, one for each track and MIDI channel with notes. Press 1 to 6
 to add the selected part to that channel, or to take it off; 0 takes it off them all. Several parts can share a channel,
 which suits a file that splits a section over parts that seldom play together. Set the length limit with Left and Right
-(512 rows to start with) and press Enter. The pattern on screen is replaced, the tick (and for a very slow file the ticks a row) is
-set from the file's first tempo, and the instruments are left as they are: each channel starts on the instrument selected
+(512 rows to start with) and press Enter. The pattern on screen is replaced. `t` chooses between keeping the song's tempo (the default for
+a song of more than one pattern or entry) and setting the tick (and for a very slow file the ticks a row) from the file's
+first tempo; and the instruments are left as they are: each channel starts on the instrument selected
 in the pattern.
 
 Notes are snapped to rows, four to a beat. A channel plays one note at a time, so of notes that start together the

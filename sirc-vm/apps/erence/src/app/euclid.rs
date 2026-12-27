@@ -1,6 +1,6 @@
 //! The Euclidean rhythm dialog: fills a channel's notes with evenly spread hits.
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use sirc_umf::rhythm::euclidean;
 use sirc_umf::song::{note_name, NoteCell, MAX_NOTE};
 
@@ -106,8 +106,15 @@ impl App {
         let Some(Dialog::Euclid(e)) = &mut self.dialog else {
             return;
         };
-        // The piano sets the note, from whichever field.
-        if let crossterm::event::KeyCode::Char(c) = key.code {
+        // The piano sets the note, from whichever field. A key held with Ctrl or Alt is a command
+        // that the dialog does not have, not a note.
+        let command = key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if let KeyCode::Char(c) = key.code {
+            if command {
+                return;
+            }
             if let Some(semitone) = piano_key(c) {
                 let note = i32::from(octave) * 12 - 9 + semitone;
                 if (0..=i32::from(MAX_NOTE)).contains(&note) {
@@ -123,7 +130,7 @@ impl App {
             Some(EuclidAction::Apply) => {
                 self.euclid = *e;
                 self.dialog = None;
-                self.apply_euclid();
+                self.ask_to_apply_euclid();
             }
             Some(EuclidAction::Cancel) => {
                 self.euclid = *e;
@@ -134,9 +141,29 @@ impl App {
         }
     }
 
+    /// Applies the rhythm, after asking if the channel already holds notes or instruments.
+    fn ask_to_apply_euclid(&mut self) {
+        let ch = self.cur_ch;
+        let empty = self
+            .pattern()
+            .iter()
+            .all(|row| row[ch].note == NoteCell::None && row[ch].inst.is_none());
+        if empty {
+            self.apply_euclid();
+            return;
+        }
+        let question = format!(
+            "Replace CH{}'s notes and instruments in all {} rows? There is no undo: press y",
+            ch + 1,
+            self.pattern().len()
+        );
+        self.armed = Some(Confirm::Euclid);
+        self.fail(question);
+    }
+
     /// Replaces the notes and instruments of the cursor's channel with the rhythm, repeated from
     /// the first row to the last. Fine pitch is left as it is.
-    fn apply_euclid(&mut self) {
+    pub(super) fn apply_euclid(&mut self) {
         let e = self.euclid;
         let cycle = euclidean(e.hits, e.steps, e.rotate);
         let ch = self.cur_ch;

@@ -85,6 +85,8 @@ pub struct MidiPick {
     /// The parts each channel takes.
     pub assign: [BTreeSet<usize>; CHANNELS],
     pub max_rows: usize,
+    /// Leave the song's tempo as it is, not the file's.
+    pub keep_tempo: bool,
 }
 
 /// The length limit offered for an import, and the step Left and Right change it by.
@@ -115,6 +117,7 @@ enum Confirm {
     ImportMidi,
     DeleteInstrument,
     DeleteUnusedPatterns,
+    Euclid,
 }
 
 pub struct App {
@@ -293,6 +296,7 @@ impl App {
             Confirm::ImportMidi => return Some(Effect::Browse(PromptKind::ImportMidi)),
             Confirm::DeleteInstrument => self.delete_instrument(),
             Confirm::DeleteUnusedPatterns => return self.delete_unused_patterns(),
+            Confirm::Euclid => self.apply_euclid(),
         }
         None
     }
@@ -412,6 +416,13 @@ impl App {
         } else {
             order.iter().position(|&p| p == self.cur_pattern)
         }
+    }
+
+    /// How many entries play the pattern on screen.
+    #[must_use]
+    pub fn uses_of_current(&self) -> usize {
+        let order = &self.song.order;
+        order.iter().filter(|&&p| p == self.cur_pattern).count()
     }
 
     /// Puts another pattern on screen, and selects an entry that plays it, if one does.

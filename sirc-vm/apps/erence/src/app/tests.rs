@@ -956,7 +956,14 @@ fn a_euclidean_rhythm_fills_the_channel() {
     }
     a.handle_key(key(KeyCode::Right));
     a.handle_key(key(KeyCode::Enter));
-    assert!(a.dialog.is_none() && a.dirty);
+    assert!(a.dialog.is_none());
+    assert_eq!(
+        a.song.patterns[0][1][2].note,
+        NoteCell::On(10),
+        "asked first"
+    );
+    type_keys(&mut a, "y");
+    assert!(a.dirty);
     let got: String = a.song.patterns[0][..10]
         .iter()
         .map(|r| match r[2].note {
@@ -1127,4 +1134,41 @@ fn an_entry_added_while_playing_moves_the_rows_after_it() {
     let heard = recording.0.borrow();
     assert_eq!(heard.updates.last().unwrap().0.order, [0, 0, 1]);
     assert_eq!(heard.moves, vec![RowMove::Inserted(8); 8]);
+}
+
+#[test]
+fn a_rhythm_over_an_empty_channel_is_not_asked_about_and_ctrl_keys_are_not_notes() {
+    let mut a = app();
+    a.handle_key(ctrl('g'));
+    // Ctrl-S is not the note on the S key.
+    a.handle_key(ctrl('s'));
+    a.handle_key(key(KeyCode::Enter));
+    assert_eq!(a.song.patterns[0][0][0].note, NoteCell::On(39));
+}
+
+#[test]
+fn l_on_the_arrange_screen_removes_a_loop_part_way_into_the_entry() {
+    let mut a = two_patterns();
+    a.song.loop_to = Some(Position { entry: 1, row: 3 });
+    a.handle_key(key(KeyCode::F(4)));
+    type_keys(&mut a, "l");
+    assert_eq!(a.song.loop_to, None);
+}
+
+#[test]
+fn a_midi_import_into_an_arrangement_keeps_the_tempo() {
+    let mut a = two_patterns();
+    let data = crate::midi::tests::file(300_000, &[&[(0, 96, 0, 60)]]);
+    let tempo = (a.song.tick, a.song.speed);
+    a.dialog = Some(Dialog::Midi(MidiPick {
+        file: crate::midi::MidiFile::parse(&data).unwrap(),
+        selected: 0,
+        assign: std::array::from_fn(|c| (c == 0).then_some(0).into_iter().collect()),
+        max_rows: 64,
+        keep_tempo: true,
+    }));
+    a.handle_key(key(KeyCode::Enter));
+    assert_eq!((a.song.tick, a.song.speed), tempo);
+    assert_eq!(a.song.patterns[1].len(), 16);
+    assert_eq!(a.song.patterns[0].len(), 8, "the other pattern is left");
 }

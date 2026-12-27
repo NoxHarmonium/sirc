@@ -133,9 +133,9 @@ fn compile_channel(song: &Song, c: usize) -> Result<Vec<u16>, String> {
         song.position(r).map_or_else(String::new, |p| {
             let pattern = song.order[p.entry];
             if song.patterns.len() > 1 {
-                format!("pattern {pattern:02X}, row {}", p.row)
+                format!("pattern {pattern:02X}, row {:03X}", p.row)
             } else {
-                format!("row {}", p.row)
+                format!("row {:03X}", p.row)
             }
         })
     };
@@ -230,7 +230,7 @@ pub fn compile(song: &Song, mute: [bool; CHANNELS]) -> Result<Image, String> {
     if let Some(l) = song.loop_to {
         if song.loop_row() == Some(song.row_count()) {
             return Err(format!(
-                "loop row {} of entry {} is past the last row",
+                "loop row {:03X} of entry {} is past the last row",
                 l.row,
                 l.entry + 1
             ));
@@ -797,7 +797,7 @@ mod tests {
         let mut s = one_row_song();
         s.loop_to = Some(Position { entry: 0, row: 1 });
         let error = compile(&s, [false; CHANNELS]).unwrap_err();
-        assert!(error.contains("loop row 1"), "{error}");
+        assert!(error.contains("loop row 001"), "{error}");
     }
 
     #[test]

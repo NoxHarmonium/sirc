@@ -42,6 +42,7 @@ pub(super) enum MidiAction {
     /// Add the selected part to a channel, counted from 0, or take it off again.
     ToggleChannel(usize),
     ClearPart,
+    ToggleTempo,
     Import,
     Cancel,
 }
@@ -244,6 +245,7 @@ pub(super) fn midi_action(key: KeyEvent) -> Option<MidiAction> {
         KeyCode::Right => A::MoreRows,
         KeyCode::Char(c @ '1'..='6') => A::ToggleChannel(c as usize - '1' as usize),
         KeyCode::Char('0') => A::ClearPart,
+        KeyCode::Char('t') => A::ToggleTempo,
         KeyCode::Enter => A::Import,
         KeyCode::Esc => A::Cancel,
         _ => return None,

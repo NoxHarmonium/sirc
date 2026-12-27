@@ -47,11 +47,10 @@ impl App {
                 self.move_entry(to);
             }
             A::ToggleLoopEntry => {
-                let here = Position {
-                    entry: self.cur_entry,
-                    row: 0,
-                };
-                self.song.loop_to = (self.song.loop_to != Some(here)).then_some(here);
+                // The marker is on the entry wherever in it the loop is, and `l` takes it off.
+                let entry = self.cur_entry;
+                let marked = self.song.loop_to.is_some_and(|l| l.entry == entry);
+                self.song.loop_to = (!marked).then_some(Position { entry, row: 0 });
                 self.touch();
             }
             A::Edit => self.tab = Tab::Pattern,

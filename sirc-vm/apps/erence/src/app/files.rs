@@ -249,11 +249,14 @@ impl App {
         match file {
             Ok(file) => {
                 let parts = file.parts.len();
+                // A tempo belongs to the whole song, so an arrangement keeps its own.
+                let keep_tempo = self.song.patterns.len() > 1 || self.song.order.len() > 1;
                 self.dialog = Some(Dialog::Midi(MidiPick {
                     file,
                     selected: 0,
                     assign: std::array::from_fn(|c| (c < parts).then_some(c).into_iter().collect()),
                     max_rows: IMPORT_ROWS,
+                    keep_tempo,
                 }));
             }
             Err(e) => self.fail(format!("{}: {e}", path.display())),
@@ -285,6 +288,7 @@ impl App {
                     channel.insert(pick.selected);
                 }
             }
+            A::ToggleTempo => pick.keep_tempo = !pick.keep_tempo,
             A::ClearPart => {
                 for channel in &mut pick.assign {
                     channel.remove(&pick.selected);
@@ -308,9 +312,17 @@ impl App {
             self.fail("Give a part to a channel first, with 1 to 6");
             return None;
         }
-        let imported =
+        let keep_tempo = pick.keep_tempo;
+        let mut imported =
             pick.file
                 .import(&pick.assign, pick.max_rows, self.cur_inst, self.song.speed);
+        if keep_tempo {
+            // Nothing is said of a tempo that was not taken.
+            imported.tick = self.song.tick;
+            imported.speed = self.song.speed;
+            imported.speed_changed = false;
+            imported.tempo_approximated = false;
+        }
         let summary = imported.summary();
         self.dialog = None;
         *self.pattern_mut() = imported.rows;

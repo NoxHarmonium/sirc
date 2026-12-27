@@ -46,7 +46,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     draw_status(f, status, app);
     match &app.dialog {
         Some(Dialog::Browser(browser)) => draw_browser(f, body, browser),
-        Some(Dialog::Midi(pick)) => draw_midi(f, body, pick),
+        Some(Dialog::Midi(pick)) => draw_midi(f, body, app, pick),
         Some(Dialog::Prompt(prompt)) => draw_prompt(f, area, prompt),
         Some(Dialog::Euclid(euclid)) => draw_euclid(f, body, app, euclid),
         None => {}
@@ -72,32 +72,46 @@ fn draw_prompt(f: &mut Frame, area: Rect, prompt: &Prompt) {
 
 /// The settings of a Euclidean rhythm, and one cycle of it.
 fn draw_euclid(f: &mut Frame, area: Rect, app: &App, euclid: &Euclid) {
+    let instrument = app
+        .song
+        .instruments
+        .get(usize::from(euclid.inst))
+        .map_or("", |i| i.name.as_str());
     let mut lines: Vec<Line> = euclid
         .fields()
         .into_iter()
         .enumerate()
-        .map(|(i, (label, value))| {
+        .map(|(i, (label, mut value))| {
+            if label == "Instrument" {
+                value = format!("{value} {instrument}");
+            }
             let style = if i == euclid.field {
                 Style::default().bg(BG_CURSOR)
             } else {
                 Style::default()
             };
-            Line::from(Span::styled(format!(" {label:<14}{value:<14}"), style))
+            Line::from(Span::styled(format!(" {label:<14}{value:<20}"), style))
         })
         .collect();
+    let dim = |text: String| Line::from(Span::styled(text, Style::default().fg(FG_DIM)));
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(
         format!(" {}", euclid.preview()),
         Style::default().fg(FG_NOTE),
     )));
-    lines.push(Line::from(Span::styled(
-        " Replaces the channel's notes",
-        Style::default().fg(FG_DIM),
+    lines.push(Line::raw(""));
+    lines.push(dim(format!(
+        " Replaces notes and instruments in all {} rows",
+        app.pattern().len()
     )));
-    lines.push(Line::from(Span::styled(
-        " Enter apply  Esc cancel",
-        Style::default().fg(FG_DIM),
-    )));
+    if app.uses_of_current() > 1 {
+        lines.push(dim(format!(
+            " The order plays this pattern {} times",
+            app.uses_of_current()
+        )));
+    }
+    lines.push(dim(" Up/Down field  Left/Right change (Shift more)".into()));
+    lines.push(dim(" Piano keys set note  Enter apply  Esc cancel".into()));
     // Room for the longest cycle, within what there is.
     let w = area.width.min(68);
     let h = area.height.min(lines.len() as u16 + 2);
@@ -108,14 +122,16 @@ fn draw_euclid(f: &mut Frame, area: Rect, app: &App, euclid: &Euclid) {
         h,
     );
     f.render_widget(Clear, r);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(" Euclidean rhythm: CH{} ", app.cur_ch + 1));
+    let block = Block::default().borders(Borders::ALL).title(format!(
+        " Euclidean rhythm: pattern {:02X}, CH{} ",
+        app.cur_pattern,
+        app.cur_ch + 1
+    ));
     f.render_widget(Paragraph::new(lines).block(block), r);
 }
 
 /// The parts of a MIDI file, and the channels they are to go into.
-fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
+fn draw_midi(f: &mut Frame, area: Rect, app: &App, pick: &MidiPick) {
     let shown = usize::from(area.height.saturating_sub(2));
     let first = (pick.selected + 1).saturating_sub(shown);
     let lines: Vec<Line> = pick
@@ -149,6 +165,15 @@ fn draw_midi(f: &mut Frame, area: Rect, pick: &MidiPick) {
     let block = Block::default().borders(Borders::ALL).title(format!(
         " 1-6 add/remove  0 none  Left/Right limit: {} rows  Enter import  Esc cancel ",
         pick.max_rows
+    ));
+    let tempo = if pick.keep_tempo {
+        format!("keep the song's {:.0} BPM", app.song.bpm())
+    } else {
+        format!("the file's {:.0} BPM, for the whole song", pick.file.bpm())
+    };
+    let block = block.title_bottom(format!(
+        " Replaces pattern {:02X}  t tempo: {tempo} ",
+        app.cur_pattern
     ));
     f.render_widget(Clear, area);
     f.render_widget(Paragraph::new(lines).block(block), area);
@@ -216,21 +241,28 @@ fn draw_status(f: &mut Frame, area: Rect, app: &App) {
     };
     let help = match app.tab {
         Tab::Pattern => {
-            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  < > pattern  ^K copy it  l loop  \\ mute  / solo  Space play  F6 from row  F9 pattern  F8 on the chip"
+            "keys: z-m/q-p notes  1 off  Del clear  Ins/^D/^P add/del/dup row  ^G euclid  [ ] octave  ; ' instrument  < > pattern  ^K copy it  l loop  \\ mute  / solo  Space play  F6 from row  F9 loop pattern  F8 on the chip"
         }
         Tab::Instruments => {
             "keys: PgUp/PgDn select  Up/Down field  Left/Right change  a add  k clone  f import WAV  Del delete  z-m audition"
         }
         Tab::Song => "keys: Up/Down field  Left/Right change (Shift x10)  Enter edit text",
         Tab::Arrange => {
-            "keys: Up/Down entry  Left/Right pattern  a repeat  k copy  n new  Del remove  [ ] move  l loop  Enter edit  x delete unused  Space play"
+            "keys: Up/Down entry  Left/Right pattern  a reuse  k independent copy  n new  Del remove  [ ] move  l loop  Enter edit  x delete unused  Space play"
         }
+    };
+    // The dialog lists its own keys, and the others do nothing until it closes.
+    let in_dialog = matches!(app.dialog, Some(Dialog::Euclid(_)));
+    let (help, file_keys) = if in_dialog {
+        ("", "")
+    } else {
+        (help, FILE_KEYS)
     };
     let (check, check_color) = check_summary(app);
     let lines = vec![
         Line::from(Span::styled(app.status.clone(), style)),
         Line::from(Span::styled(check, Style::default().fg(check_color))),
-        Line::from(Span::styled(FILE_KEYS, Style::default().fg(Color::Gray))),
+        Line::from(Span::styled(file_keys, Style::default().fg(Color::Gray))),
     ];
     let [top, keys] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
     f.render_widget(Paragraph::new(lines), top);
@@ -352,10 +384,11 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
         } else {
             Style::default()
         };
+        // Only for the entry on screen: the pattern may be played by others too.
         let loops_here = app
             .song
             .loop_to
-            .is_some_and(|l| l.row == r && app.song.order[l.entry] == app.cur_pattern);
+            .is_some_and(|l| l.row == r && Some(l.entry) == app.entry_of_current());
         let marker = if loops_here { 'L' } else { ' ' };
         let mut spans = vec![Span::styled(
             format!("{marker}{r:03X} "),
@@ -375,7 +408,15 @@ fn draw_pattern(f: &mut Frame, area: Rect, app: &App) {
 fn pattern_title(app: &App) -> Line<'static> {
     let place = app.entry_of_current().map_or_else(
         || "not in the order".to_string(),
-        |e| format!("entry {} of {}", e + 1, app.song.order.len()),
+        |e| {
+            let uses = app.uses_of_current();
+            let shared = if uses > 1 {
+                format!(", used by {uses} entries")
+            } else {
+                String::new()
+            };
+            format!("entry {} of {}{shared}", e + 1, app.song.order.len())
+        },
     );
     let playing = app.play_position().map_or_else(String::new, |at| match at {
         (Some(entry), pattern, _) => {
@@ -383,11 +424,11 @@ fn pattern_title(app: &App) -> Line<'static> {
         }
         (None, pattern, _) => format!("  playing pattern {pattern:02X} round"),
     });
+    let count = app.song.patterns.len();
     Line::from(Span::styled(
         format!(
-            "Pattern {:02X} of {:02X}, {place}{playing}",
-            app.cur_pattern,
-            app.song.patterns.len() - 1
+            "Pattern {:02X} ({count} in song), {place}{playing}",
+            app.cur_pattern
         ),
         Style::default().fg(Color::Cyan),
     ))
@@ -406,10 +447,11 @@ fn draw_arrange(f: &mut Frame, area: Rect, app: &App) {
     let first = first.min(app.song.order.len().saturating_sub(shown));
     let mut start = app.song.entry_start(first);
     for (e, &p) in app.song.order.iter().enumerate().skip(first).take(shown) {
-        let style = if playing == Some(e) {
-            Style::default().bg(BG_PLAY)
-        } else if e == app.cur_entry {
+        // The selection stays in sight while the song goes past it.
+        let style = if e == app.cur_entry {
             Style::default().bg(BG_CURSOR)
+        } else if playing == Some(e) {
+            Style::default().bg(BG_PLAY)
         } else {
             Style::default()
         };
@@ -418,9 +460,10 @@ fn draw_arrange(f: &mut Frame, area: Rect, app: &App) {
             _ => ' ',
         };
         let rows = app.song.patterns[p].len();
+        let heard = if playing == Some(e) { '>' } else { ' ' };
         lines.push(Line::from(Span::styled(
             format!(
-                "{marker} {:>5}  {:>7}  {rows:>4}  {start:>8X}",
+                "{marker}{heard}{:>5}  {:>7}  {rows:>4}  {start:>8X}",
                 e + 1,
                 format!("{p:02X}")
             ),
@@ -662,8 +705,23 @@ mod tests {
             crossterm::event::KeyModifiers::CONTROL,
         ));
         let s = screen(&a, 80, 24);
-        assert!(s.contains("Euclidean rhythm: CH1"), "{s}");
-        assert!(s.contains("x..x..x."), "{s}");
+        assert!(s.contains("Euclidean rhythm: pattern 00, CH1"), "{s}");
+        for text in ["x..x..x.", "00 Sine", "Shift more", "Esc cancel"] {
+            assert!(s.contains(text), "{text}: {s}");
+        }
+        assert!(!s.contains("^S save"), "{s}");
+    }
+
+    #[test]
+    fn the_loop_marker_is_only_on_the_entry_that_loops() {
+        let mut a = app();
+        a.song.order = vec![0, 0];
+        a.song.loop_to = Some(sirc_umf::song::Position { entry: 1, row: 0 });
+        assert!(!screen(&a, 100, 24).contains("L000"));
+        a.cur_entry = 1;
+        let s = screen(&a, 100, 24);
+        assert!(s.contains("L000"), "{s}");
+        assert!(s.contains("used by 2 entries"), "{s}");
     }
 
     #[test]
@@ -687,11 +745,14 @@ mod tests {
             selected: 1,
             assign: [&[1][..], &[], &[0, 1], &[], &[], &[]].map(|p| p.iter().copied().collect()),
             max_rows: 512,
+            keep_tempo: false,
         }));
         let s = screen(&a, 100, 24);
         assert!(s.contains("..3...  Track 1"), "{s}");
         assert!(s.contains("1.3...  Track 2"), "{s}");
         assert!(s.contains("limit: 512 rows"), "{s}");
+        assert!(s.contains("Replaces pattern 00"), "{s}");
+        assert!(s.contains("the file's 120 BPM"), "{s}");
         // The whole of the key hint fits an ordinary terminal.
         assert!(screen(&a, 80, 24).contains("Esc cancel"));
         let _ = screen(&a, 1, 1);
