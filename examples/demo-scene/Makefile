@@ -1,14 +1,16 @@
 # A harness for writing a demo: demo.sasm is the program, lib.sasm the general routines,
 # font.sasm the letters and sunrise.sasm, night.sasm and
 # ray.sasm the fourth, fifth and sixth scenes. sound.sasm loads the sound chip in the sixth,
-# and ocean.sasm is the seventh.
+# and ocean.sasm is the seventh. ambient.sasm is the sound of the sea and the rain.
 #
 #   make play    in a window with sound (Enter is Start, which quits)
 #   make check   a short run with no window, which fails if the program faults
 #   make bench   how fast the simulator runs the ray tracer, in frames a second
+#
+# README.md says what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o font.o sunrise.o night.o ray.o sound.o ocean.o
+EXTRA_OBJECTS=lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o
 include ../common/sircle.mk
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
@@ -41,6 +43,6 @@ check: run
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene: faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
 .PHONY: all run play check bench clean
