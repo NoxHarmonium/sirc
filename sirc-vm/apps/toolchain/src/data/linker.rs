@@ -95,9 +95,6 @@ pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::R
         let program_offset_words =
             (program_offset_bytes as u32 / INSTRUCTION_SIZE_WORDS) + segment_offset;
 
-        // TODO: Find a more elegant way to extract instruction in linker
-        // category=Refactoring
-        // Surely there is a better way to do this 🤦‍♀️
         let full_offset = target_offset_words as i32 - program_offset_words as i32;
 
         if let Some(data_size) = symbol_ref.data_size {
