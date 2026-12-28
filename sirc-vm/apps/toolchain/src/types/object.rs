@@ -24,6 +24,8 @@ pub enum RefType {
 pub struct SymbolDefinition {
     pub name: String,
     pub offset: u32,
+    /// The source line of the label, counted from 1, or 0 if it did not come from source
+    pub line: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq)]
@@ -48,7 +50,7 @@ pub struct ObjectDefinition {
 /// The start of every object file.
 const OBJECT_MAGIC: &[u8] = b"SIRCOBJ";
 /// Increase this when the layout of an object, or of the program in it, changes.
-const OBJECT_VERSION: u8 = 1;
+const OBJECT_VERSION: u8 = 2;
 
 impl ObjectDefinition {
     /// The contents of an object file.
@@ -88,7 +90,11 @@ pub fn try_merge_object_definitions(
                 || format!("object {}", index + 1),
                 |info| info.original_filename.clone(),
             );
-            let location = format!("{filename} (byte offset {})", symbol.offset);
+            let location = if symbol.line == 0 {
+                format!("{filename} (byte offset {})", symbol.offset)
+            } else {
+                format!("{filename}:{}", symbol.line)
+            };
             if let Some(previous) = definitions.insert(&symbol.name, location.clone()) {
                 return Err(format!(
                     "Duplicate label [{}] in {location}; first defined in {previous}",
@@ -114,6 +120,7 @@ pub fn try_merge_object_definitions(
             .map(|s| SymbolDefinition {
                 name: s.name.clone(),
                 offset: prev_offset + s.offset,
+                line: s.line,
             })
             .collect();
 

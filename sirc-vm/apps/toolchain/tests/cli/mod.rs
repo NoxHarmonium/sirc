@@ -118,7 +118,7 @@ fn duplicate_label_cli_errors_do_not_write_output() {
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(message.contains("Duplicate label [same]"));
-    assert!(message.contains("first.sasm") && message.contains("second.sasm"));
+    assert!(message.contains("first.sasm:1") && message.contains("second.sasm:1"));
     assert!(!message.contains("panicked"));
     assert!(!binary.exists());
 }

@@ -53,6 +53,7 @@ pub fn extract_address_arguments(address: Address) -> (u32, Option<SymbolDefinit
         Address::SymbolRef(name) => (
             0x0,
             Some(SymbolDefinition {
+                line: 0,
                 name,
                 // First argument after instruction ID
                 offset: 1,

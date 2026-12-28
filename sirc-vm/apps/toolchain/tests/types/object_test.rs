@@ -19,10 +19,12 @@ fn test_merge_object_definition_single_definition_untouched() {
             SymbolDefinition {
                 name: "first_first".to_string(),
                 offset: 3,
+                line: 0,
             },
             SymbolDefinition {
                 name: "first_second".to_string(),
                 offset: 15,
+                line: 0,
             },
         ],
         symbol_refs: vec![
@@ -58,10 +60,12 @@ fn test_merge_object_definitions_counts() {
             SymbolDefinition {
                 name: "first_first".to_string(),
                 offset: 3,
+                line: 0,
             },
             SymbolDefinition {
                 name: "first_second".to_string(),
                 offset: 15,
+                line: 0,
             },
         ],
         symbol_refs: vec![
@@ -93,10 +97,12 @@ fn test_merge_object_definitions_counts() {
             SymbolDefinition {
                 name: "second_first".to_string(),
                 offset: 3,
+                line: 0,
             },
             SymbolDefinition {
                 name: "second_second".to_string(),
                 offset: 15,
+                line: 0,
             },
         ],
         symbol_refs: vec![

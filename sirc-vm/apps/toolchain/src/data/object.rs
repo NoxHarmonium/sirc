@@ -109,11 +109,11 @@ pub struct AssemblyError {
     pub message: String,
 }
 
-fn bind_labels(symbols: &mut Vec<SymbolDefinition>, pending: &mut Vec<String>, offset: u32) {
+fn bind_labels(symbols: &mut Vec<SymbolDefinition>, pending: &mut Vec<(String, u32)>, offset: u32) {
     symbols.extend(
         pending
             .drain(..)
-            .map(|name| SymbolDefinition { name, offset }),
+            .map(|(name, line)| SymbolDefinition { name, offset, line }),
     );
 }
 
@@ -139,7 +139,7 @@ pub fn try_build_object(
     // The next free byte. Addresses the CPU sees are words, so this is twice the word address.
     let mut offset: u32 = 0x0;
     // Labels take the address of whatever comes next, which is only known once it has been aligned.
-    let mut pending_labels: Vec<String> = vec![];
+    let mut pending_labels: Vec<(String, u32)> = vec![];
     // Set while the last word holds one .DB byte, so the next .DB can take the other half.
     let mut half_word = false;
     let mut program = Program::default();
@@ -198,7 +198,8 @@ pub fn try_build_object(
                         ),
                     });
                 }
-                pending_labels.push(data.name);
+                let (line, _) = line_column(&debug_info.original_input, input_offset);
+                pending_labels.push((data.name, u32::try_from(line).unwrap_or(0)));
                 // A label needs a word address of its own.
                 half_word = false;
             }
