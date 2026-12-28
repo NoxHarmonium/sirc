@@ -18,14 +18,14 @@ use super::common::get_expected_registers;
 #[test]
 fn test_unsigned_higher_lower_or_same_truth_table() {
     let cases = [
-        // (carry, zero, expected_hi, expected_lo)
+        // (carry, zero, expected_hi, expected_ls)
         (false, false, true, false), // a > b
         (false, true, false, true),  // a == b
         (true, false, false, true),  // a < b
         (true, true, false, true),   // unreachable via a real subtraction, but must still hold
     ];
 
-    for (carry, zero, expected_hi, expected_lo) in cases {
+    for (carry, zero, expected_hi, expected_ls) in cases {
         let mut registers = Registers::default();
         if carry {
             set_sr_bit(StatusRegisterFields::Carry, &mut registers);
@@ -44,7 +44,7 @@ fn test_unsigned_higher_lower_or_same_truth_table() {
             "HI with carry={carry} zero={zero}"
         );
         assert_eq!(
-            expected_lo,
+            expected_ls,
             ConditionFlags::UnsignedLowerOrSame.should_execute(&registers),
             "LS with carry={carry} zero={zero}"
         );
@@ -134,16 +134,16 @@ fn test_hi_does_not_fire_when_operands_equal() {
 }
 
 #[test]
-fn test_lo_fires_when_first_operand_less() {
+fn test_ls_fires_when_first_operand_less() {
     assert_conditional_addi(ConditionFlags::UnsignedLowerOrSame, true, false, true);
 }
 
 #[test]
-fn test_lo_fires_when_operands_equal() {
+fn test_ls_fires_when_operands_equal() {
     assert_conditional_addi(ConditionFlags::UnsignedLowerOrSame, false, true, true);
 }
 
 #[test]
-fn test_lo_does_not_fire_when_first_operand_greater() {
+fn test_ls_does_not_fire_when_first_operand_greater() {
     assert_conditional_addi(ConditionFlags::UnsignedLowerOrSame, false, false, false);
 }
