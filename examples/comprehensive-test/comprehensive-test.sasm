@@ -561,7 +561,7 @@
     MOVI r2, #0xFFFF
     MOVI r4, #0x0000
     CMPR r1, r2             ; 1 <= 65535 (unsigned)
-    ADDI|LO r4, #0x2222     ; Should execute
+    ADDI|LS r4, #0x2222     ; Should execute
     CMPI r4, #0x2222
     MOVI|== r7, #1
     BRSR @store_test_result

@@ -114,7 +114,7 @@ impl StatusRegisterUpdateSource {
 // Note: most of these predicates are copied from ARM - https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/condition-codes-1-condition-flags-and-codes
 // `UnsignedHigher`/`UnsignedLowerOrSame` are not exactly the same as ARM however,
 // because SIRC sets SR.C to 1 on a borrow where as ARM clears the flag.
-// So for SIRC, the HI/LO have the C bit flipped from ARM
+// So for SIRC, the HI/LS have the C bit flipped from ARM
 impl ConditionFlags {
     #[must_use]
     pub fn should_execute(&self, registers: &Registers) -> bool {
