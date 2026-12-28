@@ -1,9 +1,22 @@
 use crate::printers::shared::{print_number_token, print_ref_token};
 use crate::types::data::{
     DataToken, DataType, EquToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE,
-    EQU_TOKEN,
+    EQU_TOKEN, STR_TOKEN,
 };
 use crate::types::numeric::NumericOperand;
+
+/// Puts a string back in quotes, with the escapes that the parser reads.
+fn print_string(text: &str) -> String {
+    let escaped: String = text
+        .chars()
+        .map(|character| match character {
+            '\0' => "\\0".to_string(),
+            _ => character.escape_default().to_string(),
+        })
+        .collect();
+    // `escape_default` also escapes single quotes, which the assembler does not accept
+    format!("\"{}\"", escaped.replace("\\'", "'"))
+}
 
 /// Prints the AST representation of a `DataToken` to a string
 ///
@@ -42,6 +55,7 @@ use crate::types::numeric::NumericOperand;
 /// ```
 pub fn print_data_token(data_token: &DataToken) -> String {
     let token_string = match data_token.size_bytes {
+        DW_VALUE if matches!(data_token.value, DataType::Text(_)) => STR_TOKEN,
         DB_VALUE => DB_TOKEN,
         DW_VALUE => DW_TOKEN,
         DQ_VALUE => DQ_TOKEN,
@@ -55,6 +69,7 @@ pub fn print_data_token(data_token: &DataToken) -> String {
         DataType::Value(value) => print_number_token(value),
         DataType::SymbolRef(ref_token) => print_ref_token(ref_token),
         DataType::PlaceHolder(placeholder_name) => format!("${}", placeholder_name.name),
+        DataType::Text(text) => print_string(text),
     };
 
     format!("{token_string} {value_string}")

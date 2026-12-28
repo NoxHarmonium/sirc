@@ -75,7 +75,7 @@
         },
         {
           "name": "keyword.other.directive.sirc",
-          "match": "(?<!\\w)(\\.EQU|\\.DQ|\\.DW|\\.DB|\\.ORG)\\b"
+          "match": "(?<!\\w)(\\.EQU|\\.DQ|\\.DW|\\.DB|\\.STR|\\.ORG)\\b"
         },
         {
           "name": "entity.name.function.sirc",
@@ -90,7 +90,8 @@
     "strings": {
       "name": "string.quoted.double.sirc",
       "begin": "\"",
-      "end": "\""
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.sirc", "match": "\\\\[nrt0\\\\\"]" }]
     },
     "comments": {
       "patterns": [

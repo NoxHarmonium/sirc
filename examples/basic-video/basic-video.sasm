@@ -693,26 +693,9 @@ RETS
 
 ;;;;;;; DATA
 
-; TODO: A string data type that does this for us
 :exit_message
-.DW #71
-.DW #111
-.DW #111
-.DW #100
-.DW #98
-.DW #121
-.DW #101
-.DW #33
-.DW #10
-.DW #0
+.STR "Goodbye!\n"
 
 
 :delimiter
-.DW #61
-.DW #61
-.DW #61
-.DW #61
-.DW #61
-.DW #61
-.DW #61
-.DW #0
+.STR "======="
