@@ -285,7 +285,7 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                     )),
                     ImmediateType::SymbolRef(_) => {
                         let error_string = format!(
-                            "The [{mnemonic}] opcode does not support symbol refs at this time"
+                            "A label reference needs a 16-bit immediate, and adding a shift to [{mnemonic}] reduces the immediate to 8 bits"
                         );
                         Err(nom::Err::Failure(ErrorTree::from_external_error(
                             i_after_instruction,

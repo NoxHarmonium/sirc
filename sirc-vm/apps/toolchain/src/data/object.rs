@@ -140,6 +140,8 @@ pub fn try_build_object(
     let mut offset: u32 = 0x0;
     // Labels take the address of whatever comes next, which is only known once it has been aligned.
     let mut pending_labels: Vec<(String, u32)> = vec![];
+    // How far into the source lines have been counted, and the line number there.
+    let mut counted_lines = (0, 1_u32);
     // Set while the last word holds one .DB byte, so the next .DB can take the other half.
     let mut half_word = false;
     let mut program = Program::default();
@@ -198,8 +200,14 @@ pub fn try_build_object(
                         ),
                     });
                 }
-                let (line, _) = line_column(&debug_info.original_input, input_offset);
-                pending_labels.push((data.name, u32::try_from(line).unwrap_or(0)));
+                // Counted on from the last label, as counting from the start each time is quadratic.
+                let (counted_to, line) = &mut counted_lines;
+                let new_lines = debug_info.original_input[*counted_to..input_offset]
+                    .matches('\n')
+                    .count();
+                *counted_to = input_offset;
+                *line += u32::try_from(new_lines).unwrap_or(0);
+                pending_labels.push((data.name, *line));
                 // A label needs a word address of its own.
                 half_word = false;
             }

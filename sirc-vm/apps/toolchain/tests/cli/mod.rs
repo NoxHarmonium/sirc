@@ -104,7 +104,11 @@ fn duplicate_label_cli_errors_do_not_write_output() {
     let directory = tempdir().unwrap();
     let (output, first) = assemble(directory.path(), "first", ":same\nNOOP\n");
     assert_success(&output);
-    let (output, second) = assemble(directory.path(), "second", ":same\nNOOP\n");
+    let (output, second) = assemble(
+        directory.path(),
+        "second",
+        "; late\n:a\n\n:b\n:same\nNOOP\n",
+    );
     assert_success(&output);
     let binary = directory.path().join("duplicate.bin");
     let output = Command::new(env!("CARGO_BIN_EXE_linker"))
@@ -118,7 +122,7 @@ fn duplicate_label_cli_errors_do_not_write_output() {
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(message.contains("Duplicate label [same]"));
-    assert!(message.contains("first.sasm:1") && message.contains("second.sasm:1"));
+    assert!(message.contains("first.sasm:1") && message.contains("second.sasm:5"));
     assert!(!message.contains("panicked"));
     assert!(!binary.exists());
 }
@@ -379,7 +383,11 @@ fn linker_is_quiet_unless_asked() {
         String::from_utf8(output.stdout).unwrap()
     };
     assert_eq!(link(&[]), "");
-    assert!(link(&["--verbose"]).contains("quiet.sasm prev_offset: 0"));
+    let verbose = link(&["--verbose"]);
+    assert!(
+        verbose.starts_with("address   words     file\n0x000000  0x000002  "),
+        "{verbose}"
+    );
 }
 
 #[test]
@@ -464,5 +472,50 @@ address   name            file
 0x400004  table           one.sasm
 0x400006  helper_routine  two.sasm
 "
+    );
+}
+
+#[test]
+fn linker_will_not_write_over_an_input_or_another_output() {
+    let directory = tempdir().unwrap();
+    let (output, object) = assemble(directory.path(), "clash", "NOOP\n");
+    assert_success(&output);
+    let object_bytes = std::fs::read(&object).unwrap();
+    let binary = directory.path().join("clash.bin");
+    let debug_map = directory.path().join("clash.bin.dbg");
+    // The same file, spelled another way
+    let dotted = directory.path().join(".").join("clash.bin");
+
+    for (output_file, map_file) in [
+        (&binary, Some(&binary)),
+        (&binary, Some(&dotted)),
+        (&binary, Some(&debug_map)),
+        (&binary, Some(&object)),
+        (&object, None),
+    ] {
+        let mut linker = Command::new(env!("CARGO_BIN_EXE_linker"));
+        linker
+            .arg(&object)
+            .arg("-o")
+            .arg(output_file)
+            .args(["-s", "0"]);
+        if let Some(map_file) = map_file {
+            linker.arg("--map-file").arg(map_file);
+        }
+        let output = linker.output().unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(message.contains("would overwrite"), "{message}");
+        assert!(!binary.exists() && !debug_map.exists());
+        assert_eq!(std::fs::read(&object).unwrap(), object_bytes);
+    }
+}
+
+#[test]
+fn a_shifted_immediate_says_why_it_cannot_take_a_label() {
+    assert_assembly_error(
+        ":t\nADDI r1, @t.l, LSL #1\n",
+        "reduces the immediate to 8 bits",
+        "2:",
     );
 }

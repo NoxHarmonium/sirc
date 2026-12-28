@@ -3,6 +3,7 @@ use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, INSTRUCTION_SIZE_WORDS,
 };
 use device_cpu::coprocessors::processing_unit::encoding::{decode_instruction, encode_instruction};
+use std::fmt::Write;
 use std::io;
 
 /// One past the last word address the CPU's 24 bit address bus can reach.
@@ -50,30 +51,55 @@ fn resolve_data_symbol_ref_bytes(
     Ok([0x0, 0x0, high, low])
 }
 
-/// Lists where each object and each label of a link ended up, as word addresses.
-pub fn map_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
-    let mut object_lines = vec!["Objects\naddress   words     file".to_string()];
-    let mut symbols = Vec::new();
+/// Each object's file name and the word address it is placed at.
+fn placements(
+    objects: &[ObjectDefinition],
+    segment_offset: u32,
+) -> impl Iterator<Item = (u32, String, &ObjectDefinition)> {
     let mut base = segment_offset;
-    for (index, object) in objects.iter().enumerate() {
+    objects.iter().enumerate().map(move |(index, object)| {
         let file = object.debug_info.as_ref().map_or_else(
             || format!("object {}", index + 1),
             |info| info.original_filename.clone(),
         );
-        let words = u32::try_from(object.program.len() / 2).unwrap_or(u32::MAX);
-        object_lines.push(format!("0x{base:06X}  0x{words:06X}  {file}"));
+        let address = base;
+        base = base.saturating_add(object_words(object));
+        (address, file, object)
+    })
+}
+
+fn object_words(object: &ObjectDefinition) -> u32 {
+    u32::try_from(object.program.len() / 2).unwrap_or(u32::MAX)
+}
+
+/// Lists where each object of a link ended up and how big it is, in words.
+pub fn object_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
+    let mut listing = "address   words     file\n".to_string();
+    for (address, file, object) in placements(objects, segment_offset) {
+        let words = object_words(object);
+        // Writing to a String cannot fail.
+        let _ = writeln!(listing, "0x{address:06X}  0x{words:06X}  {file}");
+    }
+    listing
+}
+
+/// Lists where each object and each label of a link ended up, as word addresses.
+pub fn map_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
+    let mut symbols = Vec::new();
+    for (base, file, object) in placements(objects, segment_offset) {
         symbols.extend(object.symbols.iter().map(|symbol| {
             let address = base + symbol.offset / INSTRUCTION_SIZE_WORDS;
             (address, symbol.name.clone(), file.clone())
         }));
-        base = base.saturating_add(words);
     }
     symbols.sort();
 
     let width = symbols.iter().map(|(_, name, _)| name.len()).max();
     let width = width.unwrap_or(0).max("name".len());
-    let mut lines = object_lines;
-    lines.push(format!("\nSymbols\naddress   {:width$}  file", "name"));
+    let mut lines = vec![
+        format!("Objects\n{}", object_listing(objects, segment_offset)),
+        format!("Symbols\naddress   {:width$}  file", "name"),
+    ];
     lines.extend(
         symbols
             .iter()

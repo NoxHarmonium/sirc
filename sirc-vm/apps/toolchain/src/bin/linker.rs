@@ -15,12 +15,12 @@
 )]
 #![deny(warnings)]
 
-use toolchain::data::linker::{link_object, map_listing};
+use toolchain::data::linker::{link_object, map_listing, object_listing};
 
 use clap::Parser;
 use sirc_debug_info::write_debug_map;
 
-use std::fs::{read, write};
+use std::fs::{canonicalize, read, write};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -63,23 +63,55 @@ fn read_object(path: &Path) -> io::Result<ObjectDefinition> {
         .map_err(|message| at_path(io::ErrorKind::InvalidData, message))
 }
 
-fn print_placement(object_files: &[ObjectDefinition]) {
-    let mut stdout = io::stdout().lock();
-    let mut prev_offset = 0;
-    for object in object_files {
-        if let Some(debug_info) = &object.debug_info {
-            // Not println!, which panics if stdout is closed early, for example by `head`.
-            let _ = writeln!(
-                stdout,
-                "object: {} prev_offset: {prev_offset}",
-                debug_info.original_filename
-            );
+/// The file a path names, so that two spellings of one file compare equal. The file itself may not
+/// exist yet, but then its directory usually does.
+fn resolved(path: &Path) -> PathBuf {
+    canonicalize(path).unwrap_or_else(|_| {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        match (
+            canonicalize(parent.unwrap_or_else(|| Path::new("."))),
+            path.file_name(),
+        ) {
+            (Ok(directory), Some(name)) => directory.join(name),
+            _ => path.to_path_buf(),
         }
-        prev_offset += object.program.len();
+    })
+}
+
+/// Refuses to write a file over an input or over another output, which would report success and
+/// leave the wrong contents behind.
+fn check_output_paths(args: &Args) -> io::Result<()> {
+    let mut debug_map = args.output_file.clone().into_os_string();
+    debug_map.push(".dbg");
+    let debug_map = PathBuf::from(debug_map);
+
+    let mut taken: Vec<PathBuf> = args.input_files.iter().map(|path| resolved(path)).collect();
+    let outputs = [
+        Some(&args.output_file),
+        Some(&debug_map),
+        args.map_file.as_ref(),
+    ];
+    for output in outputs.into_iter().flatten() {
+        let target = resolved(output);
+        if taken.contains(&target) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{}: would overwrite an input or another output of this link",
+                    output.display()
+                ),
+            ));
+        }
+        taken.push(target);
     }
+    Ok(())
 }
 
 fn link(args: &Args) -> io::Result<()> {
+    check_output_paths(args)?;
+
     let object_files = args
         .input_files
         .iter()
@@ -87,7 +119,9 @@ fn link(args: &Args) -> io::Result<()> {
         .collect::<io::Result<Vec<_>>>()?;
 
     if args.verbose {
-        print_placement(&object_files);
+        // Not print!, which panics if stdout is closed early, for example by `head`.
+        let _ =
+            io::stdout().write_all(object_listing(&object_files, args.segment_offset).as_bytes());
     }
 
     let (object_file, debug_info_map) = try_merge_object_definitions(&object_files)
