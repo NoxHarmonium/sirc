@@ -2,7 +2,7 @@
 
 Nine scenes that exercise the SIRCLE's video chip (SIRCADA), sound chip (SIRCAS) and processor (SIRC-1), and load
 the simulator for benchmarking. It is also a starting point for a program of your own: `lib.sasm` holds general
-routines that could grow into the system ROM's.
+routines, most of which call the system ROM.
 
 ## Running
 
@@ -20,6 +20,24 @@ start-up while tiles and maps are made.
 
 The program needs both optional coprocessors, DMA and maths (`--optional-coprocessors dma,math`), as the SIRCLE's
 processor has.
+
+## The system ROM
+
+This version of the demo starts through the SIRCLE system ROM, as a game would. The ROM is not in this repository:
+
+```sh
+make play SYSTEM_ROM=path/to/rom.bin    # default: ../../../sirc-roms/system-rom/rom.bin
+```
+
+- The ROM checks the cartridge header (at `0x0200`, with a CRC that `header.py` fills in), shows its logo and plays
+  its chime, then jumps to `main`. That takes about four and a half seconds.
+- `lib.sasm` calls the ROM to copy, fill, initialise the video and sound chips, read the pads and make random numbers.
+  The terrain and swarm therefore differ a little from the version without the ROM.
+- `lib_sine` and its table stay in the cartridge. The ROM's `MATH_SIN` takes 16-bit angles and returns 16-bit values,
+  and the ocean scene indexes the 8-bit table directly.
+- Frame counting and the line interrupt stay in the cartridge, which puts its two vectors into working memory.
+- Faults show the ROM's fault screen instead of stopping the simulator.
+- The top of working memory, from `0xF000`, is the ROM's, so the stack starts below it.
 
 ## What each scene tests
 
@@ -67,7 +85,8 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `swell.erence`, `swell.sasm` | The sunrise's swell, and its data |
 | `gull.py`, `gull.sasm` | Synthesises the gull's cry, and the cry |
 | `ride.py` | Synthesises the song's ride cymbal |
-| `lib.sasm` | General routines: copying, set-up, controllers, sine, random numbers, faults |
+| `lib.sasm` | General routines, most of them calls into the system ROM: copying, set-up, controllers, sine, random numbers |
+| `header.py` | Fills in the cartridge header's check length and CRC |
 | `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |
 | `start.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
 

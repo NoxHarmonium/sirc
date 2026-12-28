@@ -235,13 +235,14 @@
 ; 0x0000 to 0x01FF   vector table (copied there by the boot code)
 ; 0x0200 to 0x02FF   the library's variables
 ; 0x0300 upward      yours
-; 0xFFFF downward    the stack
+; 0xEFFF downward    the stack
+; 0xF000 upward      the system ROM's
 .EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
 .EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
 .EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
 .EQU $LIB_RANDOM                #0x0203      ; lib_random's state
 .EQU $USER_RAM                  #0x0300
-.EQU $STACK_TOP                 #0xFFFF
+.EQU $STACK_TOP                 #0xF000
 
 ;;;;;;; The demo's own constants
 
@@ -351,29 +352,75 @@
 ;;;;;;; Vector table
 
 .ORG 0x0000
-.DQ @boot                       ; Reset (common/boot.sasm)
-.DQ @lib_fault_bus              ; 0x01
-.DQ @lib_fault_alignment        ; 0x02
-.DQ @lib_fault_segment_overflow ; 0x03
-.DQ @lib_fault_opcode           ; 0x04
+.DQ #0x00200210                 ; Reset: the system ROM's start-up routine (jump table entry 0)
 
-.ORG 0x0012
-.DQ @lib_fault_protection       ; 0x09
-
+; The ROM leaves its own vector table in working memory. main replaces these two vectors; faults stay
+; the ROM's, so they show its fault screen.
 .ORG 0x0020
 .DQ @lib_nmi_handler            ; Level 5: vertical sync
 
 .ORG 0x0040
 .DQ @demo_line_irq              ; Level 4: SIRCADA line compare
 
-; Level 3 (0x0060) is SIRCAS's sequence end, level 2 (0x0080) the serial channels
+;;;;;;; Cartridge header (SIRCLE system manual, "The Cartridge Header")
+
+.ORG 0x0200
+.DQ #0x53495243                 ; "SIRC"
+.DQ #0x00010000                 ; Header version 1, no flags
+.DQ @main                       ; Entry
+.DQ #0                          ; Check length and
+.DQ #0                          ; CRC-32: header.py fills both in
+.DQ #0x01000000                 ; Game version 1.00, either video standard
+; The title, 32 characters
+.DQ #0x44454D4F                 ; "DEMO"
+.DQ #0x20534345                 ; " SCE"
+.DQ #0x4E452020                 ; "NE  "
+.DQ #0x20202020
+.DQ #0x20202020
+.DQ #0x20202020
+.DQ #0x20202020
+.DQ #0x20202020
+; 36 reserved words
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
+.DQ #0
 
 ;;;;;;; Start
 
-.ORG 0x0200
 :main
 MOVI    sh, $WRAM_SEGMENT
 MOVI    sl, $STACK_TOP
+
+; The two vectors, from the cartridge into working memory
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVI    lh, $WRAM_SEGMENT
+MOVI    al, #0x0020
+MOVI    ll, #0x0020
+LOAD    r1, (a)
+STOR    (l), r1
+LOAD    r1, (#1, a)
+STOR    (#1, l), r1
+MOVI    al, #0x0040
+MOVI    ll, #0x0040
+LOAD    r1, (a)
+STOR    (l), r1
+LOAD    r1, (#1, a)
+STOR    (#1, l), r1
 
 ; Working memory survives a reset, so clear the variables before anything can use them
 MOVI    r1, #0
