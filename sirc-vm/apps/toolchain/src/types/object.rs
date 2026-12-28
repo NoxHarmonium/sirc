@@ -137,10 +137,6 @@ pub fn try_merge_object_definitions(
                 .iter()
                 .map(|(k, v)| (k + prev_offset_words, *v))
                 .collect();
-            println!(
-                "object: {} prev_offset: {prev_offset}",
-                debug_info.original_filename
-            );
             let offset_debug_info = ObjectDebugInfo {
                 original_filename: debug_info.original_filename.clone(),
                 original_input: debug_info.original_input.clone(),

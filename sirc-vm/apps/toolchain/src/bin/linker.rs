@@ -21,7 +21,7 @@ use clap::Parser;
 use sirc_debug_info::write_debug_map;
 
 use std::fs::{read, write};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
@@ -38,6 +38,10 @@ struct Args {
 
     #[clap(short, long, value_parser, value_name = "SEGMENT_OFFSET")]
     segment_offset: u32,
+
+    /// Print where each object was placed
+    #[clap(short, long)]
+    verbose: bool,
 }
 
 fn main() {
@@ -55,12 +59,32 @@ fn read_object(path: &Path) -> io::Result<ObjectDefinition> {
         .map_err(|message| at_path(io::ErrorKind::InvalidData, message))
 }
 
+fn print_placement(object_files: &[ObjectDefinition]) {
+    let mut stdout = io::stdout().lock();
+    let mut prev_offset = 0;
+    for object in object_files {
+        if let Some(debug_info) = &object.debug_info {
+            // Not println!, which panics if stdout is closed early, for example by `head`.
+            let _ = writeln!(
+                stdout,
+                "object: {} prev_offset: {prev_offset}",
+                debug_info.original_filename
+            );
+        }
+        prev_offset += object.program.len();
+    }
+}
+
 fn link(args: &Args) -> io::Result<()> {
     let object_files = args
         .input_files
         .iter()
         .map(|path| read_object(path))
         .collect::<io::Result<Vec<_>>>()?;
+
+    if args.verbose {
+        print_placement(&object_files);
+    }
 
     let (object_file, debug_info_map) = try_merge_object_definitions(&object_files)
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;

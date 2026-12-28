@@ -360,3 +360,24 @@ fn a_file_can_end_in_any_whitespace_or_none() {
         assert_success(&output);
     }
 }
+
+#[test]
+fn linker_is_quiet_unless_asked() {
+    let directory = tempdir().unwrap();
+    let (output, object) = assemble(directory.path(), "quiet", "NOOP\n");
+    assert_success(&output);
+    let link = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+            .arg(&object)
+            .arg("-o")
+            .arg(directory.path().join("quiet.bin"))
+            .args(["-s", "0"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(link(&[]), "");
+    assert!(link(&["--verbose"]).contains("quiet.sasm prev_offset: 0"));
+}
