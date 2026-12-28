@@ -149,6 +149,7 @@ fn test_arithmetic_immediate_invalid_mode_error_context() {
     3 | ADDI r2, #10
     expected a form like:
       ADDI r1, #1
+      ADDI r1, @label
       ADDI r1, #1, LSL #1
     ");
 }

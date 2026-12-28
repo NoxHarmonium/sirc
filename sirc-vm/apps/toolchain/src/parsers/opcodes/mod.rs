@@ -113,7 +113,7 @@ pub fn operand_examples(mnemonic: Mnemonic) -> &'static [&'static str] {
         | Mnemonic::Cpci
         | Mnemonic::Tsai
         | Mnemonic::Tsoi
-        | Mnemonic::Tsxi => &["r1, #1", "r1, #1, LSL #1"],
+        | Mnemonic::Tsxi => &["r1, #1", "r1, @label", "r1, #1, LSL #1"],
         Mnemonic::Shft => &["r1, LSL #1", "r1, LSL r2"],
         Mnemonic::Addr
         | Mnemonic::Adcr

@@ -73,7 +73,7 @@ fn data_relocations_include_segment_base_and_signed_displacement() {
 #[test]
 fn linker_rejects_relocations_on_unsupported_instruction_formats() {
     let reference = assemble_object("MOVI r1, @target.l\n:target\nNOOP\n");
-    for source in ["ADDI r1, #0\nNOOP\n", "ADDR r1, r2\nNOOP\n"] {
+    for source in ["ADDI r1, #0, LSL #1\nNOOP\n", "ADDR r1, r2\nNOOP\n"] {
         let mut object = assemble_object(source);
         object.symbols = reference.symbols.clone();
         object.symbol_refs = reference.symbol_refs.clone();
