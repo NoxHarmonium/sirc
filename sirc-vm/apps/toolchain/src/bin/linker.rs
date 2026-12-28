@@ -15,7 +15,7 @@
 )]
 #![deny(warnings)]
 
-use toolchain::data::linker::link_object;
+use toolchain::data::linker::{link_object, map_listing};
 
 use clap::Parser;
 use sirc_debug_info::write_debug_map;
@@ -38,6 +38,10 @@ struct Args {
 
     #[clap(short, long, value_parser, value_name = "SEGMENT_OFFSET")]
     segment_offset: u32,
+
+    /// Write the address of each object and label to this file
+    #[clap(short, long, value_parser, value_name = "FILE")]
+    map_file: Option<PathBuf>,
 
     /// Print where each object was placed
     #[clap(short, long)]
@@ -98,6 +102,10 @@ fn link(args: &Args) -> io::Result<()> {
         &debug_info_map.offset_by(args.segment_offset),
         args.output_file.clone(),
     )?;
+
+    if let Some(map_file) = &args.map_file {
+        write(map_file, map_listing(&object_files, args.segment_offset))?;
+    }
 
     Ok(())
 }

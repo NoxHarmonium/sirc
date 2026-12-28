@@ -50,6 +50,38 @@ fn resolve_data_symbol_ref_bytes(
     Ok([0x0, 0x0, high, low])
 }
 
+/// Lists where each object and each label of a link ended up, as word addresses.
+pub fn map_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
+    let mut object_lines = vec!["Objects\naddress   words     file".to_string()];
+    let mut symbols = Vec::new();
+    let mut base = segment_offset;
+    for (index, object) in objects.iter().enumerate() {
+        let file = object.debug_info.as_ref().map_or_else(
+            || format!("object {}", index + 1),
+            |info| info.original_filename.clone(),
+        );
+        let words = u32::try_from(object.program.len() / 2).unwrap_or(u32::MAX);
+        object_lines.push(format!("0x{base:06X}  0x{words:06X}  {file}"));
+        symbols.extend(object.symbols.iter().map(|symbol| {
+            let address = base + symbol.offset / INSTRUCTION_SIZE_WORDS;
+            (address, symbol.name.clone(), file.clone())
+        }));
+        base = base.saturating_add(words);
+    }
+    symbols.sort();
+
+    let width = symbols.iter().map(|(_, name, _)| name.len()).max();
+    let width = width.unwrap_or(0).max("name".len());
+    let mut lines = object_lines;
+    lines.push(format!("\nSymbols\naddress   {:width$}  file", "name"));
+    lines.extend(
+        symbols
+            .iter()
+            .map(|(address, name, file)| format!("0x{address:06X}  {name:width$}  {file}")),
+    );
+    lines.join("\n") + "\n"
+}
+
 /// Patch an already merged object's symbol references without filesystem or CLI I/O.
 #[allow(
     clippy::cast_possible_truncation,

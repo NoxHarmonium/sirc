@@ -426,3 +426,43 @@ fn alu_immediates_take_label_references() {
         link("numbers", &(by_number + "NOOP\n"))
     );
 }
+
+#[test]
+fn linker_writes_a_map_of_every_object_and_label() {
+    let directory = tempdir().unwrap();
+    let (output, first) = assemble(
+        directory.path(),
+        "one",
+        ":start\nNOOP\nNOOP\n:table\n.DW #1\n",
+    );
+    assert_success(&output);
+    let (output, second) = assemble(directory.path(), "two", ":helper_routine\nNOOP\n");
+    assert_success(&output);
+    let map = directory.path().join("out.map");
+    let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+        .arg(&first)
+        .arg(&second)
+        .arg("-o")
+        .arg(directory.path().join("out.bin"))
+        .args(["-s", "4194304", "--map-file"])
+        .arg(&map)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    // The paths are in a temporary directory, so only their last part is compared
+    let prefix = format!("{}/", directory.path().display());
+    assert_eq!(
+        std::fs::read_to_string(map).unwrap().replace(&prefix, ""),
+        "Objects
+address   words     file
+0x400000  0x000006  one.sasm
+0x400006  0x000002  two.sasm
+
+Symbols
+address   name            file
+0x400000  start           one.sasm
+0x400004  table           one.sasm
+0x400006  helper_routine  two.sasm
+"
+    );
+}
