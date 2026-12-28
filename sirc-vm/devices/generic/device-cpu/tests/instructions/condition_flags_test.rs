@@ -12,7 +12,7 @@ use crate::instructions::common;
 
 use super::common::get_expected_registers;
 
-// `HI` (Unsigned Higher) and `LO` (Unsigned Lower-or-same) are evaluated purely from the
+// `HI` (Unsigned Higher) and `LS` (Unsigned Lower-or-same) are evaluated purely from the
 // (Carry, Zero) pair left by a prior comparison; this CPU sets Carry on subtraction as a borrow
 // flag, so `Carry = a < b` (unsigned). Table below matches `docs/reference/chapters/10-condition-codes.tex`.
 #[test]
@@ -46,20 +46,20 @@ fn test_unsigned_higher_lower_or_same_truth_table() {
         assert_eq!(
             expected_lo,
             ConditionFlags::UnsignedLowerOrSame.should_execute(&registers),
-            "LO with carry={carry} zero={zero}"
+            "LS with carry={carry} zero={zero}"
         );
-        // LO is always the complement of HI.
+        // LS is always the complement of HI.
         assert_eq!(
             !ConditionFlags::UnsignedHigher.should_execute(&registers),
             ConditionFlags::UnsignedLowerOrSame.should_execute(&registers),
-            "LO should always be !HI, carry={carry} zero={zero}"
+            "LS should always be !HI, carry={carry} zero={zero}"
         );
     }
 }
 
 /// Runs a single conditionally-executed `ADDI` with the given condition flag and initial
 /// Carry/Zero (as if a preceding `CMPR` had just set them), and asserts whether the write took
-/// effect -- exercising `HI`/`LO` through the real assemble/decode/execute path, not just the
+/// effect -- exercising `HI`/`LS` through the real assemble/decode/execute path, not just the
 /// pure `should_execute` function.
 fn assert_conditional_addi(
     condition_flag: ConditionFlags,

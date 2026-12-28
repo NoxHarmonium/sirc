@@ -331,18 +331,23 @@ pub fn parse_instruction_operands0(i: &str) -> AsmResult<Vec<AddressingMode>> {
 }
 
 /// How each condition code is written.
-pub const CONDITION_CODES: [(&str, ConditionFlags); 16] = [
+///
+/// The unsigned comparisons are named as on the 68000 and Arm: `LO` is strictly lower and `LS` is
+/// lower or same. `LO` and `HS` are other names for `CS` and `CC`.
+pub const CONDITION_CODES: [(&str, ConditionFlags); 18] = [
     ("AL", ConditionFlags::Always),
     ("==", ConditionFlags::Equal),
     ("!=", ConditionFlags::NotEqual),
     ("CS", ConditionFlags::CarrySet),
+    ("LO", ConditionFlags::CarrySet),
     ("CC", ConditionFlags::CarryClear),
+    ("HS", ConditionFlags::CarryClear),
     ("NS", ConditionFlags::NegativeSet),
     ("NC", ConditionFlags::NegativeClear),
     ("OS", ConditionFlags::OverflowSet),
     ("OC", ConditionFlags::OverflowClear),
     ("HI", ConditionFlags::UnsignedHigher),
-    ("LO", ConditionFlags::UnsignedLowerOrSame),
+    ("LS", ConditionFlags::UnsignedLowerOrSame),
     (">=", ConditionFlags::GreaterOrEqual),
     ("<<", ConditionFlags::LessThan),
     (">>", ConditionFlags::GreaterThan),
@@ -492,4 +497,22 @@ fn parse_register(i: &str) -> AsmResult<RegisterName> {
 
 pub fn parse_instruction_token(i: &str) -> AsmResult<Token> {
     lexeme(parse_instruction_token_)(i)
+}
+
+#[cfg(test)]
+mod condition_code_tests {
+    use super::{parse_spelled, ConditionFlags, CONDITION_CODES};
+
+    #[test]
+    fn unsigned_comparisons_are_named_as_on_the_68000_and_arm() {
+        for (name, expected) in [
+            ("HI", ConditionFlags::UnsignedHigher),
+            ("LS", ConditionFlags::UnsignedLowerOrSame),
+            ("LO", ConditionFlags::CarrySet),
+            ("HS", ConditionFlags::CarryClear),
+        ] {
+            let (rest, parsed) = parse_spelled(&CONDITION_CODES)(name).unwrap();
+            assert_eq!((rest, parsed), ("", expected), "{name}");
+        }
+    }
 }
