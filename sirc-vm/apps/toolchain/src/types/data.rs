@@ -6,6 +6,11 @@ use serde::Serialize;
 pub const DB_TOKEN: &str = ".DB";
 pub const DW_TOKEN: &str = ".DW";
 pub const DQ_TOKEN: &str = ".DQ";
+/// Whether a string can hold this character, written directly or as an escape.
+#[must_use]
+pub const fn is_string_character(character: char) -> bool {
+    matches!(character, ' '..='~' | '\n' | '\r' | '\t' | '\0')
+}
 /// A string with one character to a word, followed by a word of zero.
 pub const STR_TOKEN: &str = ".STR";
 

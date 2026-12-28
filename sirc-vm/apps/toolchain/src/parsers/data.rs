@@ -12,7 +12,8 @@ use nom_supreme::ParserExt;
 
 use super::shared::{lexeme, parse_number, parse_placeholder, parse_symbol_reference, AsmResult};
 use crate::types::data::{
-    RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE, EQU_TOKEN, STR_TOKEN,
+    is_string_character, RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE,
+    EQU_TOKEN, STR_TOKEN,
 };
 use crate::types::shared::Token;
 use crate::types::{
@@ -88,7 +89,8 @@ fn parse_string(i: &str) -> AsmResult<String> {
                 }
             },
             '\n' | '\r' => break,
-            ' '..='~' => text.push(character),
+            '\t' => return string_error(&body[position..], r"Write a tab in a string as \t"),
+            _ if is_string_character(character) => text.push(character),
             _ => {
                 return string_error(
                     &body[position..],
@@ -108,16 +110,20 @@ fn parse_data_(i: &str) -> AsmResult<(u8, DataType)> {
         tag(STR_TOKEN),
     )))(i)?;
     let text = |i| map(parse_string, DataType::Text)(i);
-    let (i, value) = match tag {
+    let (rest, value) = match tag {
         STR_TOKEN => cut(text)(i)?,
         DB_TOKEN => alt((text, parse_data_type))(i)?,
         _ if i.starts_with('"') => return string_error(i, "Only .DB and .STR take a string"),
         _ => parse_data_type(i)?,
     };
     if tag == DB_TOKEN && matches!(&value, DataType::Text(text) if text.is_empty()) {
-        return string_error(i, "An empty string places nothing");
+        return string_error(
+            i,
+            r#".DB requires at least one character. Use .STR "" for an empty, zero-terminated string."#,
+        );
     }
 
+    let i = rest;
     let size = match tag {
         DB_TOKEN => Ok(DB_VALUE),
         DW_TOKEN | STR_TOKEN => Ok(DW_VALUE),

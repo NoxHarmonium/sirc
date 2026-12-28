@@ -321,6 +321,7 @@ fn test_common_mistakes() {
         ".DW \"text\"",
         ".STR #1",
         ".DB \"\"",
+        ".STR \"a\tb\"",
         ".ORG #2",
         ".EQU X #1",
     ]

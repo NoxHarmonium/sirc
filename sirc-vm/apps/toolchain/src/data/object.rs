@@ -1,4 +1,4 @@
-use crate::types::data::{DataToken, DataType, DB_VALUE, DQ_VALUE, DW_VALUE};
+use crate::types::data::{is_string_character, DataToken, DataType, DB_VALUE, DQ_VALUE, DW_VALUE};
 use crate::types::numeric::{Constants, NumericOperand};
 use crate::types::object::{ObjectDefinition, RefType, SymbolDefinition, SymbolRef};
 use crate::types::shared::{NumberType, Token};
@@ -21,9 +21,18 @@ const ADDRESS_SPACE_BYTES: u64 = 0x0100_0000 * 2;
 fn encode_data(data: &DataToken, placeholders: &Constants) -> Result<Vec<u8>, String> {
     let width = usize::from(data.size_bytes);
     let number = match &data.value {
-        DataType::Text(text) if data.size_bytes == DB_VALUE => return Ok(text.bytes().collect()),
-        DataType::Text(text) => {
+        // The parser checks all of this, but tokens can also be built directly
+        DataType::Text(text) if !text.chars().all(is_string_character) => {
+            return Err("A string can only hold printable ASCII characters and escapes".into())
+        }
+        DataType::Text(text) if data.size_bytes == DB_VALUE && !text.is_empty() => {
+            return Ok(text.bytes().collect())
+        }
+        DataType::Text(text) if data.size_bytes == DW_VALUE => {
             return Ok(text.bytes().chain([0]).flat_map(|byte| [0, byte]).collect())
+        }
+        DataType::Text(_) => {
+            return Err("A string needs .STR, or .DB and at least one character".into())
         }
         DataType::Value(number) => number.clone(),
         DataType::PlaceHolder(reference) => {

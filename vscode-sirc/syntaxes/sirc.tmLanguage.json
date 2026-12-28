@@ -90,8 +90,8 @@
     "strings": {
       "name": "string.quoted.double.sirc",
       "begin": "\"",
-      "end": "\"",
-      "patterns": [{ "name": "constant.character.escape.sirc", "match": "\\\\." }]
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.sirc", "match": "\\\\[nrt0\\\\\"]" }]
     },
     "comments": {
       "patterns": [

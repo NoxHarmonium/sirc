@@ -2,6 +2,8 @@ use super::support::assemble_object;
 use toolchain::data::object::try_build_object;
 use toolchain::parsers::shared::parse_tokens;
 use toolchain::printers::shared::print_tokens;
+use toolchain::types::data::{DataToken, DataType};
+use toolchain::types::shared::Token;
 
 #[test]
 fn str_takes_a_word_for_each_character_and_ends_in_zero() {
@@ -39,4 +41,23 @@ fn printed_strings_parse_to_the_same_program() {
     )
     .unwrap();
     assert_eq!(object.program, assemble_object(source).program, "{printed}");
+}
+
+/// Tokens built directly skip the parser's checks, so the object builder has its own.
+#[test]
+fn bad_string_tokens_are_errors() {
+    for (size_bytes, text) in [(1, ""), (4, "a"), (1, "é"), (2, "\u{7}")] {
+        let token = |size_bytes, text: &str| {
+            Token::Data(DataToken {
+                input_length: 0,
+                size_bytes,
+                value: DataType::Text(text.to_string()),
+            })
+        };
+        let tokens = vec![token(1, "A"), token(size_bytes, text)];
+        assert!(
+            try_build_object(tokens, "test.sasm".into(), String::new()).is_err(),
+            "{size_bytes} {text:?}"
+        );
+    }
 }

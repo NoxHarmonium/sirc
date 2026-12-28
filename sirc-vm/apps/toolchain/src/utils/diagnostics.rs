@@ -171,6 +171,10 @@ fn parses(line: &str) -> bool {
 /// first. A hint is only given if following it produces a statement that the assembler accepts.
 fn operand_hint(statement: &str) -> Option<String> {
     let code = statement.split(';').next().unwrap_or_default().trim();
+    // The hints below know nothing of quoting, and would read a string's contents as operands
+    if code.contains('"') {
+        return None;
+    }
     let (mnemonic, text) = code.split_once(char::is_whitespace)?;
     let operands = split_operands(text);
     let rewritten = |operands: &[&str]| format!("{mnemonic} {}", operands.join(", "));

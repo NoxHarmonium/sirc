@@ -133,7 +133,9 @@ error: Only .DB and .STR take a string
 > .STR #1
 error: expected `"`, found `#1`
 > .DB ""
-error: An empty string places nothing
+error: .DB requires at least one character. Use .STR "" for an empty, zero-terminated string.
+> .STR "a	b"
+error: Write a tab in a string as \t
 > .ORG #2
 error: expected a number, found `#2`
 hint: `.ORG` takes a number without `#`
