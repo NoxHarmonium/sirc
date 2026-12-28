@@ -1,4 +1,5 @@
 use super::invalid_operands;
+use crate::parsers::data::override_ref_token_type_if_implied;
 use crate::parsers::instruction::{
     parse_instruction, parse_instruction_operands0, AddressingMode, ImmediateType,
 };
@@ -6,6 +7,7 @@ use crate::parsers::mnemonic::Mnemonic;
 use crate::parsers::shared::split_shift_definition_data;
 use crate::types::instruction::InstructionToken;
 use crate::types::numeric::{NumericField, NumericPlaceholder};
+use crate::types::object::RefType;
 use device_cpu::coprocessors::processing_unit::definitions::{
     ImmediateInstructionData, Instruction, InstructionData, ShiftOperand, ShiftType,
     ShortImmediateInstructionData, StatusRegisterUpdateSource,
@@ -207,16 +209,18 @@ pub fn arithmetic_immediate(i: &str) -> AsmResult<InstructionToken> {
                             ..Default::default()
                         },
                     )),
-                    ImmediateType::SymbolRef(_) => {
-                        let error_string = format!(
-                            "The [{mnemonic}] opcode does not support symbol refs at this time"
-                        );
-                        Err(nom::Err::Failure(ErrorTree::from_external_error(
-                            i_after_instruction,
-                            ErrorKind::Fail,
-                            error_string.as_str(),
-                        )))
-                    }
+                    ImmediateType::SymbolRef(ref_token) => Ok((
+                        i,
+                        InstructionToken {
+                            input_length,
+                            instruction: construct_immediate_instruction(0x0, *dest_register),
+                            symbol_ref: Some(override_ref_token_type_if_implied(
+                                ref_token,
+                                RefType::LowerWord,
+                            )),
+                            ..Default::default()
+                        },
+                    )),
                 }
             }
         }

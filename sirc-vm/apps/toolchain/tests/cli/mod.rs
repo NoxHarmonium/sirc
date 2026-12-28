@@ -381,3 +381,48 @@ fn linker_is_quiet_unless_asked() {
     assert_eq!(link(&[]), "");
     assert!(link(&["--verbose"]).contains("quiet.sasm prev_offset: 0"));
 }
+
+#[test]
+fn alu_immediates_take_label_references() {
+    use std::fmt::Write;
+
+    let directory = tempdir().unwrap();
+    let link = |name: &str, source: &str| {
+        let (output, object) = assemble(directory.path(), name, source);
+        assert_success(&output);
+        let binary = directory.path().join(format!("{name}.bin"));
+        let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+            .arg(&object)
+            .arg("-o")
+            .arg(&binary)
+            .args(["-s", "1198848"]) // 0x124B00
+            .output()
+            .unwrap();
+        assert_success(&output);
+        std::fs::read(binary).unwrap()
+    };
+    let mnemonics = [
+        "ADDI", "ADCI", "SUBI", "SBCI", "ANDI", "ORRI", "XORI", "CMNI", "CNCI", "CMPI", "CPCI",
+        "TSAI", "TSOI", "TSXI",
+    ];
+    // The label follows all the instructions, so it is this many words into the program.
+    let target = 0x4B00 + 2 * 3 * mnemonics.len();
+    let mut by_label = String::new();
+    let mut by_number = String::new();
+    for name in mnemonics {
+        write!(
+            by_label,
+            "{name} r1, @t.l\n{name} r2, @t.u\n{name} r3, @t\n"
+        )
+        .unwrap();
+        write!(
+            by_number,
+            "{name} r1, #{target}\n{name} r2, #18\n{name} r3, #{target}\n"
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        link("labels", &(by_label + ":t\nNOOP\n")),
+        link("numbers", &(by_number + "NOOP\n"))
+    );
+}

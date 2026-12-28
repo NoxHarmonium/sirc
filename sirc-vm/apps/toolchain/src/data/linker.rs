@@ -124,7 +124,21 @@ pub fn link_object(object_file: &ObjectDefinition, segment_offset: u32) -> io::R
                     | Instruction::LoadRegisterFromIndirectImmediate
                     | Instruction::LoadRegisterFromIndirectImmediatePostIncrement
                     | Instruction::StoreRegisterToIndirectImmediatePreDecrement
-                    | Instruction::StoreRegisterToIndirectImmediate => {
+                    | Instruction::StoreRegisterToIndirectImmediate
+                    | Instruction::AddImmediate
+                    | Instruction::AddImmediateWithCarry
+                    | Instruction::SubtractImmediate
+                    | Instruction::SubtractImmediateWithCarry
+                    | Instruction::AndImmediate
+                    | Instruction::OrImmediate
+                    | Instruction::XorImmediate
+                    | Instruction::CompareNegativeImmediate
+                    | Instruction::CompareNegativeImmediateWithCarry
+                    | Instruction::CompareImmediate
+                    | Instruction::CompareImmediateWithCarry
+                    | Instruction::TestAndImmediate
+                    | Instruction::TestOrImmediate
+                    | Instruction::TestXorImmediate => {
                         InstructionData::Immediate(ImmediateInstructionData {
                             op_code: data.op_code,
                             register: data.register,

@@ -96,6 +96,7 @@ hint: did you mean `LSL`?
 error: expected an operand, found `ZZZ`
 > ADDI r1, target
 error: expected an operand, found `target`
+hint: labels are referenced with `@`: `@target`
 > MOVR r1, 2
 error: expected an operand, found `2`
 > .ORG 1
