@@ -12,8 +12,7 @@ use nom_supreme::ParserExt;
 
 use super::shared::{lexeme, parse_number, parse_placeholder, parse_symbol_reference, AsmResult};
 use crate::types::data::{
-    is_string_character, RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE,
-    EQU_TOKEN, STR_TOKEN,
+    RefToken, DB_TOKEN, DB_VALUE, DQ_TOKEN, DQ_VALUE, DW_TOKEN, DW_VALUE, EQU_TOKEN, STR_TOKEN,
 };
 use crate::types::shared::Token;
 use crate::types::{
@@ -90,7 +89,7 @@ fn parse_string(i: &str) -> AsmResult<String> {
             },
             '\n' | '\r' => break,
             '\t' => return string_error(&body[position..], r"Write a tab in a string as \t"),
-            _ if is_string_character(character) => text.push(character),
+            ' '..='~' => text.push(character),
             _ => {
                 return string_error(
                     &body[position..],

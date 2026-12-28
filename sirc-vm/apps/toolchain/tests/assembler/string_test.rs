@@ -43,6 +43,12 @@ fn printed_strings_parse_to_the_same_program() {
     assert_eq!(object.program, assemble_object(source).program, "{printed}");
 }
 
+#[test]
+fn a_zero_byte_must_be_written_as_an_escape() {
+    assert!(parse_tokens(".STR \"a\0b\"\n").is_err());
+    assert!(parse_tokens(".STR \"a\\0b\"\n").is_ok());
+}
+
 /// Tokens built directly skip the parser's checks, so the object builder has its own.
 #[test]
 fn bad_string_tokens_are_errors() {
