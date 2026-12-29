@@ -678,3 +678,67 @@ fn a_debug_map_from_another_version_is_an_error_and_not_a_panic() {
     assert_eq!(std::io::ErrorKind::InvalidData, error.kind());
     assert!(error.to_string().contains("link the program again"));
 }
+
+#[test]
+fn local_labels_belong_to_the_global_label_above() {
+    let local = ":copy\n:.loop\nBRAN @.loop\nBRAN @.end\n:.end\n.DQ @.loop\n:fill\n:.loop\nMOVI al, @.loop.l\nMOVI ah, @.loop.u\nADDI r1, @.loop\n";
+    let global = ":copy\n:copy_loop\nBRAN @copy_loop\nBRAN @copy_end\n:copy_end\n.DQ @copy_loop\n:fill\n:fill_loop\nMOVI al, @fill_loop.l\nMOVI ah, @fill_loop.u\nADDI r1, @fill_loop\n";
+    let link = |source| {
+        let directory = tempdir().unwrap();
+        let (output, object) = assemble(directory.path(), "labels", source);
+        assert_success(&output);
+        let binary = directory.path().join("labels.bin");
+        let map = directory.path().join("labels.map");
+        let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+            .arg(&object)
+            .arg("-o")
+            .arg(&binary)
+            .args(["-s", "4194304", "--map-file"])
+            .arg(&map)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        (
+            std::fs::read(binary).unwrap(),
+            std::fs::read_to_string(map).unwrap(),
+        )
+    };
+    let (binary, map) = link(local);
+    assert_eq!(binary, link(global).0);
+    assert!(
+        map.contains("copy.loop") && map.contains("fill.loop"),
+        "{map}"
+    );
+}
+
+#[test]
+fn local_label_mistakes_point_at_their_line() {
+    for (source, expected, location) in [
+        ("NOOP\n:.loop\n", "needs a global label above it", "2:1"),
+        ("BRAN @.loop\n", "needs a global label above it", "1:1"),
+        (".DQ @.loop\n", "needs a global label above it", "1:1"),
+        (":a\n:.x\n:.x\n", "Duplicate label [a.x]", "3:1"),
+        // A local label of another routine cannot be reached
+        (":a\n:.x\n:b\nBRAN @.x\n", "[b.x] is not defined", "4:1"),
+    ] {
+        assert_assembly_error(source, expected, location);
+    }
+}
+
+#[test]
+fn two_files_can_use_the_same_local_label() {
+    let directory = tempdir().unwrap();
+    let (output, first) = assemble(directory.path(), "first", ":one\n:.loop\nBRAN @.loop\n");
+    assert_success(&output);
+    let (output, second) = assemble(directory.path(), "second", ":two\n:.loop\nBRAN @.loop\n");
+    assert_success(&output);
+    let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+        .arg(first)
+        .arg(second)
+        .arg("-o")
+        .arg(directory.path().join("two.bin"))
+        .args(["-s", "0"])
+        .output()
+        .unwrap();
+    assert_success(&output);
+}

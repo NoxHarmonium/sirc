@@ -112,8 +112,13 @@ fn parse_comma_sep_(i: &str) -> AsmResult<()> {
     Ok((i, ()))
 }
 
+/// A label name, which starts with `.` if the label is local to the global label above it.
+fn parse_scoped_label_name_(i: &str) -> AsmResult<&str> {
+    recognize(pair(opt(char('.')), parse_label_name_))(i)
+}
+
 pub fn parse_label_(i: &str) -> AsmResult<&str> {
-    preceded(char(':'), cut(parse_label_name_))(i)
+    preceded(char(':'), cut(parse_scoped_label_name_))(i)
 }
 
 pub fn parse_origin_(i: &str) -> AsmResult<NumberToken> {
@@ -139,7 +144,7 @@ pub fn parse_symbol_reference_postamble_(i: &str) -> AsmResult<Option<RefType>> 
 }
 
 pub fn parse_symbol_reference_(i: &str) -> AsmResult<RefToken> {
-    let (i, name) = preceded(char('@'), parse_label_name_)(i)?;
+    let (i, name) = preceded(char('@'), parse_scoped_label_name_)(i)?;
 
     let (i, optional_postamble) = parse_symbol_reference_postamble_(i)?;
 

@@ -73,6 +73,22 @@ fn encode_data(data: &DataToken, placeholders: &Constants) -> Result<Vec<u8>, St
     Ok(number.value.to_be_bytes()[4 - width..].to_vec())
 }
 
+/// The name a label has outside its own routine. A local label, `.loop`, belongs to the last global
+/// label above it, so under `:copy` it is `copy.loop`, which cannot be written in a source file.
+fn scoped_name(name: &str, scope: Option<&str>) -> Result<String, String> {
+    if !name.starts_with('.') {
+        return Ok(name.to_string());
+    }
+    scope.map_or_else(
+        || {
+            Err(format!(
+                "Local label [{name}] needs a global label above it"
+            ))
+        },
+        |scope| Ok(format!("{scope}{name}")),
+    )
+}
+
 /// The image being assembled, which remembers which bytes have been written.
 #[derive(Default)]
 struct Program {
@@ -157,6 +173,10 @@ pub fn try_build_object_from_sources(
     let mut offset: u32 = 0x0;
     // Labels take the address of whatever comes next, which is only known once it has been aligned.
     let mut pending_labels: Vec<(String, u32, u32)> = vec![];
+    // The last global label, which local labels belong to
+    let mut scope: Option<String> = None;
+    // References to local labels, which must be defined in this file
+    let mut local_refs: Vec<(String, usize)> = vec![];
     // Set while the last word holds one .DB byte, so the next .DB can take the other half.
     let mut half_word = false;
     let mut program = Program::default();
@@ -190,8 +210,12 @@ pub fn try_build_object_from_sources(
                 bind_labels(&mut symbols, &mut pending_labels, offset);
 
                 if let Some(symbol_ref) = &data.symbol_ref {
+                    let name = scoped_name(&symbol_ref.name, scope.as_deref()).map_err(at_token)?;
+                    if symbol_ref.name.starts_with('.') {
+                        local_refs.push((name.clone(), file_position));
+                    }
                     symbol_refs.push(SymbolRef {
-                        name: symbol_ref.name.clone(),
+                        name,
                         offset,
                         ref_type: symbol_ref.ref_type,
                         data_size: None,
@@ -217,20 +241,23 @@ pub fn try_build_object_from_sources(
             }
             Token::Label(data) => {
                 let input_offset = file_position;
-                if let Some(previous) = label_positions.insert(data.name.clone(), input_offset) {
+                let name = scoped_name(&data.name, scope.as_deref()).map_err(at_token)?;
+                if !data.name.starts_with('.') {
+                    scope = Some(data.name);
+                }
+                if let Some(previous) = label_positions.insert(name.clone(), input_offset) {
                     let (filename, line, _) = sources.describe(previous);
                     return Err(AssemblyError {
                         input_offset,
                         message: format!(
-                            "Duplicate label [{}]; first defined in {filename}:{line}",
-                            data.name
+                            "Duplicate label [{name}]; first defined in {filename}:{line}"
                         ),
                     });
                 }
                 let (file, file_offset) = sources.locate(input_offset);
                 let line = sources.files[file].line(file_offset);
                 pending_labels.push((
-                    data.name,
+                    name,
                     u32::try_from(file).unwrap_or(0),
                     u32::try_from(line).unwrap_or(0),
                 ));
@@ -286,8 +313,13 @@ pub fn try_build_object_from_sources(
                 offset = offset.next_multiple_of(2);
                 bind_labels(&mut symbols, &mut pending_labels, offset);
                 if let DataType::SymbolRef(symbol_ref) = &data.value {
+                    let name =
+                        scoped_name(&symbol_ref.name, scope.as_deref()).map_err(data_error)?;
+                    if symbol_ref.name.starts_with('.') {
+                        local_refs.push((name.clone(), file_position));
+                    }
                     symbol_refs.push(SymbolRef {
-                        name: symbol_ref.name.clone(),
+                        name,
                         offset,
                         ref_type: symbol_ref.ref_type,
                         data_size: Some(data.size_bytes),
@@ -316,6 +348,17 @@ pub fn try_build_object_from_sources(
                 placeholders.insert(data.placeholder_name, number);
             }
         }
+    }
+
+    // Said here, with the line, as no other file can define it
+    if let Some((name, input_offset)) = local_refs
+        .into_iter()
+        .find(|(name, _)| !label_positions.contains_key(name))
+    {
+        return Err(AssemblyError {
+            input_offset,
+            message: format!("Local label [{name}] is not defined"),
+        });
     }
 
     bind_labels(
