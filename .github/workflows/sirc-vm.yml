@@ -87,6 +87,11 @@ jobs:
     name: sirc-vm - Examples
     runs-on: ubuntu-latest
 
+    # The examples spend their time in the simulator, so optimise the build they run. Debug assertions
+    # and overflow checks stay on, which a release build would drop.
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: 2
+
     steps:
       - uses: actions/checkout@v7
 
