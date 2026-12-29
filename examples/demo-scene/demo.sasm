@@ -334,13 +334,15 @@
 .EQU $ANGLE                     #0x0700      ; 128 words each. Angle round the middle, 8.8
 .EQU $SPEED                     #0x0780      ; Added to the angle each frame
 .EQU $RADIUS_ROW                #0x0800      ; Address of the sphere's row of $CIRCLES
-.EQU $HEIGHT                    #0x0880      ; Height above or below the middle
+.EQU $HEIGHT                    #0x0880      ; Height above or below the middle, 0 to 24 for -12 to 12
 .EQU $BOB                       #0x0900      ; Phase of its bobbing
 .EQU $WORD_0                    #0x0980      ; The sprite, before sorting
 .EQU $WORD_1                    #0x0A00
 .EQU $DEPTH                     #0x0A80      ; 0 (farthest) to 7
 .EQU $COUNT                     #0x0B00      ; 8 words: sprite table words used at each depth
 .EQU $PLACE                     #0x0B08      ; 8 words: where the next one of each depth goes
+.EQU $ROW_MAP                   #0x0B20      ; 16 words: this frame's row for each radius
+.EQU $HEIGHT_MAP                #0x0B40      ; 25 words: and its height for each of $HEIGHT
 .EQU $CIRCLES                   #0x1000      ; 16 rows of 256: row r is a sine wave of height 4r
 .EQU $BOB_ROW                   #0x1300
 
@@ -1362,6 +1364,66 @@ BRAN    @sunrise_line_irq
 
 ;;;;;;; The swarm
 
+; This frame's size in sixteenths, r1: 16 is as made. In the swarm's own scene it breathes, 8 to 19
+; and back about every four seconds. Fills $ROW_MAP and $HEIGHT_MAP for it
+:demo_swarm_size
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r7, #16
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #1
+BRAN|!= @demo_size_known
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_START
+LOAD    r2, (a)
+SUBR    r1, r2
+BRSR    @lib_sine
+ADDI    r1, #128                ; 1 to 255
+MOVR    r7, r1
+SHFT[N] r7, LSL #3
+SHFT[N] r1, LSL #2
+ADDR    r7, r1                  ; Twelve times
+SHFT[N] r7, LSR #8
+ADDI    r7, #8
+:demo_size_known
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROW_MAP
+MOVI    r1, #0                  ; The radius times the size
+MOVI    r2, #0
+:demo_size_row
+MOVR    r3, r1
+SHFT[N] r3, LSR #4
+SHFT[N] r3, LSL #8
+ADDI    r3, $CIRCLES
+STOR    (r2, a), r3
+ADDR    r1, r7
+ADDI    r2, #1
+CMPI    r2, #13                 ; The widest sphere is 12 out
+BRAN|<< @demo_size_row
+MOVI    al, $HEIGHT_MAP
+MOVR    r1, r7
+SHFT[N] r1, LSL #2
+MOVR    r2, r1
+SHFT[N] r2, LSL #1
+ADDR    r1, r2                  ; Twelve times
+MOVI    r2, #0
+SUBR    r2, r1
+MOVR    r1, r2                  ; -12 times the size
+MOVI    r2, #0
+:demo_size_height
+MOVR    r3, r1
+SHFT[N] r3, ASR #2
+STOR    (r2, a), r3
+ADDR    r1, r7
+ADDI    r2, #1
+CMPI    r2, #25
+BRAN|<< @demo_size_height
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
 ; Eight 16x16 tiles, each a shaded sphere 2 to 16 pixels across, their palettes and the registers
 :demo_make_spheres
 STOR -(s), lh
@@ -1695,7 +1757,7 @@ SHFT[N] r6, LSL #8
 ADDI    r6, $CIRCLES
 MOVI    al, $RADIUS_ROW
 STOR    (r7, a), r6
-SHFT[N] r5, LSL #2
+ADDI    r5, #12
 MOVI    al, $HEIGHT
 STOR    (r7, a), r5
 BRSR    @lib_random
@@ -1759,6 +1821,8 @@ LOAD    r1, (a)
 SHFT[N] r1, LSL #1
 MOVI    al, $TWICE_FRAMES
 STOR    (a), r1
+BRSR    @demo_swarm_size
+MOVI    ah, $WRAM_SEGMENT
 MOVI    r7, #0
 :demo_move
 MOVI    al, $ANGLE
@@ -1771,6 +1835,10 @@ STOR    (r7, a), r1
 SHFT[N] r1, LSR #8
 MOVI    al, $RADIUS_ROW
 LOAD    r3, (r7, a)
+SHFT[N] r3, LSR #8
+ANDI    r3, #0x000F            ; The radius, from the address of its row
+MOVI    al, $ROW_MAP
+LOAD    r3, (r3, a)
 MOVR    r4, r3
 ORRR    r4, r1
 MOVR    al, r4
@@ -1791,6 +1859,8 @@ MOVR    al, r1
 LOAD    r2, (a)
 MOVI    al, $HEIGHT
 LOAD    r1, (r7, a)
+MOVI    al, $HEIGHT_MAP
+LOAD    r1, (r1, a)
 ADDR    r2, r1                  ; r2 = height, bobbing
 ; Depth 0 to 7 from z
 MOVR    r1, r6

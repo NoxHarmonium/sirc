@@ -29,7 +29,7 @@ DMA copies in vertical blanking.
 | Scene | Video mode | What it exercises | Sound |
 | --- | --- | --- | --- |
 | Towers | 2 (isometric) | Two isometric layers and the status layer; a line interrupt on every line that changes a palette offset (the ripple) and draws one tower at a time on the second layer | none |
-| Swarm | 2 | 128 sprites in front of and behind a layer; **2-bit isometric tiles** (clouds) and a **2-bit status layer** (title) | none |
+| Swarm | 2 | 128 sprites, in a ball that swells and shrinks, in front of and behind a layer; **2-bit isometric tiles** (clouds) and a **2-bit status layer** (title) | none |
 | Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | none |
 | Sunrise | 3 (two orthogonal over one isometric) | Isometric **darken and lighten** bits; a line interrupt that scrolls single lines (the water); sprite shadows that darken only the ground; palette fades through 16 stages of dawn; a picture moved by copying tiles | A swell from ERENCE: five saws that slide from a clash into a chord (**portamento**). Gull cries on the **effect channels**, over filtered noise for the sea, its volume following the tide |
 | Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | A song from ERENCE on the chip's sequencers, over steady filtered noise for the rain |
