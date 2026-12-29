@@ -4,20 +4,13 @@
 
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0040
+.INC "../common/memory.sinc"
+.INC "../common/serial.sinc"
 .EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
 ; Serial: SIRCULAR channel A, in region 5 (SIRCULAR manual, Registers and Serial Channels). The serial
 ; code keeps `a` at the first register, with 0 in `al`, and addresses the registers by their offsets.
-.EQU $SERIAL_SEGMENT                #0x00A0
-.EQU $SERIAL_DATA                   #8
-.EQU $SERIAL_STATUS                 #9
-.EQU $SERIAL_CTRL                   #10
-.EQU $SERIAL_IMASK                  #11
-.EQU $SERIAL_TXRDY                  #0x0002     ; Status: room to send
-.EQU $SERIAL_TXINT                  #0x0002     ; Mask: interrupt while there is room to send
-.EQU $SERIAL_SEND_ON                #0x0052     ; 9600 baud, transmitter on
 
 ;; Scratch Variables
 .EQU $MESSAGE_SEND_BASE             #0x0000

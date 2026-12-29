@@ -1,0 +1,5 @@
+; What a fault handler reads about the instruction that faulted.
+
+.EQU $FAULT_LINK             #6        ; EU link holding the faulting PC and saved SR
+.EQU $FAULT_METADATA_LINK    #7        ; EU link reporting the rejected command
+.EQU $INSTRUCTION_WORDS      #2        ; Add to the PC to skip one instruction

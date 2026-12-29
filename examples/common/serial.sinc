@@ -1,0 +1,10 @@
+; Serial port A, and the values the serial examples write to it.
+
+.EQU $SERIAL_SEGMENT         #0x00A0
+.EQU $SERIAL_DATA            #8        ; Register offsets from the start of the channel
+.EQU $SERIAL_STATUS          #9
+.EQU $SERIAL_CTRL            #10
+.EQU $SERIAL_IMASK           #11
+.EQU $SERIAL_TXRDY           #0x0002   ; Status: room to send
+.EQU $SERIAL_TXINT           #0x0002   ; Mask: interrupt while there is room to send
+.EQU $SERIAL_SEND_ON         #0x0052   ; 9600 baud, transmitter on

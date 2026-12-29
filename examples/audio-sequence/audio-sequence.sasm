@@ -16,11 +16,9 @@
 ;   r7 = 1       the exit request, written last
 ;   l = 0x0080_8028  the destination pointer, 40 words on from the start of the window
 
-; The system's segments: the cartridge (region 2) and SIRCAS (region 4).
-.EQU $CARTRIDGE_SEGMENT             #0x0040
+; SIRCAS's segment (region 4).
 .EQU $AUDIO_SEGMENT                 #0x0080
-.EQU $DEBUG_SEGMENT                 #0x00E1
-.EQU $DEBUG_EXIT                    #0x0007
+.INC "../common/debug.sinc"
 
 ; Word offsets of the registers and of the window (the memory starts at 0x8000)
 .EQU $CONFIG                        #0x0000
@@ -38,15 +36,12 @@
 .EQU $SEQUENCE                      #0x8000
 .EQU $INSTRUMENT_TABLE              #0x8004
 
-.EQU $IMAGE_OFFSET                  #0x0800
 .EQU $IMAGE_WORDS                   #40
 
 ; Enable IRQ1 to IRQ4 (bits 9 to 12 of SR)
 .EQU $ENABLE_MASKABLE               #0b0001_1110_0000_0000
 
 .EQU $WAIT_LIMIT                    #20000
-.EQU $CHECK_PASSED                  #0xCAFE
-.EQU $CHECK_FAILED                  #0xDEAD
 
 ; First vector is the reset vector, then the hardware levels (NMI at 0x20, then IRQ4, IRQ3 ...)
 .ORG 0x0000
@@ -57,14 +52,14 @@
 .ORG 0x0200
 :main
 ; Fill the window from the cartridge. a is the source, l the destination.
-MOVI    ah, $CARTRIDGE_SEGMENT
-MOVI    al, $IMAGE_OFFSET
+MOVI    ah, @image.u
+MOVI    al, @image
 MOVI    lh, $AUDIO_SEGMENT
 MOVI    ll, $WINDOW
 DMAT    a, l, $IMAGE_WORDS
 
 ; Read the window back against the cartridge
-MOVI    al, $IMAGE_OFFSET
+MOVI    al, @image
 MOVI    ll, $WINDOW
 MOVI    r4, $IMAGE_WORDS
 :verify
@@ -156,6 +151,7 @@ RETE
 ; The image: the sequence (NOTE 0, WAIT 2, END 3, GOTO -4), the instrument record, twelve pitch
 ; table entries of 1.0 and eight bytes of sample
 .ORG 0x0800
+:image
 .DQ #0x00004002
 .DQ #0xC003BFFC
 .DQ #0x00480008

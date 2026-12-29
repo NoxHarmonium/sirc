@@ -24,7 +24,7 @@ boot.o: ../common/boot.sasm $(ASSEMBLER_SOURCES)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file ../common/boot.sasm --output-file boot.o
 
 # The program's own source files, including any listed in EXTRA_OBJECTS
-%.o: %.sasm $(ASSEMBLER_SOURCES)
+%.o: %.sasm $(wildcard ../common/*.sinc) $(ASSEMBLER_SOURCES)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 $(NAME).bin: $(NAME).o boot.o $(EXTRA_OBJECTS)

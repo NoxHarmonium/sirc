@@ -9,7 +9,7 @@
 ;; r6 = expected-fault flag, cleared by the handler
 ;; r7 = normal-fallthrough-to-handler guard counter
 
-.EQU $PROGRAM_SEGMENT #0x0040
+.INC "../common/memory.sinc"
 .EQU $SCRATCH_SEGMENT #0x0000
 
 .ORG 0x0000

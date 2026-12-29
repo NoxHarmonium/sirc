@@ -3,7 +3,8 @@
 .EQU $MAX_FRAMES                    #120
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0040
+.INC "../common/memory.sinc"
+.INC "../common/serial.sinc"
 .EQU $SCRATCH_SEGMENT               #0x00E2
 
 ;; Devices
@@ -69,10 +70,6 @@
 .EQU $SHIP_TABLE                    #0x0100
 .EQU $SHIPS                         #6
 
-; Serial: SIRCULAR channel A, for waiting until the last message has left before stopping
-.EQU $SERIAL_SEGMENT                #0x00A0
-.EQU $SERIAL_STATUS                 #9
-.EQU $SERIAL_TXRDY                  #0x0002
 
 ;; Exception Vectors
 ; First vector is the reset vector

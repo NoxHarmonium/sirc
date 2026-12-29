@@ -15,8 +15,7 @@
 .EQU $BOTH_CLOCKS_LOW               #0x0005
 .EQU $SWITCH_BITS                   #0x0FFF
 
-.EQU $DEBUG_SEGMENT                 #0x00E1
-.EQU $DEBUG_EXIT                    #0x0007
+.INC "../common/debug.sinc"
 
 ; First vector is the reset vector
 .ORG 0x0000
