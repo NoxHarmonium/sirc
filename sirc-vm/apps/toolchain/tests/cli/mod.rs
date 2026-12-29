@@ -742,3 +742,39 @@ fn two_files_can_use_the_same_local_label() {
         .unwrap();
     assert_success(&output);
 }
+
+#[test]
+fn local_labels_in_an_included_file_belong_to_the_label_above_the_include() {
+    // Each pair is a program using `.INC` and the same program written out
+    for (main, included, written_out) in [
+        (
+            ":a\n.INC \"loop.sinc\"\n:b\n.INC \"loop.sinc\"\n",
+            ":.loop\nBRAN @.loop\n",
+            ":a\n:a_loop\nBRAN @a_loop\n:b\n:b_loop\nBRAN @b_loop\n",
+        ),
+        // A global label in the included file is the scope of what follows the include
+        (
+            ":a\n.INC \"loop.sinc\"\n:.after\nBRAN @.after\n",
+            ":inner\nNOOP\n",
+            ":a\n:inner\nNOOP\n:inner_after\nBRAN @inner_after\n",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        std::fs::write(directory.path().join("loop.sinc"), included).unwrap();
+        let link = |name, source| {
+            let (output, object) = assemble(directory.path(), name, source);
+            assert_success(&output);
+            let binary = directory.path().join(format!("{name}.bin"));
+            let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+                .arg(object)
+                .arg("-o")
+                .arg(&binary)
+                .args(["-s", "0"])
+                .output()
+                .unwrap();
+            assert_success(&output);
+            std::fs::read(binary).unwrap()
+        };
+        assert_eq!(link("included", main), link("written_out", written_out));
+    }
+}

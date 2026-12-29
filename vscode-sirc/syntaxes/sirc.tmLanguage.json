@@ -12,6 +12,9 @@
       "include": "#keywords"
     },
     {
+      "include": "#symbol-references"
+    },
+    {
       "include": "#strings"
     },
     {
@@ -36,6 +39,14 @@
         {
           "name": "constant.language.register.sirc",
           "match": "\\b(r1|r2|r3|r4|r5|r6|r7|lh|ll|ah|al|ph|pl|sh|sl|sr|l|a|p|s)\\b"
+        }
+      ]
+    },
+    "symbol-references": {
+      "patterns": [
+        {
+          "name": "variable.parameter.symbol-reference.sirc",
+          "match": "(?<!\\w)(@\\.?[a-zA-Z0-9_]+)(\\.(r|u|l))?\\b"
         }
       ]
     },
@@ -70,6 +81,9 @@
           "patterns": [
             {
               "include": "#constants"
+            },
+            {
+              "include": "#symbol-references"
             }
           ]
         },
@@ -80,10 +94,6 @@
         {
           "name": "entity.name.function.sirc",
           "match": "(?<!\\w)(:\\.?[a-zA-Z0-9_]+)\\b"
-        },
-        {
-          "name": "variable.parameter.symbol-reference.sirc",
-          "match": "(?<!\\w)(@\\.?[a-zA-Z0-9_]+)(\\.(r|u|l))?\\b"
         }
       ]
     },
