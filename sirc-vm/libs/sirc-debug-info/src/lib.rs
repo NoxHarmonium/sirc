@@ -23,13 +23,36 @@ pub type ProgramPosition = u32;
 pub type InputPosition = usize;
 pub type ObjectDebugInfoMap = BTreeMap<ProgramPosition, ObjectDebugInfo>;
 
+/// One source file that went into an object.
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Default)]
-pub struct ObjectDebugInfo {
+pub struct SourceFile {
+    pub filename: String,
+    pub content: String,
     /// SHA256
     pub checksum: String,
-    pub original_filename: String,
-    pub original_input: String,
-    pub program_to_input_offset_mapping: BTreeMap<ProgramPosition, InputPosition>,
+}
+
+/// A byte offset in one of an object's source files.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq, Default, Ord, PartialOrd)]
+pub struct SourcePosition {
+    /// The index into [`ObjectDebugInfo::sources`].
+    pub file: u32,
+    pub offset: InputPosition,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Default)]
+pub struct ObjectDebugInfo {
+    /// The file that was assembled, followed by the files it includes.
+    pub sources: Vec<SourceFile>,
+    pub program_to_source_mapping: BTreeMap<ProgramPosition, SourcePosition>,
+}
+
+impl ObjectDebugInfo {
+    /// The name of the file that was assembled.
+    #[must_use]
+    pub fn filename(&self) -> &str {
+        self.sources.first().map_or("", |source| &source.filename)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Default)]
@@ -48,15 +71,15 @@ impl ProgramDebugInfo {
                 .debug_info_map
                 .into_iter()
                 .map(|(position, info)| {
-                    let program_to_input_offset_mapping = info
-                        .program_to_input_offset_mapping
+                    let program_to_source_mapping = info
+                        .program_to_source_mapping
                         .into_iter()
                         .map(|(position, input)| (position + words, input))
                         .collect();
                     (
                         position + words,
                         ObjectDebugInfo {
-                            program_to_input_offset_mapping,
+                            program_to_source_mapping,
                             ..info
                         },
                     )

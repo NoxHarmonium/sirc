@@ -1,3 +1,4 @@
+use crate::data::sources::Sources;
 use crate::utils::diagnostics::{diagnose, Diagnostic, ParseErrorTree};
 use colored::Colorize;
 use std::fmt::Write;
@@ -18,13 +19,36 @@ pub fn format_line_with_error(
     file_contents_with_new_line: &str,
     error: &ParseErrorTree,
 ) -> String {
+    let diagnostic = diagnose(file_contents_with_new_line, error);
+    format_diagnostic(input_file, file_contents_with_new_line, diagnostic)
+}
+
+/// As [`format_line_with_error`], for an error in [`Sources::combined`]: it names the file the
+/// line came from, and how that file was included.
+pub fn format_error_in_sources(sources: &Sources, error: &ParseErrorTree) -> String {
+    let mut diagnostic = diagnose(&sources.combined, error);
+    // Where that line and column are in the combined text
+    let line_start: usize = sources
+        .combined
+        .split_inclusive('\n')
+        .take(diagnostic.line.saturating_sub(1))
+        .map(str::len)
+        .sum();
+    let (file, offset) = sources.locate(line_start);
+    let source = &sources.files[file];
+    diagnostic.line = source.line(offset);
+    format_diagnostic(&source.name, &source.content, diagnostic)
+        + &sources.include_trail(line_start)
+}
+
+fn format_diagnostic(input_file: &str, contents: &str, diagnostic: Diagnostic) -> String {
     let Diagnostic {
         line: error_line,
         column: error_column,
         message,
         hint,
-    } = diagnose(file_contents_with_new_line, error);
-    let all_lines: Vec<&str> = file_contents_with_new_line.lines().collect();
+    } = diagnostic;
+    let all_lines: Vec<&str> = contents.lines().collect();
 
     // Any further lines of the message, such as a list of forms, go after the source
     let (summary, details) = message.split_once('\n').unwrap_or((&message, ""));

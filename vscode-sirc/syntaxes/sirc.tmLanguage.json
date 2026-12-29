@@ -75,7 +75,7 @@
         },
         {
           "name": "keyword.other.directive.sirc",
-          "match": "(?<!\\w)(\\.EQU|\\.DQ|\\.DW|\\.DB|\\.STR|\\.ORG)\\b"
+          "match": "(?<!\\w)(\\.INC|\\.EQU|\\.DQ|\\.DW|\\.DB|\\.STR|\\.ORG)\\b"
         },
         {
           "name": "entity.name.function.sirc",

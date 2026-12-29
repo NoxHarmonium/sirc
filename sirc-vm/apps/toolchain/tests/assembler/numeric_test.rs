@@ -22,8 +22,8 @@ fn named_constants_use_literal_numeric_semantics_in_every_field() {
     // Definitions and later rebindings must not shift the debug source positions.
     let object = assemble_object(".EQU $N #123\nADDI r1, $N\n.EQU $N #4\nADDI r2, $N\n");
     let info = object.debug_info.unwrap();
-    assert_eq!(info.program_to_input_offset_mapping[&0], 13);
-    assert_eq!(info.program_to_input_offset_mapping[&2], 36);
+    assert_eq!(info.program_to_source_mapping[&0].offset, 13);
+    assert_eq!(info.program_to_source_mapping[&2].offset, 36);
 }
 
 #[test]

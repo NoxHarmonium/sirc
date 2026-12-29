@@ -283,9 +283,7 @@ fn linker_writes_the_debug_map_at_the_address_the_program_is_linked_to() {
         "{at_zero:?}"
     );
     let first = in_the_cartridge.debug_info_map.values().next().unwrap();
-    assert!(first
-        .program_to_input_offset_mapping
-        .contains_key(&0x0040_0200));
+    assert!(first.program_to_source_mapping.contains_key(&0x0040_0200));
 }
 
 #[test]
@@ -518,4 +516,165 @@ fn a_shifted_immediate_says_why_it_cannot_take_a_label() {
         "reduces the immediate to 8 bits",
         "2:",
     );
+}
+
+/// Assembles `main.sasm` beside the other files given, returning the run and the object path.
+fn assemble_files(directory: &Path, files: &[(&str, &str)]) -> (Output, PathBuf) {
+    for (name, content) in files {
+        let path = directory.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let object = directory.join("main.o");
+    let output = Command::new(env!("CARGO_BIN_EXE_assembler"))
+        .arg("-i")
+        .arg(directory.join("main.sasm"))
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    (output, object)
+}
+
+#[test]
+fn an_included_file_assembles_as_if_it_were_written_there() {
+    let included = tempdir().unwrap();
+    let (output, object) = assemble_files(
+        included.path(),
+        &[
+            (
+                "main.sasm",
+                "  .INC \"inc/a.sinc\" ; constants\nMOVI r1, $B\n",
+            ),
+            // Resolved from the file that includes it, not from the file given to the assembler
+            ("inc/a.sinc", ".INC \"b.sinc\"\nNOOP"),
+            ("inc/b.sinc", ".EQU $B #7\n"),
+        ],
+    );
+    assert_success(&output);
+    let flat = tempdir().unwrap();
+    let (output, flat_object) =
+        assemble_files(flat.path(), &[("main.sasm", "NOOP\nMOVI r1, #7\n")]);
+    assert_success(&output);
+
+    let read = |path| {
+        toolchain::types::object::ObjectDefinition::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap()
+    };
+    let object = read(object);
+    assert_eq!(object.program, read(flat_object).program);
+    let debug_info = object.debug_info.unwrap();
+    let files: Vec<_> = debug_info
+        .sources
+        .iter()
+        .map(|source| Path::new(&source.filename).file_name().unwrap())
+        .collect();
+    assert_eq!(files, ["main.sasm", "a.sinc", "b.sinc"]);
+}
+
+#[test]
+fn errors_name_the_file_and_line_they_are_really_on() {
+    let main = "NOOP\n.INC \"lib.sinc\"\nNOOP\n";
+    for (main, library, expected) in [
+        // A parse error, an error from the object builder and a duplicate label
+        (main, "NOOP\nNOPE r1\n", "lib.sinc:2:1"),
+        (main, "NOOP\n\n.DB #256\n", "lib.sinc:3:"),
+        (main, ":a\n:a\n", "lib.sinc:2:1"),
+        // Lines after an include are still counted in their own file
+        (
+            ".INC \"lib.sinc\"\nNOOP\nNOPE\n",
+            "NOOP\nNOOP\nNOOP\n",
+            "main.sasm:3:1",
+        ),
+        (main, ".INC \"main.sasm\"\n", "includes itself"),
+        (main, ".INC \"missing.sinc\"\n", "Cannot include"),
+        (
+            main,
+            ".INC missing.sinc\n",
+            "Expected a file name in quotes",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let (output, _) = assemble_files(
+            directory.path(),
+            &[("main.sasm", main), ("lib.sinc", library)],
+        );
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{library}");
+        assert!(message.contains(expected), "{expected}: {message}");
+        if expected.starts_with("lib.sinc") {
+            assert!(message.contains("included from"), "{message}");
+            assert!(message.contains("main.sasm:2\n"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn the_linker_names_the_included_file_that_holds_a_label() {
+    let directory = tempdir().unwrap();
+    let (output, object) = assemble_files(
+        directory.path(),
+        &[
+            ("main.sasm", ".INC \"lib.sinc\"\n"),
+            ("lib.sinc", "\n:shared\nNOOP\n"),
+        ],
+    );
+    assert_success(&output);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_linker"))
+        .arg(&object)
+        .arg(&object)
+        .arg("-o")
+        .arg(directory.path().join("main.bin"))
+        .args(["-s", "0"])
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("lib.sinc:2"), "{message}");
+}
+
+#[test]
+fn every_include_has_its_own_trail() {
+    for (files, expected) in [
+        // The second copy is the one at fault
+        (
+            vec![
+                ("main.sasm", ".INC \"a.sinc\"\nNOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ":label\nNOOP\n"),
+            ],
+            "main.sasm:3\n",
+        ),
+        (
+            vec![
+                ("main.sasm", "NOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ".INC \"missing.sinc\"\n"),
+            ],
+            "main.sasm:2",
+        ),
+        (
+            vec![
+                ("main.sasm", "NOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ".INC broken\n"),
+            ],
+            "main.sasm:2",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let (output, _) = assemble_files(directory.path(), &files);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(message.contains("a.sinc:1"), "{message}");
+        assert!(message.contains("included from"), "{message}");
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[test]
+fn a_debug_map_from_another_version_is_an_error_and_not_a_panic() {
+    let directory = tempdir().unwrap();
+    let image = directory.path().join("old.bin");
+    std::fs::write(directory.path().join("old.bin.dbg"), [1, 0, 4, 2]).unwrap();
+    let error = sirc_debug_info::read_debug_map(image).unwrap_err();
+    assert_eq!(std::io::ErrorKind::InvalidData, error.kind());
+    assert!(error.to_string().contains("link the program again"));
 }

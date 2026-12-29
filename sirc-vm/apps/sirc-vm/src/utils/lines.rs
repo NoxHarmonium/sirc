@@ -1,84 +1,117 @@
-use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use line_col::LineColLookup;
 
-use sirc_debug_info::{ProgramDebugInfo, ProgramPosition};
-
-fn flip_map(
-    program_to_input_offset_mapping: &BTreeMap<ProgramPosition, usize>,
-) -> BTreeMap<usize, ProgramPosition> {
-    program_to_input_offset_mapping
-        .iter()
-        .map(|(k, v)| (*v, *k))
-        .collect::<BTreeMap<_, _>>()
-}
+use sirc_debug_info::ProgramDebugInfo;
 
 #[must_use]
 pub fn translate_pc_to_line_column(
     program_debug_info: &ProgramDebugInfo,
     pc: u32,
 ) -> Option<(i64, i64, String)> {
-    // Find the matching file
+    // Find the matching object
     let debug_info = program_debug_info
         .debug_info_map
         .range(..=pc)
         .next_back()
         .map(|(_, f)| f)?;
 
-    // Then the matching line
+    // Then the file and line
     // TODO: Improve the performance of the PC <-> Line/Column lookups in the debugger
     // category=Debugging
     // - Should probably cache the lookup more
     // - See also the function that translates the other direction
-    let lookup = LineColLookup::new(debug_info.original_input.as_str());
-    debug_info
-        .program_to_input_offset_mapping
-        .get(&pc)
-        .map(|pos| lookup.get(*pos))
-        .map(|(line, col)| {
-            (
-                line.try_into().unwrap(),
-                col.try_into().unwrap(),
-                debug_info.original_filename.clone(),
-            )
-        })
+    let position = debug_info.program_to_source_mapping.get(&pc)?;
+    let source = debug_info.sources.get(position.file as usize)?;
+    let (line, col) = LineColLookup::new(source.content.as_str()).get(position.offset);
+    Some((
+        line.try_into().unwrap(),
+        col.try_into().unwrap(),
+        source.filename.clone(),
+    ))
 }
 
+/// How well a path from the editor matches the name a file was assembled under, or `None` if they
+/// cannot be the same file. If both can be found on disk, that settles it. Otherwise, as the
+/// assembler may have been given a relative path, the end of one matching the whole of the other
+/// counts, and the longer that is the better.
+fn path_match(filename: &str, path: &str) -> Option<usize> {
+    let (filename, path) = (Path::new(filename), Path::new(path));
+    if filename == path {
+        return Some(usize::MAX);
+    }
+    if let (Ok(filename), Ok(path)) = (filename.canonicalize(), path.canonicalize()) {
+        return (filename == path).then_some(usize::MAX);
+    }
+    // A leading `.` or `..` says nothing about where the file is from here
+    let named: PathBuf = filename
+        .components()
+        .skip_while(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        .collect();
+    if path.ends_with(&named) {
+        Some(named.components().count())
+    } else if named.ends_with(path) {
+        Some(path.components().count())
+    } else {
+        None
+    }
+}
+
+/// The addresses of the code at a line of a source file.
+///
+/// A file that is included more than once, or
+/// by more than one object, has several. Without a column, this is the first instruction that starts
+/// on the line. It is empty if no instruction starts there.
 #[must_use]
-pub fn translate_line_column_to_pc(
+pub fn translate_line_column_to_pcs(
     program_debug_info: &ProgramDebugInfo,
-    original_filename: &str,
-    (line, column): (i64, i64),
-) -> Option<u32> {
-    // Find the matching file
-    let debug_info = program_debug_info
-        .debug_info_map
-        .values()
-        .find(|d| d.original_filename == original_filename)?;
-    // Then the matching line
-    let input_offset_to_program_mapping = flip_map(&debug_info.program_to_input_offset_mapping);
-    let mut lines_to_find = line - 1;
-    let mut offset: usize = 0;
-    for char in debug_info.original_input.bytes() {
-        if lines_to_find == 0 {
-            break;
-        }
-        offset += 1;
-        // TODO: Is this right?
-        if char == b'\n' {
-            lines_to_find -= 1;
-        }
+    path: &str,
+    line: i64,
+    column: Option<i64>,
+) -> Vec<u32> {
+    let files = || {
+        program_debug_info
+            .debug_info_map
+            .values()
+            .flat_map(|debug_info| {
+                debug_info
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(file, source)| {
+                        let score = path_match(&source.filename, path)?;
+                        Some((score, debug_info, u32::try_from(file).ok()?, source))
+                    })
+            })
+    };
+    let Some(best) = files().map(|(score, ..)| score).max() else {
+        return vec![];
+    };
+
+    let mut pcs = vec![];
+    for (_, debug_info, file, source) in files().filter(|(score, ..)| *score == best) {
+        let lookup = LineColLookup::new(source.content.as_str());
+        let on_line: Vec<(i64, u32)> = debug_info
+            .program_to_source_mapping
+            .iter()
+            .filter(|(_, position)| position.file == file)
+            .map(|(pc, position)| (lookup.get(position.offset), *pc))
+            .filter(|((at_line, _), _)| i64::try_from(*at_line) == Ok(line))
+            .filter_map(|((_, at_column), pc)| Some((i64::try_from(at_column).ok()?, pc)))
+            .collect();
+        // The instruction the column is in, or the first on the line
+        let columns = || on_line.iter().map(|(column, _)| *column);
+        let chosen = column
+            .and_then(|column| columns().filter(|start| *start <= column).max())
+            .or_else(|| columns().min());
+        pcs.extend(
+            on_line
+                .iter()
+                .filter(|(column, _)| Some(*column) == chosen)
+                .map(|(_, pc)| *pc),
+        );
     }
-
-    let column_value: usize = column.try_into().unwrap();
-    offset += column_value - 1;
-
-    if offset >= debug_info.original_input.len() {
-        return None;
-    }
-
-    input_offset_to_program_mapping
-        .range(..=offset)
-        .next_back()
-        .map(|(_, pc)| *pc)
+    pcs.sort_unstable();
+    pcs.dedup();
+    pcs
 }

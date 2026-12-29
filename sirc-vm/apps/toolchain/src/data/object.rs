@@ -1,14 +1,14 @@
+use crate::data::sources::Sources;
 use crate::types::data::{is_string_character, DataToken, DataType, DB_VALUE, DQ_VALUE, DW_VALUE};
 use crate::types::numeric::{Constants, NumericOperand};
 use crate::types::object::{ObjectDefinition, RefType, SymbolDefinition, SymbolRef};
 use crate::types::shared::{NumberType, Token};
-use crate::utils::source::line_column;
 
 use device_cpu::coprocessors::processing_unit::definitions::{
     INSTRUCTION_SIZE_BYTES, INSTRUCTION_SIZE_WORDS,
 };
 use device_cpu::coprocessors::processing_unit::encoding::encode_instruction;
-use sirc_debug_info::ObjectDebugInfo;
+use sirc_debug_info::{ObjectDebugInfo, SourceFile, SourcePosition};
 
 use sha2::{Digest, Sha256};
 
@@ -109,11 +109,20 @@ pub struct AssemblyError {
     pub message: String,
 }
 
-fn bind_labels(symbols: &mut Vec<SymbolDefinition>, pending: &mut Vec<(String, u32)>, offset: u32) {
+fn bind_labels(
+    symbols: &mut Vec<SymbolDefinition>,
+    pending: &mut Vec<(String, u32, u32)>,
+    offset: u32,
+) {
     symbols.extend(
         pending
             .drain(..)
-            .map(|(name, line)| SymbolDefinition { name, offset, line }),
+            .map(|(name, file, line)| SymbolDefinition {
+                name,
+                offset,
+                file,
+                line,
+            }),
     );
 }
 
@@ -131,7 +140,15 @@ pub fn try_build_object(
     original_filename: String,
     original_input: String,
 ) -> Result<ObjectDefinition, AssemblyError> {
-    let original_input_length = original_input.len();
+    try_build_object_from_sources(tokens, &Sources::single(original_filename, original_input))
+}
+
+/// Builds an object from the tokens of [`Sources::combined`]. Error offsets are into that text.
+pub fn try_build_object_from_sources(
+    tokens: Vec<Token>,
+    sources: &Sources,
+) -> Result<ObjectDefinition, AssemblyError> {
+    let original_input_length = sources.combined.len();
     let mut symbols: Vec<SymbolDefinition> = vec![];
     let mut label_positions = HashMap::new();
     let mut symbol_refs: Vec<SymbolRef> = vec![];
@@ -139,15 +156,20 @@ pub fn try_build_object(
     // The next free byte. Addresses the CPU sees are words, so this is twice the word address.
     let mut offset: u32 = 0x0;
     // Labels take the address of whatever comes next, which is only known once it has been aligned.
-    let mut pending_labels: Vec<(String, u32)> = vec![];
-    // How far into the source lines have been counted, and the line number there.
-    let mut counted_lines = (0, 1_u32);
+    let mut pending_labels: Vec<(String, u32, u32)> = vec![];
     // Set while the last word holds one .DB byte, so the next .DB can take the other half.
     let mut half_word = false;
     let mut program = Program::default();
     let mut debug_info = ObjectDebugInfo {
-        original_filename,
-        original_input,
+        sources: sources
+            .files
+            .iter()
+            .map(|source| SourceFile {
+                filename: source.name.clone(),
+                content: source.content.clone(),
+                checksum: hex::encode(Sha256::digest(&source.content)),
+            })
+            .collect(),
         ..Default::default()
     };
 
@@ -182,32 +204,36 @@ pub fn try_build_object(
                 program
                     .write(offset, &encode_instruction(&instruction))
                     .map_err(at_token)?;
-                debug_info
-                    .program_to_input_offset_mapping
-                    .insert(offset / INSTRUCTION_SIZE_WORDS, file_position);
+                let (file, file_offset) = sources.locate(file_position);
+                debug_info.program_to_source_mapping.insert(
+                    offset / INSTRUCTION_SIZE_WORDS,
+                    SourcePosition {
+                        file: u32::try_from(file).unwrap_or(0),
+                        offset: file_offset,
+                    },
+                );
 
                 offset += INSTRUCTION_SIZE_BYTES;
             }
             Token::Label(data) => {
                 let input_offset = file_position;
                 if let Some(previous) = label_positions.insert(data.name.clone(), input_offset) {
-                    let (line, _) = line_column(&debug_info.original_input, previous);
+                    let (filename, line, _) = sources.describe(previous);
                     return Err(AssemblyError {
                         input_offset,
                         message: format!(
-                            "Duplicate label [{}]; first defined in {}:{line}",
-                            data.name, debug_info.original_filename
+                            "Duplicate label [{}]; first defined in {filename}:{line}",
+                            data.name
                         ),
                     });
                 }
-                // Counted on from the last label, as counting from the start each time is quadratic.
-                let (counted_to, line) = &mut counted_lines;
-                let new_lines = debug_info.original_input[*counted_to..input_offset]
-                    .matches('\n')
-                    .count();
-                *counted_to = input_offset;
-                *line += u32::try_from(new_lines).unwrap_or(0);
-                pending_labels.push((data.name, *line));
+                let (file, file_offset) = sources.locate(input_offset);
+                let line = sources.files[file].line(file_offset);
+                pending_labels.push((
+                    data.name,
+                    u32::try_from(file).unwrap_or(0),
+                    u32::try_from(line).unwrap_or(0),
+                ));
                 // A label needs a word address of its own.
                 half_word = false;
             }
@@ -306,11 +332,6 @@ pub fn try_build_object(
             .next_multiple_of(INSTRUCTION_SIZE_BYTES as usize),
         0,
     );
-
-    // Calculate hash as a stable way to refer to sources
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    debug_info.checksum = hex::encode(hasher.finalize());
 
     Ok(ObjectDefinition {
         symbols,

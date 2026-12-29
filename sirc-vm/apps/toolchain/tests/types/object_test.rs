@@ -4,7 +4,7 @@ use nom_supreme::{
     error::ErrorTree,
     final_parser::{final_parser, Location},
 };
-use sirc_debug_info::ObjectDebugInfo;
+use sirc_debug_info::{ObjectDebugInfo, SourceFile, SourcePosition};
 use toolchain::data::object::build_object;
 use toolchain::parsers::shared::parse_tokens;
 use toolchain::types::object::{
@@ -19,11 +19,13 @@ fn test_merge_object_definition_single_definition_untouched() {
             SymbolDefinition {
                 name: "first_first".to_string(),
                 offset: 3,
+                file: 0,
                 line: 0,
             },
             SymbolDefinition {
                 name: "first_second".to_string(),
                 offset: 15,
+                file: 0,
                 line: 0,
             },
         ],
@@ -60,11 +62,13 @@ fn test_merge_object_definitions_counts() {
             SymbolDefinition {
                 name: "first_first".to_string(),
                 offset: 3,
+                file: 0,
                 line: 0,
             },
             SymbolDefinition {
                 name: "first_second".to_string(),
                 offset: 15,
+                file: 0,
                 line: 0,
             },
         ],
@@ -86,10 +90,15 @@ fn test_merge_object_definitions_counts() {
             0xF, 0xF, 0xE, 0xE, 0xD, 0xD, 0xC, 0xC, 0xB, 0xB, 0xA, 0xA, 0x9, 0x9, 0x8, 0x8,
         ],
         debug_info: Some(ObjectDebugInfo {
-            original_filename: "UNIT_TEST_FIRST_DEF".to_string(),
-            original_input: "some original input".to_string(),
-            program_to_input_offset_mapping: BTreeMap::from([(1, 2), (3, 4)]),
-            checksum: "ABCD".to_string(),
+            sources: vec![SourceFile {
+                filename: "UNIT_TEST_FIRST_DEF".to_string(),
+                content: "some original input".to_string(),
+                checksum: "ABCD".to_string(),
+            }],
+            program_to_source_mapping: BTreeMap::from([
+                (1, SourcePosition { file: 0, offset: 2 }),
+                (3, SourcePosition { file: 0, offset: 4 }),
+            ]),
         }),
     };
     let second_def = ObjectDefinition {
@@ -97,11 +106,13 @@ fn test_merge_object_definitions_counts() {
             SymbolDefinition {
                 name: "second_first".to_string(),
                 offset: 3,
+                file: 0,
                 line: 0,
             },
             SymbolDefinition {
                 name: "second_second".to_string(),
                 offset: 15,
+                file: 0,
                 line: 0,
             },
         ],
@@ -123,10 +134,15 @@ fn test_merge_object_definitions_counts() {
             0x0, 0x0, 0x1, 0x1, 0x2, 0x2, 0x3, 0x3, 0x4, 0x4, 0x5, 0x5, 0x6, 0x6, 0x7, 0x7,
         ],
         debug_info: Some(ObjectDebugInfo {
-            original_filename: "UNIT_TEST_SECOND_DEF".to_string(),
-            original_input: "some original input".to_string(),
-            program_to_input_offset_mapping: BTreeMap::from([(6, 7), (8, 9)]),
-            checksum: "ABCD".to_string(),
+            sources: vec![SourceFile {
+                filename: "UNIT_TEST_SECOND_DEF".to_string(),
+                content: "some original input".to_string(),
+                checksum: "ABCD".to_string(),
+            }],
+            program_to_source_mapping: BTreeMap::from([
+                (6, SourcePosition { file: 0, offset: 7 }),
+                (8, SourcePosition { file: 0, offset: 9 }),
+            ]),
         }),
     };
     let (merged, merged_debug_info) = merge_object_definitions(&[first_def, second_def]);
