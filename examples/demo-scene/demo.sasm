@@ -694,14 +694,14 @@ CMPI    r1, #0
 BRAN|!= @demo_update_done
 BRAN    @demo_scene_swarm
 :demo_scene_not_ray
-CMPI    r1, #4
+CMPI    r1, $SCENE_NIGHT
 BRAN|== @demo_update_done       ; The night is all done in vertical blanking
-CMPI    r1, #3
+CMPI    r1, $SCENE_SUNRISE
 BRAN|!= @demo_scene_iso
 BRSR    @sunrise_update
 BRAN    @demo_update_done
 :demo_scene_iso
-CMPI    r1, #0
+CMPI    r1, $SCENE_TOWERS
 BRAN|!= @demo_scene_swarm
 BRSR    @demo_update_tower
 BRAN    @demo_update_done

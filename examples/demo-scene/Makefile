@@ -45,7 +45,8 @@ demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
 # No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops
 # the run if the program never gets there.
 run: demo-scene.bin $(SYSTEM_ROM)
-	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 600
+	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 700 \
+		--dump-segment WORKING_MEMORY:demo-scene.ram
 
 # No window, release build. bench.input goes straight to the ray tracer, where the processor never
 # waits and the video chip has the most to do; a real console draws 60.1 frames a second.
@@ -60,7 +61,10 @@ bench: demo-scene.bin $(SYSTEM_ROM)
 play: demo-scene.bin $(SYSTEM_ROM)
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --enable-video --play-audio
 
+# The last word read is the scene the run ended on, at 0x031B: the second one, so A was seen
 check: run
+	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 1]))' \
+		|| { echo "demo-scene: A did not move on to the second scene"; exit 1; }
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene: faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 # Re-exports the night scene's song: make song SONG=path/to/song.erence
@@ -80,6 +84,6 @@ swell:
 	rm swell.export
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
 
 .PHONY: all run play check bench clean
