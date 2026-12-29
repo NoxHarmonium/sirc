@@ -5,6 +5,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
 .EQU $CITY_WINDOW               #0xC800
@@ -76,20 +77,12 @@ MOVI    al, $SND_MASTER_VOL
 MOVI    r1, $LIB_VOLUME
 STOR    (a), r1
 RETS
-:music_start                    ; (offset, value) pairs: the sequences' starts come last
+:music_start                    ; a list of (offset, value) pairs (SND_APPLY_REGS): the sequences' starts come last
 STOR -(s), lh
 STOR -(s), ll
-LOAD    r3, (a)
-ADDI    al, #1
-MOVI    lh, $AUDIO_SEGMENT
-:music_register
-LOAD    ll, (a)
-ADDI    al, #1
-LOAD    r1, (a)
-ADDI    al, #1
-STOR    (l), r1
-SUBI    r3, #1
-BRAN|!= @music_register
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SND_APPLY_REGS
+LJSR    l
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
