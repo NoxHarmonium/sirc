@@ -309,9 +309,10 @@
 .EQU $TITLE_COLUMN              #0x0323      ; Its first column of the status layer
 .EQU $LETTER                    #0x0324      ; Counts through them
 .EQU $TITLE_STRING              #0x0325
+.EQU $SPEED_AGAIN               #0x4A28      ; All ones to add each sphere's speed twice
 .EQU $SPHERES                   #0x0326      ; Spheres in this scene: 128, or 64 with as many shadows
 .EQU $RAY_EXTRA_FRAMES          #1200
-.EQU $NIGHT_EXTRA_FRAMES        #2100        ; The song is 45 seconds, once through
+.EQU $NIGHT_EXTRA_FRAMES        #750         ; The first half of the 45 second song
 .EQU $SHADOW_DROP               #56          ; How far below the ball's centre the ground is
 .EQU $SHADOW_SPRITE             #0x3800      ; Sprite palette 7, whose colour 15 can be a shadow; layer S1,
                                               ; so it falls on the clouds as well as the ground
@@ -814,7 +815,14 @@ BRSR    @ocean_update
 BRAN    @demo_update_done
 :demo_scene_not_ocean
 CMPI    r1, #5
-BRAN|== @demo_scene_swarm       ; The ray tracer's sprites are the swarm
+BRAN|!= @demo_scene_not_ray
+MOVI    al, $LIB_FRAMES         ; The ray tracer's sprites are the swarm, moved every other frame
+LOAD    r1, (a)                 ; to leave the processor more time for the tracing
+ANDI    r1, #1
+CMPI    r1, #0
+BRAN|!= @demo_update_done
+BRAN    @demo_scene_swarm
+:demo_scene_not_ray
 CMPI    r1, #4
 BRAN|== @demo_update_done       ; The night is all done in vertical blanking
 CMPI    r1, #3
@@ -1803,6 +1811,14 @@ RETS
 :demo_update_swarm
 STOR -(s), lh
 STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT       ; Moved every other frame, the ray tracer's spheres go twice as far
+MOVI    al, $SCENE
+LOAD    r1, (a)
+MOVI    r2, #0
+CMPI    r1, #5
+MOVI|== r2, #0xFFFF
+MOVI    al, $SPEED_AGAIN
+STOR    (a), r2
 ; The centre wanders: across on one sine wave, down on a faster one
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $LIB_FRAMES
@@ -1841,6 +1857,10 @@ LOAD    r1, (r7, a)
 MOVI    al, $SPEED
 LOAD    r2, (r7, a)
 ADDR    r1, r2
+MOVI    al, $SPEED_AGAIN
+LOAD    r3, (a)
+ANDR    r3, r2
+ADDR    r1, r3
 MOVI    al, $ANGLE
 STOR    (r7, a), r1
 SHFT[N] r1, LSR #8
