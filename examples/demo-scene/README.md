@@ -37,7 +37,8 @@ make play SYSTEM_ROM=path/to/rom.bin    # default: ../../roms/system-rom.bin
   registers with it, and `sound.sasm` uses it to silence the chip.
 - `lib_sine` and its table stay in the cartridge. The ROM's `MATH_SIN` takes 16-bit angles and returns 16-bit values,
   and the ocean scene indexes the 8-bit table directly.
-- Frame counting and the line interrupt stay in the cartridge, which puts its two vectors into working memory.
+- Frame counting and the line and sound interrupts stay in the cartridge, which puts its three vectors into working
+  memory.
 - Faults show the ROM's fault screen instead of stopping the simulator.
 - The top of working memory, from `0xF000`, is the ROM's, so the stack starts below it.
 
@@ -53,7 +54,7 @@ DMA copies in vertical blanking.
 | Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | none |
 | Sunrise | 3 (two orthogonal over one isometric) | Isometric **darken and lighten** bits; a line interrupt that scrolls single lines (the water); sprite shadows that darken only the ground; palette fades through 16 stages of dawn; a picture moved by copying tiles | A swell from ERENCE: five saws that slide from a clash into a chord (**portamento**). Gull cries on the **effect channels**, over filtered noise for the sea, its volume following the tide |
 | Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | A song from ERENCE on the chip's sequencers, over steady filtered noise for the rain |
-| Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag (its sprites move every other frame); the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
+| Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag (its sprites move every other frame); the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag. Voice 4 takes turns at three short sequences, each started by the **sequence-end interrupt** (`IRQ3`) after the last |
 | Ocean | 1 | **16 by 16 background tiles**; a map **two screens tall**; **8 by 8 sprites**; sprites **flipped both ways**; a line interrupt every eight lines for a depth gradient | none |
 | Quake | 2 | A second isometric layer **offset to raise ground**, its offset changing while the screen scrolls; cliff and crack tiles rewritten by DMA; tree sprites **behind the raised layer and in front of it**; **up to 128 sprites**, among them birds that scatter after the quake; video memory borrowed from another scene and reloaded | A rumble: the rain's noise, two octaves down |
 | Board | 1 | A picture of the console's board **waving like a flag, rotating and zooming**, drawn by the processor at 128 by 112 dots and about six pictures a second; every line shown twice by a line interrupt; three 65,536-word textures on the end of the cartridge (which needs `python3` to build); video memory borrowed and put back | none |
@@ -66,7 +67,6 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 ## Not covered yet
 
 - Music outside the sunrise and the night. The sea and the rain use one voice (voice 5), which a song must leave free.
-- The sequencer interrupt.
 - Software exceptions, protected mode, and the processor's faults (the program only stops on one).
 - The filter's high-pass and band-pass outputs, and modulating pitch or volume.
 - How fast the scenes run and how they look on a PAL console.

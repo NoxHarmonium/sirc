@@ -42,12 +42,12 @@ $(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py $(wildcard pcb-*.png)
 demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file demo.sasm --output-file $@
 
-# No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops
-# the run if the program never gets there. REGION is the console's: ntsc or pal.
+# No window. start.input presses A five times, to reach the ray tracer, and later holds Start to leave;
+# --frames stops the run if the program never gets there. REGION is the console's: ntsc or pal.
 REGION ?= ntsc
 
 run: demo-scene.bin $(SYSTEM_ROM)
-	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 700 \
+	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 900 \
 		--region $(REGION) \
 		--dump-segment WORKING_MEMORY:demo-scene.ram
 
@@ -64,14 +64,17 @@ bench: demo-scene.bin $(SYSTEM_ROM)
 play: demo-scene.bin $(SYSTEM_ROM)
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --enable-video --play-audio
 
-# The last word read is the scene the run ended on, at 0x031B: the second one, so A was seen
+# The words read are the scene the run ended on, at 0x031B: the ray tracer, so A was seen; and at
+# 0x48C1 the sequences that ended in it, each taken by the IRQ3 handler: three, so all had a turn
 check:
 	$(MAKE) check-region REGION=ntsc
 	$(MAKE) check-region REGION=pal
 
 check-region: run
-	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 1]))' \
-		|| { echo "demo-scene ($(REGION)): A did not move on to the second scene"; exit 1; }
+	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 5]))' \
+		|| { echo "demo-scene ($(REGION)): A did not reach the ray tracer"; exit 1; }
+	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(int.from_bytes(ram[0x9182:0x9184], "big") < 3)' \
+		|| { echo "demo-scene ($(REGION)): the sequencer interrupt did not take the three sequences in turn"; exit 1; }
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene ($(REGION)): faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 # Re-exports the night scene's song: make song SONG=path/to/song.erence

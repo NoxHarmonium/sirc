@@ -197,13 +197,16 @@
 .ORG 0x0000
 .DQ #0x00200210                 ; Reset: the system ROM's start-up routine (jump table entry 0)
 
-; The ROM leaves its own vector table in working memory. main replaces these two vectors; faults stay
+; The ROM leaves its own vector table in working memory. main replaces these three vectors; faults stay
 ; the ROM's, so they show its fault screen.
 .ORG 0x0020
 .DQ @lib_nmi_handler            ; Level 5: vertical sync
 
 .ORG 0x0040
 .DQ @demo_line_irq              ; Level 4: SIRCADA line compare
+
+.ORG 0x0060
+.DQ @stress_sequence_irq        ; Level 3: SIRCAS sequence end
 
 ;;;;;;; Cartridge header (SIRCLE system manual, "The Cartridge Header")
 
@@ -225,7 +228,7 @@
 MOVI    sh, $WRAM_SEGMENT
 MOVI    sl, $STACK_TOP
 
-; The two vectors, from the cartridge into working memory
+; The three vectors, from the cartridge into working memory
 MOVI    ah, $CARTRIDGE_SEGMENT
 MOVI    lh, $WRAM_SEGMENT
 MOVI    al, #0x0020
@@ -236,6 +239,12 @@ LOAD    r1, (#1, a)
 STOR    (#1, l), r1
 MOVI    al, #0x0040
 MOVI    ll, #0x0040
+LOAD    r1, (a)
+STOR    (l), r1
+LOAD    r1, (#1, a)
+STOR    (#1, l), r1
+MOVI    al, #0x0060
+MOVI    ll, #0x0060
 LOAD    r1, (a)
 STOR    (l), r1
 LOAD    r1, (#1, a)

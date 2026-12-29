@@ -7,6 +7,8 @@
 ;     The effect channels cannot be filtered, so theirs is a sine too low to hear
 ;   - a second lamp shows the chip's overrun flag. Holding B shortens the tick to 7 samples,
 ;     which is too short
+;   - voice 4, which is not filtered, takes turns at three short sequences. Each holds a note and
+;     ends after a quarter of a second, and the interrupt that follows starts the next
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
@@ -17,6 +19,14 @@
 .EQU $TICK_TOO_SHORT            #7
 
 .EQU $PERIOD                    #0x48C0      ; The tick now set
+.EQU $SEQ_ENDS                  #0x48C1      ; Sequences ended since the scene began (make check reads it)
+.EQU $SEQ_NEXT                  #0x48C2      ; Where the sequence to start when this one ends is
+.EQU $TURN_SEQUENCES            #0x8380      ; The three, of 34 words each
+.EQU $TURN_SECOND               #0x83A2
+.EQU $TURN_END                  #0x83E6
+.EQU $TURN_WORDS                #34
+.EQU $TURN_VOICE                #0x0050      ; Voice 4's registers, and its flag in SEQ_DONE
+.EQU $TURN_FLAG                 #0x0010
 .EQU $SOUND_LAMP_TILE           #0xABE0      ; Tile 190 of the font's set
 .EQU $SOUND_LAMP_CELL           #0xF03C      ; Row 1, column 28
 
@@ -43,6 +53,12 @@ MOVI    r3, #0x8200                 ; 64 words a voice
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, #384
 BRSR    @lib_memcpy
+MOVI    r1, @stress_turns
+MOVI    r2, @stress_turns.u
+MOVI    r3, $TURN_SEQUENCES
+MOVI    r4, $AUDIO_SEGMENT
+MOVI    r5, #102
+BRSR    @lib_memcpy
 MOVI    r1, #0x8888
 MOVI    r3, $SOUND_LAMP_TILE
 MOVI    r4, $VIDEO_SEGMENT
@@ -62,8 +78,10 @@ STOR    (a), r1
 MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    ah, $AUDIO_SEGMENT
-MOVI    al, $SND_SEQ_PERIOD
+MOVI    al, $SND_SEQ_INT_EN
 MOVI    r2, #0
+STOR    (a), r2
+MOVI    al, $SND_SEQ_PERIOD
 STOR    (a), r2
 CMPI    r1, $SCENE_RAY
 BRAN|!= @stress_stop
@@ -96,6 +114,22 @@ MOVI    r2, #0xC000                 ; To the filter's pan
 STOR    (#2, a), r2
 STOR    (#7, a), r3
 STOR    (#0, a), r2                 ; Sequenced, a modulator
+MOVI    al, $TURN_VOICE
+MOVI    r2, #0x8000                 ; Sequenced, and not filtered: it is to be heard
+STOR    (#0, a), r2
+MOVI    r2, $TURN_SEQUENCES
+STOR    (#7, a), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SEQ_ENDS
+MOVI    r2, #0
+STOR    (a), r2
+MOVI    al, $SEQ_NEXT
+MOVI    r2, $TURN_SECOND
+STOR    (a), r2
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SND_SEQ_INT_EN
+MOVI    r2, $TURN_FLAG
+STOR    (a), r2
 MOVI    al, $SND_STATUSCLR
 MOVI    r2, #0x0020
 STOR    (a), r2
@@ -109,6 +143,34 @@ LJSR    l
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
+
+;;;;;;; IRQ3: voice 4's sequence has ended. Start the next
+
+:stress_sequence_irq
+STOR -(s), ah
+STOR -(s), al
+STOR -(s), r1
+STOR -(s), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SEQ_ENDS
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+MOVI    al, $SEQ_NEXT
+LOAD    r1, (a)
+MOVR    r2, r1
+ADDI    r2, $TURN_WORDS
+CMPI    r2, $TURN_END
+MOVI|== r2, $TURN_SEQUENCES
+STOR    (a), r2
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $TURN_VOICE
+STOR    (#7, a), r1                 ; Writing SEQ_PC also clears the voice's SEQ_DONE flag, so IRQ3 is released
+LOAD r2, (s)+
+LOAD r1, (s)+
+LOAD al, (s)+
+LOAD ah, (s)+
+RETE
 
 ;;;;;;; Each frame of the scene, in vertical blanking. Uses r1, r2 and a.
 
@@ -216,6 +278,58 @@ RETS
 .DQ #0x00000080
 .DQ #0x8008BE18
 .DQ #0x80000000
+:stress_turns                   ; INST, NOTE, 30 FINEs, END 255 and a GOTO back to the FINEs
+.DQ #0x60020030
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0xC0FFBFE0
+.DQ #0x60020034
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0xC0FFBFE0
+.DQ #0x60020037
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0x80008000
+.DQ #0xC0FFBFE0
 :stress_sequences
 .DQ #0x60000018
 .DQ #0x6001001B
