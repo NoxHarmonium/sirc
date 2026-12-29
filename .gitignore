@@ -26,3 +26,6 @@ examples/demo-scene/demo-scene.ram
 !.claude/agents/
 !.claude/skills/
 .codex
+
+# Pictures and input made by the crash-menu check
+examples/crash-menu/out/
