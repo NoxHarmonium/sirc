@@ -9,7 +9,7 @@ routines, most of which call the system ROM.
 | Command | What it does |
 | --- | --- |
 | `make play` | Runs in a window with sound |
-| `make check` | A short run with no window; fails if the program faults |
+| `make check` | A short run with no window as an NTSC console, then as a PAL one; fails if either faults |
 | `make song SONG=path.erence` | Puts an edited ERENCE song into the night scene |
 | `make swell` | Puts an edit of `swell.erence` into the sunrise scene |
 | `make bench` | Times the simulator on the ray tracer, in frames a second (a console draws 60.1) |
@@ -69,7 +69,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 - The sequencer interrupt.
 - Software exceptions, protected mode, and the processor's faults (the program only stops on one).
 - The filter's high-pass and band-pass outputs, and modulating pitch or volume.
-- PAL.
+- How fast the scenes run and how they look on a PAL console.
 - The serial ports and a second controller.
 
 ## Files
