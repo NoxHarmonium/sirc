@@ -1,0 +1,98 @@
+; The song of the night scene: copies city.sasm's image into audio memory once, then starts it
+; each time the scene does. It plays once through, on the chip's own sequencers, with the rain on
+; voice 5 under it.
+
+.EQU $AUDIO_SEGMENT             #0x0080
+.EQU $WRAM_SEGMENT              #0x0000
+.EQU $SND_INSTR_BASE            #0x0006
+.EQU $SND_MASTER_VOL            #0x0007
+.EQU $SONG_WINDOW               #0xC800      ; music.py's BASE, seen through the window
+.EQU $LIB_INSTRUMENTS           #0x8000      ; What lib_sound_init set
+.EQU $LIB_VOLUME                #200
+.EQU $SCENE                     #0x031B
+.EQU $SCENE_END                 #0x031C
+.EQU $LIB_FRAMES                #0x0200
+.EQU $NIGHT                     #4
+
+;;;;;;; Set-up, while the screen is blank
+
+:music_init
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r2, @city_image.u
+MOVI    r1, @city_image.l
+MOVI    ah, @city_image.u
+MOVR    al, r1
+LOAD    r5, (a)                 ; The image's length in words, then the words
+ADDI    r1, #1
+MOVI    r3, $SONG_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; When the scene changes, after stress_scene has stopped every voice
+
+:music_scene
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, $NIGHT
+BRAN|== @music_start
+MOVI    ah, $AUDIO_SEGMENT      ; The other scenes' sounds
+MOVI    al, $SND_INSTR_BASE
+MOVI    r1, $LIB_INSTRUMENTS
+STOR    (a), r1
+MOVI    al, $SND_MASTER_VOL
+MOVI    r1, $LIB_VOLUME
+STOR    (a), r1
+RETS
+:music_start                    ; (offset, value) pairs: the sequences' starts come last
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, @city_regs.u
+MOVI    al, @city_regs.l
+LOAD    r3, (a)
+ADDI    al, #1
+MOVI    lh, $AUDIO_SEGMENT
+:music_register
+LOAD    ll, (a)
+ADDI    al, #1
+LOAD    r1, (a)
+ADDI    al, #1
+STOR    (l), r1
+SUBI    r3, #1
+BRAN|!= @music_register
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; Each frame of the night, in demo_update: the song fades with the picture
+
+:music_frame
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, $NIGHT
+BRAN|!= @music_frame_done
+MOVI    al, $SCENE_END
+LOAD    r1, (a)
+MOVI    al, $LIB_FRAMES
+LOAD    r2, (a)
+SUBR    r1, r2                  ; Frames left
+SHFT[N] r1, LSL #3
+MOVI    al, $SCENE_END
+LOAD    r2, (a)
+MOVI    al, $LIB_FRAMES
+LOAD    r3, (a)
+SUBR    r2, r3
+CMPI    r2, #28
+BRAN|CS @music_fading           ; Under 28 left: 8 a frame
+MOVI    r1, #224
+:music_fading
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SND_MASTER_VOL
+STOR    (a), r1
+:music_frame_done
+RETS

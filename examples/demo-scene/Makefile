@@ -10,7 +10,7 @@
 # README.md says what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o
+EXTRA_OBJECTS=lib.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o
 include ../common/sircle.mk
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
@@ -42,7 +42,17 @@ play: demo-scene.bin rom.bin
 check: run
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene: faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
+# Re-exports the night scene's song: make song SONG=path/to/song.erence
+# It is exported from a copy here, so its sample paths resolve from this folder, and the cymbal it was
+# written with is swapped for ride.py's, which is ours to publish.
+song:
+	python3 -B ride.py
+	sed 's|path=.*sfx_aaaaa\.wav$$|path=ride.wav|' "$(SONG)" > city.copy.erence
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export city.export city.copy.erence
+	python3 -B music.py city.export > city.sasm
+	rm city.export city.copy.erence ride.wav
+
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
 .PHONY: all run play check bench clean
