@@ -10,7 +10,7 @@
 # README.md says what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o
+EXTRA_OBJECTS=lib.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o
 include ../common/sircle.mk
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
@@ -49,10 +49,16 @@ song:
 	python3 -B ride.py
 	sed 's|path=.*sfx_aaaaa\.wav$$|path=ride.wav|' "$(SONG)" > city.copy.erence
 	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export city.export city.copy.erence
-	python3 -B music.py city.export > city.sasm
+	python3 -B music.py city city.export > city.sasm
 	rm city.export city.copy.erence ride.wav
 
+# Re-exports the sunrise scene's song after an edit to swell.erence
+swell:
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export swell.export swell.erence
+	python3 -B music.py swell swell.export > swell.sasm
+	rm swell.export
+
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
 .PHONY: all run play check bench clean

@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Turns an ERENCE export into city.sasm, the night scene's song.
+"""Turns an ERENCE export into a scene's song: city.sasm for the night, swell.sasm for the sunrise.
 
-usage: music.py EXPORT.sasm > city.sasm
+usage: music.py city|swell EXPORT.sasm > city.sasm
 
 The export expects to own audio memory from its start, where the demo already keeps its other
-sounds. This moves it to BASE, and widens its instrument table to eight records so that the rain
-can be one of them.
+sounds. This moves it, and widens its instrument table to sixteen records: the sea and the rain,
+and the song's own instruments in slots that no other scene uses. A voice reads a record only when
+its instrument number changes, so two tables must not give one number two sounds.
 """
 
 import re
 import sys
 
-BASE = 0x4800  # Word of audio memory: just past the sea and rain noise
+# Word of audio memory, first instrument slot, instruments at most, words at most
+SONGS = {"city": (0x4800, 8, 8, 0x1000), "swell": (0x5800, 6, 2, 0x0800)}
 WINDOW = 0x8000
-RECORDS = 8
-RAIN_SLOT = 5  # ambient.sasm's $RAIN, and its record there
+RECORDS = 16
+SURF_SLOT = 4  # ambient.sasm's $SURF and $RAIN, and their records there
+SURF = [0x1000, 0x4000, 0x0000, 0x0080, 0x8000, 0xFF18, 0x8000, 0x0000]
+RAIN_SLOT = 5
 RAIN = [0x5000, 0x4000, 0x0000, 0x0080, 0x8000, 0xFF18, 0x8000, 0x0000]
 INSTR_BASE = 0x0006
 SEQ_PC = range(0x0017, 0x0077, 0x0010)
+INST, GOTO, END = 3, 5, 6  # Sequence opcodes, the top three bits
 
 
 def table(source, label):
@@ -37,35 +42,48 @@ def packed(label, count, words):
 
 
 def main():
-    source = open(sys.argv[1]).read()
+    name = sys.argv[1]
+    base, slot, most, limit = SONGS[name]
+    source = open(sys.argv[2]).read()
     size, image = table(source, "erence_image")
     image = image[:size]
     # The first pitch table follows the instrument table
     instruments = image[3] // 16
-    if instruments > RAIN_SLOT:
-        sys.exit(f"music.py: the song may use {RAIN_SLOT} instruments at most")
+    if instruments > most:
+        sys.exit(f"music.py: the {name} song may use {most} instruments at most")
     pad = (RECORDS - instruments) * 8
-    moved = (BASE + pad) * 2
-    records = image[: instruments * 8]
+    moved = (base + pad) * 2
+    own = image[: instruments * 8]
     for i in range(instruments):
-        records[i * 8] += moved  # Sample
-        records[i * 8 + 3] += moved  # Pitch table
-    records += [0] * pad
+        own[i * 8] += moved  # Sample
+        own[i * 8 + 3] += moved  # Pitch table
+    records = [0] * (RECORDS * 8)
+    records[SURF_SLOT * 8 : SURF_SLOT * 8 + 8] = SURF
     records[RAIN_SLOT * 8 : RAIN_SLOT * 8 + 8] = RAIN
-    image = records + image[instruments * 8 :]
+    records[slot * 8 : (slot + instruments) * 8] = own
 
     count, pairs = table(source, "erence_regs")
     regs = []
     for offset, value in zip(pairs[: count * 2 : 2], pairs[1 : count * 2 : 2]):
         if offset == INSTR_BASE:
-            value = WINDOW + BASE
+            value = WINDOW + base
         elif offset in SEQ_PC:
-            value += BASE + pad
+            # The sequence's INST instructions take the new slot numbers
+            word = value - WINDOW
+            while image[word] >> 13 not in (GOTO, END):
+                if image[word] >> 13 == INST:
+                    image[word] += slot
+                word += 1
+            value += base + pad
         regs += [offset, value]
 
-    print("; The night scene's song. Made by music.py from an ERENCE export: don't edit it\n")
-    print(packed("city_image", len(image), image))
-    print(packed("city_regs", count, regs), end="")
+    image = records + image[instruments * 8 :]
+    if len(image) > limit:
+        sys.exit(f"music.py: the {name} song is {len(image)} words, over its {limit}")
+
+    print(f"; The {name} song. Made by music.py from an ERENCE export: don't edit it\n")
+    print(packed(f"{name}_image", len(image), image))
+    print(packed(f"{name}_regs", count, regs), end="")
 
 
 main()
