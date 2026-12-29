@@ -35,7 +35,7 @@ DMA copies in vertical blanking.
 | Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | A song from ERENCE on the chip's sequencers, over steady filtered noise for the rain |
 | Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag; the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
 | Ocean | 1 | **16 by 16 background tiles**; a map **two screens tall**; **8 by 8 sprites**; sprites **flipped both ways**; a line interrupt every eight lines for a depth gradient | none |
-| Quake | 2 | A second isometric layer **offset to raise ground**, its offset changing while the screen scrolls; cliff and crack tiles rewritten by DMA; video memory borrowed from another scene and reloaded | A rumble: the rain's noise, two octaves down |
+| Quake | 2 | A second isometric layer **offset to raise ground**, its offset changing while the screen scrolls; cliff and crack tiles rewritten by DMA; tree sprites **behind the raised layer and in front of it**; **all 128 sprites**, 40 of them birds; video memory borrowed from another scene and reloaded | A rumble: the rain's noise, two octaves down |
 
 In the ray tracer the two squares in the top right are warnings: the right one lights when a line has had too many
 sprites, the left one when the sound chip has missed a tick. The two numbers in the top left are screen lines read from

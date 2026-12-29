@@ -5,7 +5,9 @@ The scene has two isometric layers. The back one is the whole terrain, flat. The
 only the blocks that are going to rise: at height 0 they lie exactly on the ground and can't be
 seen. As quake.sasm scrolls the front layer up, the gap under each block is filled by cliff tiles,
 of which there is one set for each height. Cracks open in the back layer the same way, by
-rewriting the tiles under them.
+rewriting the tiles under them. Trees are sprites: one that stands behind a block goes on sprite
+layer 2, between the two backgrounds, so that the block hides it as it rises. Birds, which take
+flight faster when the ground moves, fill the rest of the sprite table.
 
 usage: quake.py > quake_art.sasm
 """
@@ -202,6 +204,139 @@ def staircase(tile):
     return words
 
 
+# Sprite colours 1 to 6: leaves dark to light, trunk light and dark, and the shade under a tree
+TREE_COLOURS = [(0, 0, 0), (20, 44, 26), (36, 72, 36), (62, 100, 46), (104, 76, 50), (70, 50, 34), (30, 48, 28),
+    (232, 232, 224), (150, 156, 168)]  # 7 and 8: a bird's wings and body
+BIRDS = 40
+PINE, OAK, BUSH = 0, 1, 2
+RISE = 2 * (HEIGHTS - 1)  # How far the blocks end up above the ground, in pixels
+
+
+def tree(kind):
+    """A 16 by 16 sprite, standing on its bottom row."""
+    pixels = [[0] * 16 for _ in range(16)]
+    rnd = random.Random(f"tree{kind}")
+
+    def leaf(x, y, left, width):
+        side = (x - left) / max(1, width - 1)
+        shade = 3 if side < 0.3 else 2 if side < 0.7 else 1
+        if rnd.random() < 0.2:
+            shade = max(1, min(3, shade + rnd.choice((-1, 1))))
+        pixels[y][x] = shade
+
+    for x in range(3, 14):  # Shade on the ground
+        pixels[15][x] = 6
+    for x in range(5, 12):
+        pixels[14][x] = 6
+    if kind == PINE:
+        widths = (2, 2, 4, 4, 6, 4, 6, 8, 8, 6, 10, 12, 12)
+    elif kind == OAK:
+        widths = (0, 4, 8, 10, 12, 12, 14, 12, 12, 10, 6)
+    else:
+        widths = (0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 10, 10, 10, 8)
+    for y, width in enumerate(widths):
+        left = 8 - width // 2
+        for x in range(left, left + width):
+            leaf(x, y, left, width)
+    if kind != BUSH:
+        for y in range(len(widths), 15):
+            pixels[y][7], pixels[y][8] = 4, 5
+    return pixels
+
+
+def bird(up):
+    """A bird seen from above and behind, wings up or down."""
+    pixels = [[0] * 16 for _ in range(16)]
+    wing = (6, 5, 6, 7, 8) if up else (10, 10, 9, 8, 8)
+    for i, y in enumerate(wing):
+        for x in (2 + i, 13 - i):
+            pixels[y][x] = 7
+            pixels[y + 1][x] = 8 if i > 2 else 7
+    for y in (8, 9):
+        pixels[y][7] = pixels[y][8] = 8
+    return pixels
+
+
+def quadrants(pixels):
+    """A 16 by 16 sprite tile: four 8 by 8 quarters, two words a row."""
+    words = []
+    for top, left in ((0, 0), (0, 8), (8, 0), (8, 8)):
+        for y in range(top, top + 8):
+            for x in (left, left + 4):
+                words.append(sum(pixels[y][x + i] << (12 - 4 * i) for i in range(4)))
+    return words
+
+
+def cell_of(x, y):
+    """The map cell shown at a plane pixel, not wrapped: cu + cv grows towards the viewer."""
+    return (y + x // 2) // SIZE, (y - (x + 1) // 2) // SIZE
+
+
+def trees(kinds, raised, split, art):
+    """Where each tree stands on the plane, and how it is layered.
+
+    Returns (left, top, behind, on a block, kind), nearest first. The plane repeats, so a cell's
+    tree is listed once for each place the scene's camera can see it.
+    """
+    rnd = random.Random(3)
+    # The chance of each of the two places for a tree in a cell
+    chance = {"forest": 0.55, "grass": 0.14, "meadow": 0.08, "dry": 0.08, "earth": 0.05}
+    chosen = {}
+    for c, kind in sorted(kinds.items()):
+        for dx, dy in ((-6, -1), (7, 2)):
+            if c not in split and rnd.random() < chance.get(kind, 0):
+                tree_kind = BUSH if kind in ("dry", "meadow", "earth") else rnd.choice((PINE, PINE, OAK))
+                chosen.setdefault(c, []).append((dx, dy, tree_kind))
+
+    def up(c):
+        return (c[0] % CELLS, c[1] % CELLS) in raised
+
+    def block_at(x, y):
+        """The raised cell whose top or cliff covers this plane pixel of the front layer."""
+        for k in range(RISE + 1):
+            c = cell_of(x, y - k)
+            if up(c):
+                return c
+        return None
+
+    found = []
+
+    def place(cu, cv, left, top, kind):
+        if up((cu, cv)):
+            found.append((left, top, False, True, kind))
+            return
+        nearer = farther = 0
+        for y in range(16):
+            for x in range(16):
+                if art[kind][y][x] in (0, 6):
+                    continue
+                block = block_at(left + x, top + y + RISE)
+                if block:
+                    nearer += sum(block) > cu + cv
+                    farther += sum(block) < cu + cv
+        if nearer <= 2:
+            found.append((left, top, False, False, kind))
+        elif farther <= 2:
+            found.append((left, top, True, False, kind))
+        # A tree between two blocks fits neither layer, so it is left out
+
+    for cu in range(-CELLS, 2 * CELLS):
+        for cv in range(-CELLS, 2 * CELLS):
+            for dx, dy, kind in chosen.get((cu % CELLS, cv % CELLS), ()):
+                left, top = 16 * (cu - cv) - 8 + dx, 8 * (cu + cv) - 7 + dy
+                if 45 <= left <= 630 and 0 <= top <= 420:  # Else the camera never gets there
+                    place(cu, cv, left, top, kind)
+
+    # Layer 1 is always in front of layer 2: drop a hidden tree that would be behind a farther one
+    front = [t for t in found if not t[2]]
+    found = [
+        t
+        for t in found
+        if not t[2] or not any(abs(t[0] - f[0]) < 12 and 0 < t[1] - f[1] < 12 for f in front)
+    ]
+    return sorted(found, key=lambda t: -t[1])
+
+
 def data(label, words):
     words = words + [0] * (len(words) % 2)
     lines = [f".DQ #0x{a:04X}{b:04X}" for a, b in zip(words[::2], words[1::2])]
@@ -262,6 +397,34 @@ def main():
         "quake_cliffs",
         [w for h in range(HEIGHTS) for p in range(1, 8) for w in staircase(cliff_tile(p, 2 * h))],
     )
+    art = [tree(k) for k in (PINE, OAK, BUSH)] + [bird(True), bird(False)]
+    placed = trees(kinds, raised, split, art)
+    colours = TREE_COLOURS + [(0, 0, 0)] * (16 - len(TREE_COLOURS))
+    data("quake_tree_palette", [(r >> 3) << 10 | (g >> 3) << 5 | b >> 3 for r, g, b in colours])
+    data("quake_tree_tiles", [w for t in art for w in quadrants(t)])
+    # A count, then x, y, what (1: behind a block, 2: on one) and the tile
+    words = [len(placed), 0, 0, 0]
+    for left, top, behind, on, kind in placed:
+        words += [left & 0xFFFF, top & 0xFFFF, behind | on << 1, kind]
+    data("quake_trees", words)
+    # Each bird: where it starts, how far it flies in four frames, its height and its phase
+    rnd = random.Random(8)
+    words = []
+    for i in range(BIRDS):
+        flock = i % 4
+        words += [
+            (flock * 137 + rnd.randrange(90)) % 512,
+            rnd.randrange(3, 7),
+            28 + flock * 44 + rnd.randrange(36),
+            rnd.randrange(256),
+        ]
+    data("quake_birds", words)
+    # The most trees the scene's camera ever sees, for the report
+    most = 0
+    for t in range(0, 640, 8):
+        x, y = 64 + t // 2, 32 + t // 4
+        most = max(most, sum(-16 < p[0] - x < 256 and -16 < p[1] - y < 224 for p in placed))
+    print(f"; At most {most} of the {len(placed)} trees are on screen at once")
     data(
         "quake_cracks",
         [w for s in range(HEIGHTS) for axis in (0, 1) for w in staircase(crack_tile(axis, s, plain))],
