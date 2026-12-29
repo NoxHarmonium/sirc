@@ -1,0 +1,450 @@
+; A menu of ways to crash, started through the system ROM (SIRCLE system manual, "Faults and
+; Debugging"). Up and down pick a fault, A causes it.
+;
+; In a release build the ROM shows its error screen with the fault's vector number and halts. In a
+; development build the fault goes to the serial monitor, and there are two ways back:
+;
+;   - skip the faulting instruction, so that the routine returns to the menu as if nothing happened
+;   - restart at `recover`, at word 0x0250, which works for every fault
+;
+; README.md gives the line to type for each.
+
+.INC "../common/memory.sinc"
+
+;;;;;;; Segments
+
+.EQU $ROM_SEGMENT               #0x0020
+.EQU $CARTRIDGE_SEGMENT         #0x0040
+.EQU $VIDEO_SEGMENT             #0x0060
+.EQU $UNMAPPED_SEGMENT          #0x00C0      ; Region 6: no device answers, so SIRCULAR raises BERR
+
+;;;;;;; The system ROM's jump table: entry n is at 0x0210 + 2n
+
+.EQU $SYS_DEBUG_ON              #0x0218
+.EQU $VID_INIT                  #0x022A
+.EQU $VID_WAIT_VBLANK           #0x022C
+.EQU $TXT_INIT                  #0x0232
+.EQU $TXT_AT                    #0x0234
+.EQU $TXT_PUTS                  #0x0238
+.EQU $PAD_READ                  #0x0254
+.EQU $PAD_PRESSED               #0x0258
+.EQU $SER_PUTC                  #0x0260
+.EQU $SER_PUTS                  #0x0266
+
+;;;;;;; SIRCADA
+
+.EQU $PPU_CONFIG                #0x0000
+.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
+.EQU $PPU_BG1_TILE_ADDR         #0x0006
+.EQU $PALETTE_BACKDROP          #0x6000
+.EQU $FONT_TILES                #0x8000      ; In video memory
+.EQU $TEXT_MAP                  #0xE000
+.EQU $CONFIG_TEXT_ONLY          #0x3F78      ; Background 1 at full brightness, the rest hidden
+.EQU $CONFIG_BLANK              #0x8000
+
+.EQU $PAD_UP                    #0x0800
+.EQU $PAD_DOWN                  #0x0400
+.EQU $PAD_A                     #0x0080
+
+.EQU $SR_SERIAL_IRQ             #0x0400      ; E2, which the ROM sets in development operation
+.EQU $SR_PROTECTED              #0x0100
+.EQU $SR_TRAP_ON_OVERFLOW       #0x4000
+
+;;;;;;; Variables (working memory, below the ROM's block at 0xF000)
+
+.EQU $SELECTED                  #0x0300      ; 0 to 4
+.EQU $DEBUG                     #0x0301      ; What SYS_DEBUG_ON said
+.EQU $RESULT                    #0x0302      ; One of the RESULT_ values
+
+.EQU $RESULT_NONE               #0
+.EQU $RESULT_SKIPPED            #1
+.EQU $RESULT_RECOVERED          #2
+
+.EQU $FAULTS                    #5
+.EQU $STACK_TOP                 #0xF000
+.EQU $FIRST_ROW                 #6           ; The screen row of the first fault
+.EQU $CURSOR_COLUMN             #4
+
+;;;;;;; Vector table
+
+.ORG 0x0000
+.DQ #0x00200210                 ; Reset: the system ROM's start-up routine (jump table entry 0)
+
+;;;;;;; Cartridge header (SIRCLE system manual, "The Cartridge Header")
+
+.ORG 0x0200
+.DB "SIRC"
+.DQ #0x00010000                 ; Header version 1, no flags: header.py --debug sets DEBUG
+.DQ @main                       ; Entry
+.DQ #0                          ; Check length and
+.DQ #0                          ; CRC-32: header.py fills both in
+.DQ #0x01000000                 ; Game version 1.00, either video standard
+; The title, 32 characters
+.DB "CRASH MENU                      "
+
+;;;;;;; Entry points, at addresses that stay put
+
+.ORG 0x0240
+:main
+BRAN    @start
+
+; Where to send the program from the monitor. Word 0x0250 of the cartridge.
+.ORG 0x0250
+:recover
+MOVI    sh, #0
+MOVI    sl, $STACK_TOP
+BRSR    @video_init
+BRSR    @enable_serial_irq
+MOVI    ah, #0
+MOVI    al, $RESULT
+MOVI    r1, $RESULT_RECOVERED
+STOR    (a), r1
+BRSR    @report
+BRAN    @menu
+
+;;;;;;; Start
+
+:start
+MOVI    sh, #0
+MOVI    sl, $STACK_TOP
+MOVI    ah, #0
+MOVI    r1, #0
+MOVI    al, $SELECTED
+STOR    (a), r1
+MOVI    al, $RESULT
+STOR    (a), r1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $SYS_DEBUG_ON
+LJSR    l
+MOVI    ah, #0
+MOVI    al, $DEBUG
+STOR    (a), r1
+BRSR    @video_init
+
+:menu
+BRSR    @draw
+:menu_frame
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $VID_WAIT_VBLANK
+LJSR    l
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $PAD_READ
+LJSR    l
+MOVI    r1, #0                  ; Port 1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $PAD_PRESSED
+LJSR    l
+MOVI    ah, #0
+MOVI    al, $SELECTED
+LOAD    r2, (a)
+TSAI    r1, $PAD_A
+BRAN|!= @crash
+TSAI    r1, $PAD_DOWN
+BRAN|!= @menu_down
+TSAI    r1, $PAD_UP
+BRAN|!= @menu_up
+BRAN    @menu_frame
+:menu_down
+ADDI    r2, #1
+CMPI    r2, $FAULTS
+MOVI|== r2, #0
+STOR    (a), r2
+BRAN    @menu
+:menu_up
+CMPI    r2, #0
+MOVI|== r2, $FAULTS
+SUBI    r2, #1
+STOR    (a), r2
+BRAN    @menu
+
+; Causes the fault r2. A routine only returns if the faulting instruction was skipped.
+:crash
+CMPI    r2, #0
+BRAN|== @crash_bus
+CMPI    r2, #1
+BRAN|== @crash_alignment
+CMPI    r2, #2
+BRAN|== @crash_overflow
+CMPI    r2, #3
+BRAN|== @crash_opcode
+BRSR    @fault_privilege
+BRAN    @skipped
+:crash_bus
+BRSR    @fault_bus
+BRAN    @skipped
+:crash_alignment
+BRSR    @fault_alignment
+BRAN    @skipped
+:crash_overflow
+BRSR    @fault_overflow
+BRAN    @skipped
+:crash_opcode
+BRSR    @fault_opcode
+:skipped
+MOVI    ah, #0
+MOVI    al, $RESULT
+MOVI    r1, $RESULT_SKIPPED
+STOR    (a), r1
+BRSR    @report
+BRAN    @menu
+
+;;;;;;; The faults
+
+; Vector 1: a read from a region with no device
+:fault_bus
+MOVI    ah, $UNMAPPED_SEGMENT
+MOVI    al, #0
+LOAD    r1, (a)
+RETS
+
+; Vector 2: a jump to an odd address, the word after `alignment_back`
+:fault_alignment
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVI    al, @alignment_back
+ORRI    al, #1
+LJMP    a
+:alignment_back
+RETS
+
+; Vector 3: an effective address that runs off the end of its segment, with SR.A set
+:fault_overflow
+ORRI    sr, $SR_TRAP_ON_OVERFLOW
+MOVI    ah, #0
+MOVI    al, #0xFFFE
+LOAD    r1, (#2, a)
+ANDI    sr, #0xBFFF
+RETS
+
+; Vector 4: there is no coprocessor 4
+:fault_opcode
+COPI    #0x4000
+RETS
+
+; Vector 5: a program in protected mode writes the high word of the program counter
+:fault_privilege
+ORRI    sr, $SR_PROTECTED
+MOVI    ph, #0xFEFE
+RETS
+
+;;;;;;; After a fault
+
+; Says on serial channel A how the program got back, as "SKIPPED n" or "RECOVERED n", where n is the
+; fault's vector number. Only in development operation: the ROM has not set the channel up otherwise.
+:report
+MOVI    ah, #0
+MOVI    al, $DEBUG
+LOAD    r1, (a)
+CMPI    r1, #0
+RETS|==
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    al, $RESULT
+LOAD    r1, (a)
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVI    al, @serial_skipped
+CMPI    r1, $RESULT_RECOVERED
+MOVI|== al, @serial_recovered
+MOVI    r1, #0                  ; Channel A
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $SER_PUTS
+LJSR    l
+MOVI    ah, #0
+MOVI    al, $SELECTED
+LOAD    r2, (a)
+ADDI    r2, #0x31               ; '1' for the first
+BRSR    @send
+MOVI    r2, #13
+BRSR    @send
+MOVI    r2, #10
+BRSR    @send
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+:send                           ; r2 character, to channel A
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $SER_PUTC
+LJSR    l
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; The ROM starts a development cartridge with the serial break on. The monitor may have been left with
+; SR changed, so turn it back on.
+:enable_serial_irq
+MOVI    ah, #0
+MOVI    al, $DEBUG
+LOAD    r1, (a)
+CMPI    r1, #0
+RETS|==
+ORRI    sr, $SR_SERIAL_IRQ
+RETS
+
+;;;;;;; The screen
+
+:video_init
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #0                  ; Mode 1; leaves the picture off
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $VID_INIT
+LJSR    l
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+MOVI    r1, $TEXT_MAP
+STOR    ($PPU_BG1_TILEMAP_ADDR, a), r1
+MOVI    r1, $FONT_TILES
+STOR    ($PPU_BG1_TILE_ADDR, a), r1
+MOVI    al, $PALETTE_BACKDROP
+MOVI    r1, #0x0004             ; Dark blue
+STOR    (a), r1
+MOVI    r1, #0x7FFF             ; White, for the text
+STOR    (#1, a), r1
+MOVI    r1, #1                  ; Background 1
+MOVI    r2, #0                  ; From tile 0, the space, so an empty map is blank
+MOVI    r3, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $TXT_INIT
+LJSR    l
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; Draws the whole menu, with the picture off while it does
+:draw
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r6
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $VID_WAIT_VBLANK
+LJSR    l
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $CONFIG_BLANK
+STOR    (a), r1
+
+MOVI    r1, #11
+MOVI    r2, #2
+MOVI    r3, @str_title
+BRSR    @text
+MOVI    r1, #6
+MOVI    r2, #6
+MOVI    r3, @str_bus
+BRSR    @text
+MOVI    r1, #6
+MOVI    r2, #7
+MOVI    r3, @str_alignment
+BRSR    @text
+MOVI    r1, #6
+MOVI    r2, #8
+MOVI    r3, @str_overflow
+BRSR    @text
+MOVI    r1, #6
+MOVI    r2, #9
+MOVI    r3, @str_opcode
+BRSR    @text
+MOVI    r1, #6
+MOVI    r2, #10
+MOVI    r3, @str_privilege
+BRSR    @text
+
+; The cursor: a space on every row but the selected one
+MOVI    r6, #0
+:draw_cursor
+MOVI    ah, #0
+MOVI    al, $SELECTED
+LOAD    r1, (a)
+MOVI    r3, @str_space
+CMPR    r1, r6
+MOVI|== r3, @str_cursor
+MOVI    r1, $CURSOR_COLUMN
+MOVR    r2, r6
+ADDI    r2, $FIRST_ROW
+BRSR    @text
+ADDI    r6, #1
+CMPI    r6, $FAULTS
+BRAN|!= @draw_cursor
+
+MOVI    ah, #0
+MOVI    al, $DEBUG
+LOAD    r1, (a)
+MOVI    r3, @str_debug_off
+CMPI    r1, #0
+MOVI|!= r3, @str_debug_on
+MOVI    r1, #4
+MOVI    r2, #14
+BRSR    @text
+MOVI    ah, #0
+MOVI    al, $RESULT
+LOAD    r1, (a)
+MOVI    r3, @str_none
+CMPI    r1, $RESULT_SKIPPED
+MOVI|== r3, @str_skipped
+CMPI    r1, $RESULT_RECOVERED
+MOVI|== r3, @str_recovered
+MOVI    r1, #4
+MOVI    r2, #16
+BRSR    @text
+
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $CONFIG_TEXT_ONLY
+STOR    (a), r1
+LOAD    r6, (s)+
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; Writes the cartridge's string at r3 (low word) at column r1, row r2
+:text
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r3
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $TXT_AT
+LJSR    l
+LOAD    r3, (s)+
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVR    al, r3
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $TXT_PUTS
+LJSR    l
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+;;;;;;; Strings, one character to a word
+
+:str_title
+.STR "CRASH MENU"
+:str_bus
+.STR "1 BUS FAULT"
+:str_alignment
+.STR "2 ALIGNMENT FAULT"
+:str_overflow
+.STR "3 SEGMENT OVERFLOW"
+:str_opcode
+.STR "4 INVALID OPCODE"
+:str_privilege
+.STR "5 PRIVILEGE VIOLATION"
+:str_cursor
+.STR ">"
+:str_space
+.STR " "
+:str_debug_off
+.STR "DEBUGGING OFF: ERROR SCREEN"
+:str_debug_on
+.STR "DEBUGGING ON: SERIAL MONITOR"
+:str_none
+.STR " "
+:str_skipped
+.STR "BACK: INSTRUCTION SKIPPED"
+:str_recovered
+.STR "BACK: RESTARTED AT RECOVER"
+:serial_skipped
+.STR "SKIPPED "
+:serial_recovered
+.STR "RECOVERED "
