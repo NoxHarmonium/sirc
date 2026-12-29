@@ -207,7 +207,7 @@ def staircase(tile):
 # Sprite colours 1 to 6: leaves dark to light, trunk light and dark, and the shade under a tree
 TREE_COLOURS = [(0, 0, 0), (20, 44, 26), (36, 72, 36), (62, 100, 46), (104, 76, 50), (70, 50, 34), (30, 48, 28),
     (232, 232, 224), (150, 156, 168)]  # 7 and 8: a bird's wings and body
-BIRDS = 40
+BIRDS = 32
 PINE, OAK, BUSH = 0, 1, 2
 RISE = 2 * (HEIGHTS - 1)  # How far the blocks end up above the ground, in pixels
 
@@ -419,11 +419,20 @@ def main():
             rnd.randrange(256),
         ]
     data("quake_birds", words)
-    # The most trees the scene's camera ever sees, for the report
+    # A tree with no sprite left for it vanishes, so the camera's whole path must fit
     most = 0
-    for t in range(0, 640, 8):
+    for t in range(640):
+        step = 0 if t < 200 else min(HEIGHTS - 1, (t - 200) * 11 >> 8)
         x, y = 64 + t // 2, 32 + t // 4
-        most = max(most, sum(-16 < p[0] - x < 256 and -16 < p[1] - y < 224 for p in placed))
+        for jx, jy in ((-3, -3), (-3, 4), (4, -3), (4, 4), (0, 0)):  # The jolts
+            most = max(
+                most,
+                sum(
+                    -16 < p[0] - x - jx < 256 and -16 < p[1] - y - jy - 2 * step * p[3] < 224
+                    for p in placed
+                ),
+            )
+    assert most <= 128 - BIRDS, f"{most} trees in view, {128 - BIRDS} sprites for them"
     print(f"; At most {most} of the {len(placed)} trees are on screen at once")
     data(
         "quake_cracks",
