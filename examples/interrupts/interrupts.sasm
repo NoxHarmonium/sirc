@@ -62,8 +62,8 @@ BRAN|== @wait_for_the_nmi
 
 ; Stop the simulator via the debug device
 MOVI[N] ah, $DEBUG_SEGMENT
-MOVI[N] al, $DEBUG_EXIT
-MOVI[N] r6, #1
+MOVI[N] al, $DEBUG_EXIT_OFFSET
+MOVI[N] r6, $DEBUG_EXIT_REQUEST
 STOR    (a), r6
 
 ; Each handler clears its own line by storing the lines that are still held. They are taken in

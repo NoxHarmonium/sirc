@@ -1,8 +1,7 @@
 ; The simulator's debug device, and how a self-checking example reports its result.
 
 .EQU $DEBUG_SEGMENT          #0x00E1
-.EQU $DEBUG_EXIT             #0x0007   ; Writing here ends the run
-.EQU $DEBUG_EXIT_OFFSET      #7        ; The same word, by its other name
+.EQU $DEBUG_EXIT_OFFSET      #7        ; Writing to this word ends the run
 .EQU $DEBUG_EXIT_REQUEST     #1        ; Write this to the exit word
 .EQU $CHECK_PASSED           #0xCAFE   ; The signature a self-check leaves when it passes
 .EQU $CHECK_FAILED           #0xDEAD   ; and when it fails

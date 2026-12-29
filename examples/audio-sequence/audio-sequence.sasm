@@ -123,8 +123,8 @@ MOVI    al, $SEQ_DONE
 LOAD    r3, (a)
 
 MOVI    ah, $DEBUG_SEGMENT
-MOVI    al, $DEBUG_EXIT
-MOVI    r7, #1
+MOVI    al, $DEBUG_EXIT_OFFSET
+MOVI    r7, $DEBUG_EXIT_REQUEST
 STOR    (a), r7
 
 .ORG 0x0300
@@ -136,8 +136,8 @@ CMPI    r1, #1
 BRAN|== @first_entry
 MOVI    r6, $CHECK_FAILED
 MOVI    ah, $DEBUG_SEGMENT
-MOVI    al, $DEBUG_EXIT
-MOVI    r7, #1
+MOVI    al, $DEBUG_EXIT_OFFSET
+MOVI    r7, $DEBUG_EXIT_REQUEST
 STOR    (a), r7
 :first_entry
 MOVI    ah, $AUDIO_SEGMENT

@@ -65,6 +65,6 @@ XORI    r2, $SWITCH_BITS
 
 ; Stop the simulator via the debug device
 MOVI    ah, $DEBUG_SEGMENT
-MOVI    al, $DEBUG_EXIT
-MOVI    r6, #1
+MOVI    al, $DEBUG_EXIT_OFFSET
+MOVI    r6, $DEBUG_EXIT_REQUEST
 STOR    (a), r6

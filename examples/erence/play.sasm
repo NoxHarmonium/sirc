@@ -61,8 +61,8 @@ BRAN|!= @tail_outer
 
 ; Ask the VM to exit through the debug device
 MOVI ah, $DEBUG_SEGMENT
-MOVI al, $DEBUG_EXIT
-MOVI r7, #1
+MOVI al, $DEBUG_EXIT_OFFSET
+MOVI r7, $DEBUG_EXIT_REQUEST
 STOR (a), r7
 
 :play_forever
