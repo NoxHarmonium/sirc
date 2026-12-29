@@ -312,6 +312,7 @@
 .EQU $SPEED_AGAIN               #0x4A28      ; All ones to add each sphere's speed twice
 .EQU $SPHERES                   #0x0326      ; Spheres in this scene: 128, or 64 with as many shadows
 .EQU $RAY_EXTRA_FRAMES          #1200
+.EQU $PCB_EXTRA_FRAMES          #300         ; pcb.py's camera path is 900 frames
 .EQU $NIGHT_EXTRA_FRAMES        #750         ; The first half of the 45 second song
 .EQU $SHADOW_DROP               #56          ; How far below the ball's centre the ground is
 .EQU $SHADOW_SPRITE             #0x3800      ; Sprite palette 7, whose colour 15 can be a shadow; layer S1,
@@ -435,6 +436,7 @@ BRAN    @lib_exit
 ;   - night: in Mode 1, rain falls on a city with two skylines (night.sasm)
 ;   - ocean: down from the surface to the sea floor, with schools of fish (ocean.sasm)
 ;   - quake: the ground shakes, blocks of it rise and cracks open (quake.sasm)
+;   - board: a picture of the console's board, waving, turning and zoomed (pcb.sasm)
 ;   - raytracer: the processor and the video chip as busy as they get (ray.sasm)
 ; The titles bounce, and each scene fades in and out
 ;   Terrain (background 2): value noise picks one of 15 solid tiles for each map cell. The line
@@ -639,6 +641,11 @@ SHFT[N] r2, LSL #3              ; r2 = the brightness bits
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r4, (a)
+CMPI    r4, #8
+BRAN|!= @demo_vblank_not_board
+BRSR    @pcb_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_not_board
 CMPI    r4, #7
 BRAN|!= @demo_vblank_not_quake
 BRSR    @quake_vblank
@@ -792,7 +799,7 @@ BRAN|!= @demo_scene_run
 MOVI    al, $SCENE              ; The screen is black: change over
 LOAD    r1, (a)
 ADDI    r1, #1
-CMPI    r1, #8
+CMPI    r1, #9
 MOVI|== r1, #0
 STOR    (a), r1
 BRSR    @demo_time_scene
@@ -804,6 +811,8 @@ BRSR    @ray_numbers            ; The ray tracer's line numbers
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
+CMPI    r1, #8
+BRAN|== @demo_update_done       ; The board is drawn in the main loop's wait
 CMPI    r1, #7
 BRAN|!= @demo_scene_not_quake
 BRSR    @quake_update
@@ -859,6 +868,10 @@ CMPI    r2, #5
 BRAN|!= @demo_time_usual
 ADDI    r1, $RAY_EXTRA_FRAMES   ; The ray tracer takes its time
 :demo_time_usual
+CMPI    r2, #8
+BRAN|!= @demo_time_not_board
+ADDI    r1, $PCB_EXTRA_FRAMES
+:demo_time_not_board
 MOVI    al, $SCENE_END
 STOR    (a), r1
 MOVI    al, $SCENE
@@ -1375,6 +1388,8 @@ RETE
 
 ; The line interrupt for the scenes from the sunrise on. r1 = the scene
 :demo_irq_other
+CMPI    r1, #8
+BRAN|== @pcb_line_irq
 CMPI    r1, #5
 BRAN|== @ray_line_irq
 CMPI    r1, #6
@@ -2089,6 +2104,7 @@ STOR    (a), r1
 BRSR    @stress_scene           ; The ray tracer has the sound chip's worst case
 BRSR    @music_scene            ; The night has a song
 BRSR    @quake_scene            ; The earthquake borrows video memory
+BRSR    @pcb_scene              ; and so does the board
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
@@ -2098,6 +2114,9 @@ BRSR    @ray_reset
 MOVI    r2, @demo_title_ray.l
 BRAN    @demo_prepare_string
 :demo_prepare_not_ray
+MOVI    r2, @demo_title_board.l
+CMPI    r1, #8
+BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_quake.l
 CMPI    r1, #7
 BRAN|== @demo_prepare_string
@@ -2559,6 +2578,10 @@ RETS
 .DQ #0x004F0043
 .DQ #0x00450041
 .DQ #0x004E0000
+:demo_title_board
+.DQ #0x0042004F
+.DQ #0x00410052
+.DQ #0x00440000
 :demo_title_quake
 .DQ #0x00510055
 .DQ #0x0041004B

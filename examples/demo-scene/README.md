@@ -1,6 +1,6 @@
 # demo-scene
 
-Eight scenes that exercise the SIRCLE's video chip (SIRCADA), sound chip (SIRCAS) and processor (SIRC-1), and load
+Nine scenes that exercise the SIRCLE's video chip (SIRCADA), sound chip (SIRCAS) and processor (SIRC-1), and load
 the simulator for benchmarking. It is also a starting point for a program of your own: `lib.sasm` holds general
 routines that could grow into the system ROM's.
 
@@ -36,6 +36,7 @@ DMA copies in vertical blanking.
 | Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag (its sprites move every other frame); the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag |
 | Ocean | 1 | **16 by 16 background tiles**; a map **two screens tall**; **8 by 8 sprites**; sprites **flipped both ways**; a line interrupt every eight lines for a depth gradient | none |
 | Quake | 2 | A second isometric layer **offset to raise ground**, its offset changing while the screen scrolls; cliff and crack tiles rewritten by DMA; tree sprites **behind the raised layer and in front of it**; **up to 128 sprites**, among them birds that scatter after the quake; video memory borrowed from another scene and reloaded | A rumble: the rain's noise, two octaves down |
+| Board | 1 | A picture of the console's board **waving like a flag, rotating and zooming**, drawn by the processor at 128 by 112 dots and about six pictures a second; every line shown twice by a line interrupt; three 65,536-word textures on the end of the cartridge (which needs `python3` to build); video memory borrowed and put back | none |
 
 In the ray tracer the two squares in the top right are warnings: the right one lights when a line has had too many
 sprites, the left one when the sound chip has missed a tick. The two numbers in the top left are screen lines read from
@@ -61,6 +62,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `quake.sasm`, `quake.py`, `quake_art.sasm` | The earthquake, what draws its terrain, and the art |
 | `ambient.sasm` | The sea and rain noise |
 | `music.sasm`, `music.py` | The player for the two songs and the gulls, and what makes a song's data from an ERENCE export |
+| `pcb.sasm`, `pcb.py`, `pcb_art.sasm`, `pcb-*.png` | The board's scene: the program, the script that makes its camera path, tile loop and textures, what the script made, and the pictures |
 | `city.sasm` | The night's song |
 | `swell.erence`, `swell.sasm` | The sunrise's swell, and its data |
 | `gull.py`, `gull.sasm` | Synthesises the gull's cry, and the cry |
