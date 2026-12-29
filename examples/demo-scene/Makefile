@@ -4,7 +4,7 @@
 # and ocean.sasm is the seventh, and quake.sasm the eighth. ambient.sasm is the sound of the sea and the rain.
 #
 #   make play    in a window with sound (Enter is Start, which quits)
-#   make check   a short run with no window, which fails if the program faults
+#   make check   a short run with no window in each region, NTSC and PAL, which fails if the program faults
 #   make bench   how fast the simulator runs the ray tracer, in frames a second
 #
 # The cartridge starts through the system ROM, the released image in roms/ unless another is given as
@@ -43,9 +43,12 @@ demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file demo.sasm --output-file $@
 
 # No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops
-# the run if the program never gets there.
+# the run if the program never gets there. REGION is the console's: ntsc or pal.
+REGION ?= ntsc
+
 run: demo-scene.bin $(SYSTEM_ROM)
 	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 700 \
+		--region $(REGION) \
 		--dump-segment WORKING_MEMORY:demo-scene.ram
 
 # No window, release build. bench.input goes straight to the ray tracer, where the processor never
@@ -62,10 +65,14 @@ play: demo-scene.bin $(SYSTEM_ROM)
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --enable-video --play-audio
 
 # The last word read is the scene the run ended on, at 0x031B: the second one, so A was seen
-check: run
+check:
+	$(MAKE) check-region REGION=ntsc
+	$(MAKE) check-region REGION=pal
+
+check-region: run
 	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 1]))' \
-		|| { echo "demo-scene: A did not move on to the second scene"; exit 1; }
-	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene: faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
+		|| { echo "demo-scene ($(REGION)): A did not move on to the second scene"; exit 1; }
+	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene ($(REGION)): faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 # Re-exports the night scene's song: make song SONG=path/to/song.erence
 # It is exported from a copy here, so its sample paths resolve from this folder, and the cymbal it was
@@ -86,4 +93,4 @@ swell:
 clean:
 	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
 
-.PHONY: all run play check bench clean
+.PHONY: all run play check check-region bench clean
