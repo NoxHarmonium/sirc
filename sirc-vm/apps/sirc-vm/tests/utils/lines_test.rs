@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use sirc_debug_info::{ObjectDebugInfo, ProgramDebugInfo, SourceFile, SourcePosition};
 use sirc_vm::utils::lines::{translate_line_column_to_pcs, translate_pc_to_line_column};
@@ -86,6 +87,27 @@ pub fn a_line_in_an_included_file_translates_both_ways() {
     assert_eq!(vec![12], pcs("/project/lib.sinc", 1, None));
     assert_eq!(pcs("/project/inc/lib.sinc", 1, None), [] as [u32; 0]);
     assert_eq!(pcs("/project/other.sinc", 2, None), [] as [u32; 0]);
+}
+
+#[test]
+pub fn another_file_on_disk_of_the_same_name_does_not_match() {
+    // The tests run from the crate's directory, so this name is a real file here
+    let mut debug_info = get_debug_info();
+    for object in debug_info.debug_info_map.values_mut() {
+        object.sources[0].filename = "Cargo.toml".to_string();
+    }
+    let crate_directory = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pcs =
+        |path: &Path| translate_line_column_to_pcs(&debug_info, path.to_str().unwrap(), 8, None);
+
+    assert_eq!(pcs(&crate_directory.join("Cargo.toml")), [0x0200]);
+    // It ends with the name too, but both can be found and they are not the same file
+    assert_eq!(
+        pcs(&crate_directory.join("../toolchain/Cargo.toml")),
+        [] as [u32; 0]
+    );
+    // Only the name can be compared for a file that is not on this machine
+    assert_eq!(pcs(Path::new("/elsewhere/Cargo.toml")), [0x0200]);
 }
 
 fn get_debug_info() -> ProgramDebugInfo {

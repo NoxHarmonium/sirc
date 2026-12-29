@@ -32,14 +32,16 @@ pub fn translate_pc_to_line_column(
 }
 
 /// How well a path from the editor matches the name a file was assembled under, or `None` if they
-/// cannot be the same file. The assembler may have been given a relative path, so the end of one
-/// matching the whole of the other counts, and the longer that is the better.
+/// cannot be the same file. If both can be found on disk, that settles it. Otherwise, as the
+/// assembler may have been given a relative path, the end of one matching the whole of the other
+/// counts, and the longer that is the better.
 fn path_match(filename: &str, path: &str) -> Option<usize> {
     let (filename, path) = (Path::new(filename), Path::new(path));
-    if filename == path
-        || matches!((filename.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
-    {
+    if filename == path {
         return Some(usize::MAX);
+    }
+    if let (Ok(filename), Ok(path)) = (filename.canonicalize(), path.canonicalize()) {
+        return (filename == path).then_some(usize::MAX);
     }
     // A leading `.` or `..` says nothing about where the file is from here
     let named: PathBuf = filename
