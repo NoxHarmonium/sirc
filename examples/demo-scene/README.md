@@ -1,6 +1,6 @@
 # demo-scene
 
-Seven scenes that exercise the SIRCLE's video chip (SIRCADA), sound chip (SIRCAS) and processor (SIRC-1), and load
+Eight scenes that exercise the SIRCLE's video chip (SIRCADA), sound chip (SIRCAS) and processor (SIRC-1), and load
 the simulator for benchmarking. It is also a starting point for a program of your own: `lib.sasm` holds general
 routines that could grow into the system ROM's.
 
