@@ -9,3 +9,5 @@
 .EQU $ROM_PAD_PRESSED           #0x0258
 .EQU $ROM_RAND                  #0x027C
 .EQU $ROM_VID_UPLOAD_LIST       #0x02B2
+.EQU $ROM_SND_STOP_ALL          #0x02BE ; The last two came in ROM 0.2.0
+.EQU $ROM_SND_APPLY_REGS        #0x02C0

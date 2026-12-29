@@ -1,6 +1,6 @@
 # Released ROMs
 
-Built images from release v0.1.0 of the SIRCLE ROM sources, which are kept in a separate repository.
+Built images from release v0.3.0 of the SIRCLE ROM sources, which are kept in a separate repository.
 
 | File | What it is |
 | --- | --- |

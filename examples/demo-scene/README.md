@@ -24,16 +24,17 @@ processor has.
 ## The system ROM
 
 The demo starts through the SIRCLE system ROM, as a game would. A released image is in `roms/`, which is used unless
-another is given:
+another is given. It needs release 0.2.0 or later:
 
 ```sh
 make play SYSTEM_ROM=path/to/rom.bin    # default: ../../roms/system-rom.bin
 ```
 
 - The ROM checks the cartridge header (at `0x0200`, with a CRC that `header.py` fills in), shows its logo and plays
-  its chime, then jumps to `main`. That takes about four and a half seconds.
+  its jingle, then jumps to `main`. That takes about six seconds.
 - `lib.sasm` calls the ROM to copy, fill, initialise the video and sound chips, read the pads and make random numbers.
-  The terrain and swarm therefore differ a little from the version without the ROM.
+  The terrain and swarm therefore differ a little from the version without the ROM. `music.sasm` loads a song's
+  registers with it, and `sound.sasm` uses it to silence the chip.
 - `lib_sine` and its table stay in the cartridge. The ROM's `MATH_SIN` takes 16-bit angles and returns 16-bit values,
   and the ocean scene indexes the 8-bit table directly.
 - Frame counting and the line interrupt stay in the cartridge, which puts its two vectors into working memory.

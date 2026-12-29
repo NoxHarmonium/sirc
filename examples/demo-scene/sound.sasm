@@ -10,6 +10,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $CUTOFF                    #20          ; About 400 Hz
 .EQU $TICK                      #8
@@ -99,22 +100,14 @@ MOVI    al, $SND_STATUSCLR
 MOVI    r2, #0x0020
 STOR    (a), r2
 RETS
-:stress_stop
-MOVI    al, $SND_VOICE_0
-MOVI    r4, #6
-:.voice
-STOR    (#1, a), r2                 ; r2 = 0: silent,
-STOR    (#0, a), r2                 ; unsequenced,
-STOR    (#2, a), r2                 ; not a modulator,
-STOR    (#6, a), r2                 ; and released
-ADDI    al, #16
-SUBI    r4, #1
-BRAN|!= @.voice
-MOVI    r2, #0x4000
-MOVI    al, #0x0075
-STOR    (a), r2
-MOVI    al, #0x0085
-STOR    (a), r2
+:stress_stop                    ; Every voice and effect (SND_STOP_ALL)
+STOR -(s), lh
+STOR -(s), ll
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SND_STOP_ALL
+LJSR    l
+LOAD ll, (s)+
+LOAD lh, (s)+
 RETS
 
 ;;;;;;; Each frame of the scene, in vertical blanking. Uses r1, r2 and a.
