@@ -9,6 +9,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $OCEAN_TILES16             #0xAC00
 .EQU $OCEAN_TILES8              #0x9A10
@@ -31,45 +32,40 @@
 :ocean_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @ocean_tiles16
-MOVI    r2, @ocean_tiles16.u
-MOVI    r3, $OCEAN_TILES16
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
-MOVI    r1, @ocean_tiles8
-MOVI    r2, @ocean_tiles8.u
-MOVI    r3, $OCEAN_TILES8
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #176
-BRSR    @lib_memcpy
-MOVI    r1, @ocean_sprites
-MOVI    r2, @ocean_sprites.u
-MOVI    r3, $OCEAN_SPRITES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #96
-BRSR    @lib_memcpy
-MOVI    r1, @ocean_map1
-MOVI    r2, @ocean_map1.u
-MOVI    r3, $OCEAN_MAP1
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
-MOVI    r1, @ocean_map2
-MOVI    r2, @ocean_map2.u
-MOVI    r3, $OCEAN_MAP2
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1920
-BRSR    @lib_memcpy
-MOVI    r1, @ocean_map3
-MOVI    r2, @ocean_map3.u
-MOVI    r3, $OCEAN_MAP3
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
+MOVI    ah, @.uploads.u
+MOVI    al, @.uploads
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_UPLOAD_LIST
+LJSR    l
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
+:.uploads
+.DW #1024
+.DQ @ocean_tiles16
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_TILES16
+.DW #176
+.DQ @ocean_tiles8
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_TILES8
+.DW #96
+.DQ @ocean_sprites
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_SPRITES
+.DW #1024
+.DQ @ocean_map1
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_MAP1
+.DW #1920
+.DQ @ocean_map2
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_MAP2
+.DW #1024
+.DQ @ocean_map3
+.DW $VIDEO_SEGMENT
+.DW $OCEAN_MAP3
+.DW #0
 
 ;;;;;;; Each frame, after vertical blanking's work: the depth and the fish for the next one
 

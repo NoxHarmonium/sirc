@@ -148,7 +148,7 @@ RETS
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 BRAN|!= @pcb_next_frame         ; Which waits, unless it is the board's scene
 STOR -(s), lh
 STOR -(s), ll
@@ -975,7 +975,7 @@ STOR -(s), ll
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 BRAN|!= @.done
 MOVI    al, $SPLIT_SEEN
 LOAD    r1, (a)

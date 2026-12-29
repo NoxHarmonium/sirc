@@ -87,6 +87,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `gull.py`, `gull.sasm` | Synthesises the gull's cry, and the cry |
 | `ride.py` | Synthesises the song's ride cymbal |
 | `hardware.sinc`, `shared.sinc` | The registers, and the constants the files share |
+| `rom.sinc` | Where the system ROM's routines are in its jump table |
 | `lib.sasm` | General routines, most of them calls into the system ROM: copying, set-up, controllers, sine, random numbers |
 | `header.py` | Fills in the cartridge header's check length and CRC |
 | `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |

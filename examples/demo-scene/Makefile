@@ -23,6 +23,9 @@ RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --re
 
 all: demo-scene.bin
 
+# The scripts after the link change the cartridge in place, so a half-made one must not be left behind
+.DELETE_ON_ERROR:
+
 $(SYSTEM_ROM):
 	$(error No system ROM at $(SYSTEM_ROM). Set SYSTEM_ROM=path/to/rom.bin)
 
@@ -30,7 +33,7 @@ $(SYSTEM_ROM):
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 # The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
-$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py
+$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py $(wildcard pcb-*.png)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
 	python3 -B pcb.py append $@
 	python3 -B header.py $@

@@ -25,3 +25,14 @@
 .EQU $PAD_HELD                  #0x0300
 
 .EQU $SPRITE_SHADOW             #0x0600      ; 256 words, copied to the chip in vertical blanking
+
+; The values of $SCENE, in the order the scenes run
+.EQU $SCENE_TOWERS               #0
+.EQU $SCENE_SWARM                #1
+.EQU $SCENE_SHADOWS              #2
+.EQU $SCENE_SUNRISE              #3
+.EQU $SCENE_NIGHT                #4
+.EQU $SCENE_RAY                  #5
+.EQU $SCENE_OCEAN                #6
+.EQU $SCENE_QUAKE                #7
+.EQU $SCENE_BOARD                #8

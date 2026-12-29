@@ -64,7 +64,7 @@ MOVI    ah, $AUDIO_SEGMENT
 MOVI    al, $SND_SEQ_PERIOD
 MOVI    r2, #0
 STOR    (a), r2
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 BRAN|!= @stress_stop
 MOVI    al, $SND_FILTER_CONFIG
 STOR    (a), r2                     ; Low-pass

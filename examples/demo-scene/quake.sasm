@@ -8,6 +8,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $QUAKE_CONFIG              #0x0101      ; Mode 2, without sprite layer 3
 .EQU $QUAKE_SPRITE_SIZE         #0x0C00      ; 16x16 on layers 1 and 2
@@ -39,33 +40,26 @@ STOR -(s), ll
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #7
-BRAN|== @quake_load
+CMPI    r1, $SCENE_QUAKE
+BRAN|== @.load
 MOVI    al, $BORROWED
 LOAD    r1, (a)
 CMPI    r1, #0
-BRAN|== @quake_scene_done
+BRAN|== @.done
 MOVI    r1, #0
 STOR    (a), r1
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_CONFIG
 MOVI    r1, $CONFIG_BLANK
 STOR    (a), r1
-MOVI    r1, $SAVED
-MOVI    r2, $WRAM_SEGMENT
-MOVI    r3, $PALETTE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
-MOVI    r1, $SAVED_SPRITE
-MOVI    r2, $WRAM_SEGMENT
-MOVI    r3, $SPRITE_PALETTE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
+MOVI    ah, @.uploads.u
+MOVI    al, @.uploads
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_UPLOAD_LIST
+LJSR    l
 BRSR    @ocean_init
-BRAN    @quake_scene_done
-:quake_load
+BRAN    @.done
+:.load
 MOVI    al, $BORROWED
 MOVI    r1, #1
 STOR    (a), r1
@@ -79,65 +73,68 @@ MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_CONFIG
 MOVI    r1, $CONFIG_BLANK
 STOR    (a), r1
-MOVI    r1, $PALETTE
-MOVI    r2, $VIDEO_SEGMENT
-MOVI    r3, $SAVED
-MOVI    r4, $WRAM_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
-MOVI    r1, $SPRITE_PALETTE
-MOVI    r2, $VIDEO_SEGMENT
-MOVI    r3, $SAVED_SPRITE
-MOVI    r4, $WRAM_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
-MOVI    r2, @quake_tree_palette.u
-MOVI    r1, @quake_tree_palette
-MOVI    r3, $SPRITE_PALETTE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
-MOVI    r2, @quake_tree_tiles.u
-MOVI    r1, @quake_tree_tiles
-MOVI    r3, $TREE_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #320                    ; 3 trees and 2 birds
-BRSR    @lib_memcpy
-MOVI    r2, @quake_palette.u
-MOVI    r1, @quake_palette
-MOVI    r3, $PALETTE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #16
-BRSR    @lib_memcpy
-MOVI    r2, @quake_ground_tiles.u
-MOVI    r1, @quake_ground_tiles
-MOVI    r3, $GROUND_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1408                   ; 22 tiles
-BRSR    @lib_memcpy
-MOVI    r2, @quake_ground_map.u
-MOVI    r1, @quake_ground_map
-MOVI    r3, $GROUND_MAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
-MOVI    r2, @quake_front_tiles.u
-MOVI    r1, @quake_front_tiles
-MOVI    r3, $FRONT_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #320                    ; 5 tiles; the cliffs follow each frame
-BRSR    @lib_memcpy
-MOVI    r2, @quake_front_map.u
-MOVI    r1, @quake_front_map
-MOVI    r3, $FRONT_MAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
+MOVI    ah, @.uploads2.u
+MOVI    al, @.uploads2
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_UPLOAD_LIST
+LJSR    l
 BRSR    @quake_update
-:quake_scene_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
+:.uploads
+.DW #16
+.DW $WRAM_SEGMENT
+.DW $SAVED
+.DW $VIDEO_SEGMENT
+.DW $PALETTE
+.DW #16
+.DW $WRAM_SEGMENT
+.DW $SAVED_SPRITE
+.DW $VIDEO_SEGMENT
+.DW $SPRITE_PALETTE
+.DW #0
+:.uploads2
+.DW #16
+.DW $VIDEO_SEGMENT
+.DW $PALETTE
+.DW $WRAM_SEGMENT
+.DW $SAVED
+.DW #16
+.DW $VIDEO_SEGMENT
+.DW $SPRITE_PALETTE
+.DW $WRAM_SEGMENT
+.DW $SAVED_SPRITE
+.DW #16
+.DQ @quake_tree_palette
+.DW $VIDEO_SEGMENT
+.DW $SPRITE_PALETTE
+.DW #320             ; 3 trees and 2 birds
+.DQ @quake_tree_tiles
+.DW $VIDEO_SEGMENT
+.DW $TREE_TILES
+.DW #16
+.DQ @quake_palette
+.DW $VIDEO_SEGMENT
+.DW $PALETTE
+.DW #1408             ; 22 tiles
+.DQ @quake_ground_tiles
+.DW $VIDEO_SEGMENT
+.DW $GROUND_TILES
+.DW #1024
+.DQ @quake_ground_map
+.DW $VIDEO_SEGMENT
+.DW $GROUND_MAP
+.DW #320             ; 5 tiles; the cliffs follow each frame
+.DQ @quake_front_tiles
+.DW $VIDEO_SEGMENT
+.DW $FRONT_TILES
+.DW #1024
+.DQ @quake_front_map
+.DW $VIDEO_SEGMENT
+.DW $FRONT_MAP
+.DW #0
 
 ;;;;;;; Each frame, from demo_update: calm, tremor, two buckles' worth of quake, and settling
 

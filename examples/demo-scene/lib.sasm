@@ -13,15 +13,7 @@
 .INC "hardware.sinc"
 .INC "shared.sinc"
 .INC "../common/debug.sinc"
-
-; The system ROM's jump table: entry n is at 0x0020_0210 + 2n
-.EQU $ROM_MEM_COPY              #0x0220
-.EQU $ROM_MEM_FILL              #0x0224
-.EQU $ROM_VID_INIT              #0x022A
-.EQU $ROM_SND_INIT              #0x0250
-.EQU $ROM_PAD_READ              #0x0254
-.EQU $ROM_PAD_HELD              #0x0256
-.EQU $ROM_RAND                  #0x027C
+.INC "rom.sinc"
 
 ;;;;;;; Frames
 
@@ -70,8 +62,7 @@ RETS
 
 ; Copies words (MEM_COPY, which uses the DMA unit).
 ; In: r2:r1 = source (high, low), r4:r3 = destination (high, low), r5 = words.
-; Source and destination must not run over the end of a 64K-word segment. Data in the cartridge must
-; be written as .DQ, two words to a line: .DW leaves a zero word after each value.
+; Source and destination must not run over the end of a 64K-word segment.
 :lib_memcpy
 STOR -(s), lh
 STOR -(s), ll
@@ -199,8 +190,8 @@ RETS
 
 ;;;;;;; Controllers
 
-; Reads both controller ports (PAD_READ, PAD_HELD).
-; Out: r1 = port 1, r2 = port 2, the $PAD_ bits, 1 meaning held.
+; Reads the controllers (PAD_READ) and returns port 1's (PAD_HELD, PAD_PRESSED).
+; Out: r1 = the buttons held, r2 = the ones newly pressed, both as $PAD_ bits.
 :lib_read_pads
 STOR -(s), lh
 STOR -(s), ll
@@ -208,15 +199,16 @@ MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_PAD_READ
 LJSR    l
 ; A call leaves its return address in l, so each one loads l again
-MOVI    r1, #1
+MOVI    r1, $PAD_PORT_1
 MOVI    lh, $ROM_SEGMENT
-MOVI    ll, $ROM_PAD_HELD
+MOVI    ll, $ROM_PAD_PRESSED
 LJSR    l
-MOVR    r2, r1
+STOR -(s), r1
 MOVI    r1, $PAD_PORT_1
 MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_PAD_HELD
 LJSR    l
+LOAD r2, (s)+
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS

@@ -10,6 +10,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $SUN_MAP                   #0xF000      ; The same map as the title
 .EQU $SKY_MAP                   #0xE400
@@ -29,7 +30,6 @@
 .EQU $KEY                       #0x0332      ; Which of the 16 sets of colours
 .EQU $SHORE                     #0x0333      ; The first line of sand that does not move
 .EQU $TIME                      #0x0334      ; Frames since the scene began
-.EQU $COUNTER                   #0x0335
 .EQU $SPARE                     #0x0336
 .EQU $IRQ_LINE                  #0x0337
 .EQU $SUN_STRIPS                #0x3000      ; 6 columns of 160 rows, 2 words a row
@@ -247,11 +247,10 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SUN_SHOWN
 MOVI    r1, #0xFFFF
 STOR    (a), r1
-MOVI    r1, #0x0600             ; Every sprite hidden
-MOVI    r3, $SPRITE_SHADOW
-MOVI    r4, $WRAM_SEGMENT
-MOVI    r5, #256
-BRSR    @lib_fill
+MOVI    al, $SPRITE_SHADOW      ; Every sprite hidden
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SPR_CLEAR
+LJSR    l
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -270,7 +269,7 @@ MOVI    r2, #0                  ; Cell: column * 10 + row
 MOVI    r3, #0xF08D             ; Row 4, column 13
 :sunrise_sun_cell
 MOVI    r1, #0
-CMPI    r4, #3
+CMPI    r4, $SCENE_SUNRISE
 BRAN|!= @sunrise_sun_write
 MOVR    r1, r2
 ADDI    r1, #0x1040             ; Tile 64 on, palette selection 4, which wraps to entry 0
@@ -572,27 +571,13 @@ SHFT[N] r2, LSL #5
 SHFT[N] r1, LSL #4
 ADDR    r1, r2
 ADDI    r1, @sunrise_keys
-MOVI    al, $COUNTER
-STOR    (a), r1
 MOVI    ah, @sunrise_keys.u
 MOVR    al, r1
 MOVI    lh, $VIDEO_SEGMENT
 MOVI    ll, #0x604F
 DMAT    a, l, #16               ; The sky
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $COUNTER
-LOAD    r1, (a)
-ADDI    r1, #16
-MOVI    ah, @sunrise_keys.u
-MOVR    al, r1
-MOVI    ll, #0x6027
+MOVI    ll, #0x6027             ; DMAT has moved a on to the next colours
 DMAT    a, l, #16               ; The ground
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $COUNTER
-LOAD    r1, (a)
-ADDI    r1, #32
-MOVI    ah, @sunrise_keys.u
-MOVR    al, r1
 MOVI    ll, #0x6000
 DMAT    a, l, #4                ; The sun
 
@@ -605,40 +590,23 @@ LOAD    r2, (a)
 CMPR    r1, r2
 BRAN|== @sunrise_vblank_done
 STOR    (a), r1
-MOVI    al, $COUNTER
-MOVI    r1, #0
-STOR    (a), r1
-:sunrise_sun_column
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $COUNTER
-LOAD    r3, (a)
-MOVI    al, $SUN_HEIGHT
-LOAD    r1, (a)
 SHFT[N] r1, LSL #1              ; 2 words a row
 ADDI    r1, $SUN_STRIPS
-MOVR    r2, r3
-SHFT[N] r2, LSL #8
-ADDR    r1, r2
-MOVR    r2, r3
-SHFT[N] r2, LSL #6
-ADDR    r1, r2                  ; + 320 * column
-SHFT[N] r3, LSL #5
-MOVR    r2, r3
-SHFT[N] r2, LSL #2
-ADDR    r3, r2                  ; 160 * column
-ADDI    r3, $SUN_TILES
-MOVI    ah, $WRAM_SEGMENT
 MOVR    al, r1
 MOVI    lh, $VIDEO_SEGMENT
-MOVR    ll, r3
+MOVI    ll, $SUN_TILES
+; DMAT moves both addresses on by a column of tiles. The next column's strip is 160 words further again
 DMAT    a, l, #160
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $COUNTER
-LOAD    r1, (a)
-ADDI    r1, #1
-STOR    (a), r1
-CMPI    r1, #6
-BRAN|LO @sunrise_sun_column
+ADDI    al, #160
+DMAT    a, l, #160
+ADDI    al, #160
+DMAT    a, l, #160
+ADDI    al, #160
+DMAT    a, l, #160
+ADDI    al, #160
+DMAT    a, l, #160
+ADDI    al, #160
+DMAT    a, l, #160
 :sunrise_vblank_done
 LOAD ll, (s)+
 LOAD lh, (s)+

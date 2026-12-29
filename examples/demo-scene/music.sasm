@@ -17,8 +17,6 @@
 .EQU $SWELL_VOLUME              #176         ; Room for the sea and the gulls
 .EQU $CITY_VOLUME               #224
 .EQU $NEXT_GULL                 #0x4A12      ; Offset of the next entry in gull_calls
-.EQU $SUNRISE                   #3
-.EQU $NIGHT                     #4
 
 ;;;;;;; Set-up, while the screen is blank
 
@@ -64,11 +62,11 @@ MOVI    al, $SCENE
 LOAD    r2, (a)
 MOVI    ah, @swell_regs.u
 MOVI    al, @swell_regs
-CMPI    r2, $SUNRISE
+CMPI    r2, $SCENE_SUNRISE
 BRAN|== @music_start
 MOVI    ah, @city_regs.u
 MOVI    al, @city_regs
-CMPI    r2, $NIGHT
+CMPI    r2, $SCENE_NIGHT
 BRAN|== @music_start
 MOVI    ah, $AUDIO_SEGMENT      ; The other scenes' sounds
 MOVI    al, $SND_INSTR_BASE
@@ -103,10 +101,10 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    r2, $SWELL_VOLUME
-CMPI    r1, $SUNRISE
+CMPI    r1, $SCENE_SUNRISE
 BRAN|== @music_fade
 MOVI    r2, $CITY_VOLUME
-CMPI    r1, $NIGHT
+CMPI    r1, $SCENE_NIGHT
 BRAN|!= @music_frame_done
 :music_fade
 MOVI    al, $SCENE_END
@@ -124,7 +122,7 @@ STOR    (a), r1
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, $SUNRISE
+CMPI    r1, $SCENE_SUNRISE
 BRAN|!= @music_frame_done
 MOVI    al, $LIB_FRAMES
 LOAD    r1, (a)

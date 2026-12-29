@@ -208,40 +208,16 @@
 ;;;;;;; Cartridge header (SIRCLE system manual, "The Cartridge Header")
 
 .ORG 0x0200
-.DQ #0x53495243                 ; "SIRC"
+.DB "SIRC"
 .DQ #0x00010000                 ; Header version 1, no flags
 .DQ @main                       ; Entry
 .DQ #0                          ; Check length and
 .DQ #0                          ; CRC-32: header.py fills both in
 .DQ #0x01000000                 ; Game version 1.00, either video standard
 ; The title, 32 characters
-.DQ #0x44454D4F                 ; "DEMO"
-.DQ #0x20534345                 ; " SCE"
-.DQ #0x4E452020                 ; "NE  "
-.DQ #0x20202020
-.DQ #0x20202020
-.DQ #0x20202020
-.DQ #0x20202020
-.DQ #0x20202020
-; 36 reserved words
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
-.DQ #0
+.DB "DEMO SCENE                      "
+; 36 reserved words, zero
+.ORG 0x0240
 
 ;;;;;;; Start
 
@@ -519,48 +495,48 @@ CMPI    r4, #0
 MOVI|!= r2, #0                  ; The end has passed
 SHFT[N] r2, LSR #1              ; Half the frames left
 CMPR    r2, r1
-BRAN|LO @demo_fade_out
+BRAN|LO @.fade_out
 MOVR    r2, r1
-:demo_fade_out
+:.fade_out
 CMPI    r2, #15
-BRAN|LO @demo_fade_level
+BRAN|LO @.fade_level
 MOVI    r2, #15
-:demo_fade_level
+:.fade_level
 SHFT[N] r2, LSL #3              ; r2 = the brightness bits
 
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r4, (a)
-CMPI    r4, #8
-BRAN|!= @demo_vblank_not_board
+CMPI    r4, $SCENE_BOARD
+BRAN|!= @.not_board
 BRSR    @pcb_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_not_board
-CMPI    r4, #7
-BRAN|!= @demo_vblank_not_quake
+BRAN    @.done
+:.not_board
+CMPI    r4, $SCENE_QUAKE
+BRAN|!= @.not_quake
 BRSR    @quake_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_not_quake
-CMPI    r4, #6
-BRAN|!= @demo_vblank_not_ocean
+BRAN    @.done
+:.not_quake
+CMPI    r4, $SCENE_OCEAN
+BRAN|!= @.not_ocean
 BRSR    @ocean_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_not_ocean
-CMPI    r4, #5
-BRAN|!= @demo_vblank_not_ray
+BRAN    @.done
+:.not_ocean
+CMPI    r4, $SCENE_RAY
+BRAN|!= @.not_ray
 BRSR    @ray_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_not_ray
-CMPI    r4, #4
-BRAN|!= @demo_vblank_not_night
+BRAN    @.done
+:.not_ray
+CMPI    r4, $SCENE_NIGHT
+BRAN|!= @.not_night
 BRSR    @night_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_not_night
-CMPI    r4, #3
-BRAN|!= @demo_vblank_isometric
+BRAN    @.done
+:.not_night
+CMPI    r4, $SCENE_SUNRISE
+BRAN|!= @.isometric
 BRSR    @sunrise_vblank
-BRAN    @demo_vblank_done
-:demo_vblank_isometric
+BRAN    @.done
+:.isometric
 ; Registers that the sunrise and the night change and the other scenes share
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, #0x6000             ; The backdrop, black
@@ -595,8 +571,8 @@ LOAD    r4, (a)
 MOVI    al, $LIB_FRAMES
 LOAD    r5, (a)
 MOVI    ah, $VIDEO_SEGMENT
-CMPI    r4, #0
-BRAN|!= @demo_vblank_swarm
+CMPI    r4, $SCENE_TOWERS
+BRAN|!= @.swarm
 MOVI    r1, $DEMO_CONFIG
 ORRR    r1, r2
 MOVI    al, $PPU_CONFIG
@@ -607,19 +583,19 @@ STOR    (a), r1
 MOVI    r1, #0x0003             ; Vertical sync and line compare
 MOVI    al, $PPU_INTERRUPT_CONTROL
 STOR    (a), r1
-BRAN    @demo_vblank_done
-:demo_vblank_swarm
+BRAN    @.done
+:.swarm
 MOVI    r1, $SWARM_CONFIG
 ORRR    r1, r2
-CMPI    r4, #2
-BRAN|!= @demo_vblank_no_shadows
+CMPI    r4, $SCENE_SHADOWS
+BRAN|!= @.no_shadows
 ORRI    r1, #0x0080             ; SHD: colour 15 of sprite palette 7 darkens
-:demo_vblank_no_shadows
+:.no_shadows
 MOVI    al, $PPU_CONFIG
 STOR    (a), r1
 ; The swarm has 2-bit tiles on the clouds' isometric layer and on the status layer
-CMPI    r4, #1
-BRAN|!= @demo_vblank_four_bit
+CMPI    r4, $SCENE_SWARM
+BRAN|!= @.four_bit
 MOVI    r1, $CLOUD2_TILES
 MOVI    al, $PPU_BG1_TILE_ADDR
 STOR    (a), r1
@@ -629,7 +605,7 @@ STOR    (a), r1
 MOVI    r1, #0xC006             ; The title's colours, with 2-bit tiles
 MOVI    al, $PPU_BG3_PALETTE_CONFIG
 STOR    (a), r1
-:demo_vblank_four_bit
+:.four_bit
 MOVI    r1, #0x0001             ; Vertical sync only
 MOVI    al, $PPU_INTERRUPT_CONTROL
 STOR    (a), r1
@@ -646,7 +622,7 @@ STOR    (a), r1
 SHFT[N] r1, LSR #2
 MOVI    al, $PPU_BG1_SCROLL_Y
 STOR    (a), r1
-:demo_vblank_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -658,12 +634,8 @@ STOR -(s), ll
 BRSR    @lib_read_pads
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $PAD_HELD
-LOAD    r2, (a)                 ; Last time's
 STOR    (a), r1
-ANDI    r1, $PAD_A
-ANDI    r2, $PAD_A
-XORR    r2, r1
-ANDR    r2, r1                  ; A, newly pressed
+ANDI    r2, $PAD_A              ; A, newly pressed
 BRAN|== @demo_no_skip
 ; Bring the end forward to half a second from now, if it is further off than that
 MOVI    al, $LIB_FRAMES
@@ -701,19 +673,19 @@ BRSR    @ray_numbers            ; The ray tracer's line numbers
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #8
+CMPI    r1, $SCENE_BOARD
 BRAN|== @demo_update_done       ; The board is drawn in the main loop's wait
-CMPI    r1, #7
+CMPI    r1, $SCENE_QUAKE
 BRAN|!= @demo_scene_not_quake
 BRSR    @quake_update
 BRAN    @demo_update_done
 :demo_scene_not_quake
-CMPI    r1, #6
+CMPI    r1, $SCENE_OCEAN
 BRAN|!= @demo_scene_not_ocean
 BRSR    @ocean_update
 BRAN    @demo_update_done
 :demo_scene_not_ocean
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 BRAN|!= @demo_scene_not_ray
 MOVI    al, $LIB_FRAMES         ; The ray tracer's sprites are the swarm, moved every other frame
 LOAD    r1, (a)                 ; to leave the processor more time for the tracing
@@ -750,15 +722,15 @@ STOR    (a), r1
 ADDI    r1, $SCENE_FRAMES
 MOVI    al, $SCENE
 LOAD    r2, (a)
-CMPI    r2, #4
+CMPI    r2, $SCENE_NIGHT
 BRAN|!= @demo_time_not_night
 ADDI    r1, $NIGHT_EXTRA_FRAMES ; The song plays out
 :demo_time_not_night
-CMPI    r2, #5
+CMPI    r2, $SCENE_RAY
 BRAN|!= @demo_time_usual
 ADDI    r1, $RAY_EXTRA_FRAMES   ; The ray tracer takes its time
 :demo_time_usual
-CMPI    r2, #8
+CMPI    r2, $SCENE_BOARD
 BRAN|!= @demo_time_not_board
 ADDI    r1, $PCB_EXTRA_FRAMES
 :demo_time_not_board
@@ -766,7 +738,7 @@ MOVI    al, $SCENE_END
 STOR    (a), r1
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #2
+CMPI    r1, $SCENE_SHADOWS
 BRAN|== @demo_time_half
 MOVI    r1, $SPRITE_COUNT
 BRAN    @demo_time_spheres
@@ -1202,7 +1174,7 @@ STOR -(s), r1
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #3
+CMPI    r1, $SCENE_SUNRISE
 BRAN|>= @demo_irq_other         ; The same cost to the towers as one comparison
 MOVI    al, $NEXT_PAL
 LOAD    r1, (a)
@@ -1296,7 +1268,7 @@ STOR -(s), ll
 MOVI    r7, #16
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #1
+CMPI    r1, $SCENE_SWARM
 BRAN|!= @demo_size_known
 MOVI    al, $LIB_FRAMES
 LOAD    r1, (a)
@@ -1720,7 +1692,7 @@ MOVI    ah, $WRAM_SEGMENT       ; Moved every other frame, the ray tracer's sphe
 MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    r2, #0
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 MOVI|== r2, #0xFFFF
 MOVI    al, $SPEED_AGAIN
 STOR    (a), r2
@@ -1998,25 +1970,25 @@ BRSR    @pcb_scene              ; and so does the board
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #5
+CMPI    r1, $SCENE_RAY
 BRAN|!= @demo_prepare_not_ray
 BRSR    @ray_reset
 MOVI    r2, @demo_title_ray
 BRAN    @demo_prepare_string
 :demo_prepare_not_ray
 MOVI    r2, @demo_title_board
-CMPI    r1, #8
+CMPI    r1, $SCENE_BOARD
 BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_quake
-CMPI    r1, #7
+CMPI    r1, $SCENE_QUAKE
 BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_ocean
-CMPI    r1, #6
+CMPI    r1, $SCENE_OCEAN
 BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_night
-CMPI    r1, #4
+CMPI    r1, $SCENE_NIGHT
 BRAN|== @demo_prepare_string
-CMPI    r1, #3
+CMPI    r1, $SCENE_SUNRISE
 BRAN|!= @demo_prepare_not_sunrise
 BRSR    @sunrise_begin
 MOVI    ah, $WRAM_SEGMENT
@@ -2024,10 +1996,10 @@ MOVI    r2, @demo_title_sunrise
 BRAN    @demo_prepare_string
 :demo_prepare_not_sunrise
 MOVI    r2, @demo_title_towers
-CMPI    r1, #0
+CMPI    r1, $SCENE_TOWERS
 BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_swarm
-CMPI    r1, #1
+CMPI    r1, $SCENE_SWARM
 BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_shadows
 :demo_prepare_string
@@ -2094,7 +2066,7 @@ MOVI    al, $TITLE_LENGTH
 STOR    (a), r3
 MOVI    al, $SCENE
 LOAD    r1, (a)
-CMPI    r1, #1
+CMPI    r1, $SCENE_SWARM
 BRAN|!= @demo_prepare_centre
 BRSR    @demo_pack_strips
 :demo_prepare_centre
@@ -2203,10 +2175,9 @@ MOVI    r2, #0x60C1
 MOVR    r3, r1
 ANDI    r3, #7
 MOVI    ah, @demo_rainbow.u
-MOVI    al, @demo_rainbow
-SHFT[N] r3, LSL #1              ; One colour to a line, in the second word
-ADDI    r3, #1
-LOAD    r4, (r3, a)
+ADDI    r3, @demo_rainbow
+MOVR    al, r3
+LOAD    r4, (a)
 MOVI    ah, $VIDEO_SEGMENT
 MOVR    al, r2
 STOR    (a), r4
@@ -2248,7 +2219,7 @@ ADDI    r3, $TITLE_ROW
 MOVI    r1, #1                  ; The first letter's first tile
 MOVI    al, $SCENE
 LOAD    r2, (a)
-CMPI    r2, #1
+CMPI    r2, $SCENE_SWARM
 MOVI|== r1, #2                  ; The swarm's 8-word tiles start one on
 ORRI    r1, $TEXT_ENTRY
 MOVI    r6, #0                  ; Its palette
@@ -2310,7 +2281,7 @@ CMPR    r2, r3
 BRAN|== @demo_letters_done
 MOVI    al, $SCENE
 LOAD    r3, (a)
-CMPI    r3, #1
+CMPI    r3, $SCENE_SWARM
 BRAN|== @.2bit
 MOVR    r3, r2
 SHFT[N] r3, LSL #7
@@ -2438,57 +2409,33 @@ RETS
 ; The titles: capitals and spaces, two characters to a line, ending in 0
 ; "TOWERS"
 :demo_title_towers
-.DQ #0x0054004F
-.DQ #0x00570045
-.DQ #0x00520053
-.DQ #0x00000000
-; "SWARM"
+.STR "TOWERS"
 :demo_title_swarm
-.DQ #0x00530057
-.DQ #0x00410052
-.DQ #0x004D0000
+.STR "SWARM"
 :demo_title_shadows
-.DQ #0x00530048
-.DQ #0x00410044
-.DQ #0x004F0057
-.DQ #0x00530000
+.STR "SHADOWS"
 :demo_title_sunrise
-.DQ #0x00530055
-.DQ #0x004E0052
-.DQ #0x00490053
-.DQ #0x00450000
+.STR "SUNRISE"
 :demo_title_ray
-.DQ #0x00520041
-.DQ #0x00590054
-.DQ #0x00520041
-.DQ #0x00430045
-.DQ #0x00520000
+.STR "RAYTRACER"
 :demo_title_ocean
-.DQ #0x004F0043
-.DQ #0x00450041
-.DQ #0x004E0000
+.STR "OCEAN"
 :demo_title_board
-.DQ #0x0042004F
-.DQ #0x00410052
-.DQ #0x00440000
+.STR "BOARD"
 :demo_title_quake
-.DQ #0x00510055
-.DQ #0x0041004B
-.DQ #0x00450000
+.STR "QUAKE"
 :demo_title_night
-.DQ #0x004E0049
-.DQ #0x00470048
-.DQ #0x00540000
+.STR "NIGHT"
 ; The colours that roll along the letters
 :demo_rainbow
-.DQ #0x00007D08
-.DQ #0x00007E44
-.DQ #0x00007FA6
-.DQ #0x00002BA8
-.DQ #0x00001B9C
-.DQ #0x0000221F
-.DQ #0x0000515F
-.DQ #0x00007D58
+.DW #0x7D08
+.DW #0x7E44
+.DW #0x7FA6
+.DW #0x2BA8
+.DW #0x1B9C
+.DW #0x221F
+.DW #0x515F
+.DW #0x7D58
 ; The swarm scene's shades
 :demo_dusk
 .DQ #0x0C28142A

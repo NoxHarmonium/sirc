@@ -10,6 +10,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
+.INC "rom.sinc"
 
 .EQU $STAR_MAP                  #0xF000      ; Background 4's map is the title's
 .EQU $RAIN_MAP                  #0xF400
@@ -34,54 +35,11 @@
 :night_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @night_near_tiles
-MOVI    r2, @night_near_tiles.u
-MOVI    r3, $NEAR_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #128
-BRSR    @lib_memcpy
-MOVI    r1, @night_far_tiles
-MOVI    r2, @night_far_tiles.u
-MOVI    r3, $FAR_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #32
-BRSR    @lib_memcpy
-MOVI    r1, @night_rain_tiles
-MOVI    r2, @night_rain_tiles.u
-MOVI    r3, $RAIN_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #128
-BRSR    @lib_memcpy
-MOVI    r1, @night_star_tiles
-MOVI    r2, @night_star_tiles.u
-MOVI    r3, $STAR_TILES
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #192
-BRSR    @lib_memcpy
-MOVI    r1, @night_near_map
-MOVI    r2, @night_near_map.u
-MOVI    r3, $NEAR_MAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #2048
-BRSR    @lib_memcpy
-MOVI    r1, @night_far_map
-MOVI    r2, @night_far_map.u
-MOVI    r3, $FAR_MAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #2048
-BRSR    @lib_memcpy
-MOVI    r1, @night_rain_map
-MOVI    r2, @night_rain_map.u
-MOVI    r3, $RAIN_MAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_memcpy
-MOVI    r1, @night_star_map
-MOVI    r2, @night_star_map.u
-MOVI    r3, $STAR_CELLS
-MOVI    r4, $WRAM_SEGMENT
-MOVI    r5, #896
-BRSR    @lib_memcpy
+MOVI    ah, @.uploads.u
+MOVI    al, @.uploads
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_UPLOAD_LIST
+LJSR    l
 MOVI    r1, #0
 MOVI    r3, $CLEAR_CELLS
 MOVI    r4, $WRAM_SEGMENT
@@ -94,6 +52,40 @@ STOR    (a), r1
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
+:.uploads
+.DW #128
+.DQ @night_near_tiles
+.DW $VIDEO_SEGMENT
+.DW $NEAR_TILES
+.DW #32
+.DQ @night_far_tiles
+.DW $VIDEO_SEGMENT
+.DW $FAR_TILES
+.DW #128
+.DQ @night_rain_tiles
+.DW $VIDEO_SEGMENT
+.DW $RAIN_TILES
+.DW #192
+.DQ @night_star_tiles
+.DW $VIDEO_SEGMENT
+.DW $STAR_TILES
+.DW #2048
+.DQ @night_near_map
+.DW $VIDEO_SEGMENT
+.DW $NEAR_MAP
+.DW #2048
+.DQ @night_far_map
+.DW $VIDEO_SEGMENT
+.DW $FAR_MAP
+.DW #1024
+.DQ @night_rain_map
+.DW $VIDEO_SEGMENT
+.DW $RAIN_MAP
+.DW #896
+.DQ @night_star_map
+.DW $WRAM_SEGMENT
+.DW $STAR_CELLS
+.DW #0
 
 ; When the title changes, in vertical blanking: puts the stars in the title's map for this scene,
 ; and takes them out again for the next. Uses r1 to r7 (the DMA does).
@@ -105,9 +97,9 @@ MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    al, $NIGHT_SHOWN
 LOAD    r2, (a)
-CMPI    r1, #4
+CMPI    r1, $SCENE_NIGHT
 BRAN|== @.show
-CMPI    r1, #5                  ; The ray tracer keeps them, and has no time to copy them again
+CMPI    r1, $SCENE_RAY                  ; The ray tracer keeps them, and has no time to copy them again
 BRAN|!= @.clear
 CMPI    r2, #0
 BRAN|!= @.done

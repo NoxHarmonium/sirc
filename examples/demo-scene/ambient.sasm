@@ -51,10 +51,10 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r2, (a)
 MOVI    r3, $SURF
-CMPI    r2, #3
+CMPI    r2, $SCENE_SUNRISE
 BRAN|== @ambient_this
 MOVI    r3, $RAIN
-CMPI    r2, #4
+CMPI    r2, $SCENE_NIGHT
 BRAN|== @ambient_this
 CMPI    r2, $QUAKE
 BRAN|== @ambient_this
