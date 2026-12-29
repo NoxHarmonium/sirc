@@ -15,7 +15,7 @@
 ;; r6 = 0x0000 (failure code, zero means no failure)
 ;; r7 = 0x7773 (caller value preserved across the final emulated MULU)
 
-.EQU $PROGRAM_SEGMENT #0x0040
+.INC "../common/memory.sinc"
 .EQU $SCRATCH_SEGMENT #0x0000
 .EQU $FRAME_CALLER_AH #0
 .EQU $FRAME_CALLER_AL #1

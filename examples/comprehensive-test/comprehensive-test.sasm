@@ -2,7 +2,8 @@
 ; This test suite systematically exercises the SIRC-1 CPU instruction set
 
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0040
+.INC "../common/memory.sinc"
+.INC "../common/serial.sinc"
 .EQU $SCRATCH_SEGMENT               #0x00E2
 .EQU $TEST_RUNNER_STORAGE           #0x00E3
 .EQU $STACK                         #0x00E4
@@ -16,10 +17,6 @@
 ;; Variables
 .EQU $TEST_RESULT_OFFSET            #0x0000
 
-; Serial: SIRCULAR channel A, for waiting until the last message has left before stopping
-.EQU $SERIAL_SEGMENT                #0x00A0
-.EQU $SERIAL_STATUS                 #9
-.EQU $SERIAL_TXRDY                  #0x0002
 
 
 ; Exception vector table
@@ -227,7 +224,7 @@
 
     ; Test serial output
     MOVI r1, @test_start_message
-    MOVI r2, $PROGRAM_SEGMENT
+    MOVI r2, @test_start_message.u
     BRSR @print
 
     MOVI ah, #0x0001

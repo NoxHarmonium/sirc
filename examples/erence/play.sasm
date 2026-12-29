@@ -9,8 +9,7 @@
 
 ; The system's segments: SIRCAS (region 4), the debug device and working memory
 .EQU $AUDIO_SEGMENT                 #0x0080
-.EQU $DEBUG_SEGMENT                 #0x00E1
-.EQU $DEBUG_EXIT                    #0x0007
+.INC "../common/debug.sinc"
 .EQU $STACK_SEGMENT                 #0x0000
 
 ; Word offsets in the chip: SEQ_DONE, and the start of the memory window
@@ -62,8 +61,8 @@ BRAN|!= @tail_outer
 
 ; Ask the VM to exit through the debug device
 MOVI ah, $DEBUG_SEGMENT
-MOVI al, $DEBUG_EXIT
-MOVI r7, #1
+MOVI al, $DEBUG_EXIT_OFFSET
+MOVI r7, $DEBUG_EXIT_REQUEST
 STOR (a), r7
 
 :play_forever

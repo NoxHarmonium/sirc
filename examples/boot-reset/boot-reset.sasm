@@ -11,7 +11,6 @@
 .EQU $RAM_HIGH              #0x0000
 .EQU $RUN_MARKER            #0x1000     ; Working memory survives the reset, so it records the first run
 .EQU $RUN_MARKER_VALUE      #0xB007
-.EQU $TABLE_WORD            #0x0010     ; A word of the vector table that the example defines
 .EQU $TABLE_WORD_HIGH       #0x1234
 .EQU $PASSED                #0x600D
 .EQU $FAILED                #0xBAD0
@@ -19,7 +18,9 @@
 .ORG 0x0000
 .DQ @boot
 
+; A word of the vector table that the example defines
 .ORG 0x0010
+:table_word
 .DQ #0x12341234
 
 .ORG 0x0200
@@ -41,7 +42,7 @@ BRAN|== @second_run
 ; First run: mark it, corrupt a table word in RAM, leave stale values in the address registers, reset.
 MOVI    r1, $RUN_MARKER_VALUE
 STOR    (a), r1
-MOVI    al, $TABLE_WORD
+MOVI    al, @table_word
 MOVI    r2, #0xDEAD
 STOR    (a), r2
 MOVI    lh, #0x0040
@@ -49,7 +50,7 @@ MOVI    ll, #0x0004
 RSET
 
 :second_run
-MOVI    al, $TABLE_WORD
+MOVI    al, @table_word
 LOAD    r2, (a)
 MOVI    r6, $PASSED
 CMPI    r2, $TABLE_WORD_HIGH

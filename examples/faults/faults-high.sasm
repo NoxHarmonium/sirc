@@ -1,5 +1,5 @@
 ;; Segments
-.EQU $PROGRAM_SEGMENT               #0x0040
+.INC "../common/memory.sinc"
 .EQU $SCRATCH_SEGMENT               #0x00E2
 .EQU $PROGRAM_SEGMENT_HIGH          #0x00E3
 

@@ -11,10 +11,9 @@
 ;
 ;   r4 = 1 (IRQ4)   r3 = 2 (IRQ3)   r2 = 3 (IRQ2)   r1 = 4 + 5 = 9 (IRQ1, twice)   r5 = 6 (NMI)
 
-.EQU $DEBUG_SEGMENT                 #0x00E1
+.INC "../common/debug.sinc"
 .EQU $DEBUG_HELD_LINES              #0x0008
 .EQU $DEBUG_NMI                     #0x0005
-.EQU $DEBUG_EXIT                    #0x0007
 
 ; Enable IRQ1 to IRQ4 (bits 9 to 12 of SR)
 .EQU $ENABLE_MASKABLE               #0b0001_1110_0000_0000
@@ -63,8 +62,8 @@ BRAN|== @wait_for_the_nmi
 
 ; Stop the simulator via the debug device
 MOVI[N] ah, $DEBUG_SEGMENT
-MOVI[N] al, $DEBUG_EXIT
-MOVI[N] r6, #1
+MOVI[N] al, $DEBUG_EXIT_OFFSET
+MOVI[N] r6, $DEBUG_EXIT_REQUEST
 STOR    (a), r6
 
 ; Each handler clears its own line by storing the lines that are still held. They are taken in

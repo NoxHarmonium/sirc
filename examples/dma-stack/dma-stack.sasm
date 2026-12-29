@@ -27,24 +27,10 @@
 .EQU $PUSH_COMMAND #0x29A7
 ; Fault metadata encoding of DMAR s,#7: ID 2, op 8, pair s, forward, count 7.
 .EQU $POP_COMMAND #0x2887
-; EU fault link holding the retry PC and SR; its PC is advanced after emulation.
-.EQU $FAULT_LINK #6
-; EU fault metadata link whose address field reports the rejected command.
-.EQU $FAULT_METADATA_LINK #7
-; Size of one instruction in words; skip the successfully emulated COP call.
-.EQU $INSTRUCTION_WORDS #2
+.INC "../common/debug.sinc"
+.INC "../common/faults.sinc"
 ; Marker set only by the missing-chip handler, so checks prove the selected path.
 .EQU $SOFTWARE_PATH #1
-; Result signature written only after stack layout and all restored registers pass.
-.EQU $CHECK_PASSED #0xCAFE
-; Result signature used if a stack, register or unsupported-command check fails.
-.EQU $CHECK_FAILED #0xDEAD
-; Simulator debug MMIO segment used to terminate the example.
-.EQU $DEBUG_SEGMENT #0x00E1
-; Word offset of the debug device exit-request register.
-.EQU $DEBUG_EXIT_OFFSET #7
-; Value which requests simulator exit when written to DEBUG_EXIT_OFFSET.
-.EQU $DEBUG_EXIT_REQUEST #1
 
 .ORG 0x0000
 .DQ @boot

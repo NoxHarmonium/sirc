@@ -40,28 +40,14 @@
 .EQU $MULU_COMMAND #0x3000
 ; Fault metadata command identifying unsigned 32-by-16 division.
 .EQU $DIVU_COMMAND #0x3200
-; EU fault link whose retry PC must skip the successfully emulated instruction.
-.EQU $FAULT_LINK #6
-; EU metadata link reporting the raw missing-coprocessor command.
-.EQU $FAULT_METADATA_LINK #7
-; Instruction length in words, used when advancing the saved retry PC.
-.EQU $INSTRUCTION_WORDS #2
+.INC "../common/debug.sinc"
+.INC "../common/faults.sinc"
 ; Number of shift/add or shift/subtract iterations for each software operation.
 .EQU $WORD_BITS #16
 ; Maths status E|DZ; preserve r1:r2 and return this in r3 on division by zero.
 .EQU $MATHS_ZERO_DIVISOR #3
 ; Maths status E|OV; preserve r1:r2 when an unsigned quotient exceeds 65535.
 .EQU $MATHS_QUOTIENT_OVERFLOW #5
-; Final r6 signature proving convergence and both square-bound checks passed.
-.EQU $CHECK_PASSED #0xCAFE
-; Final r6 signature if an arithmetic status or result check fails.
-.EQU $CHECK_FAILED #0xDEAD
-; Simulator debug MMIO segment, addressed through s for exit.
-.EQU $DEBUG_SEGMENT #0x00E1
-; Debug device word offset accepting the simulator exit request.
-.EQU $DEBUG_EXIT_OFFSET #7
-; Value written to the debug exit register after reporting the result.
-.EQU $DEBUG_EXIT_REQUEST #1
 
 .ORG 0
 .DQ @boot

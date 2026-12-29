@@ -1,0 +1,3 @@
+; Where things are in the SIRCLE memory map.
+
+.EQU $PROGRAM_SEGMENT        #0x0040   ; Region 2, the cartridge, where the program runs
