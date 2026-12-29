@@ -24,7 +24,9 @@ pub enum RefType {
 pub struct SymbolDefinition {
     pub name: String,
     pub offset: u32,
-    /// The source line of the label, counted from 1, or 0 if it did not come from source
+    /// Which of the object's sources holds the label, as an index into the debug info
+    pub file: u32,
+    /// The line of the label in that source, counted from 1, or 0 if it did not come from source
     pub line: u32,
 }
 
@@ -50,9 +52,21 @@ pub struct ObjectDefinition {
 /// The start of every object file.
 const OBJECT_MAGIC: &[u8] = b"SIRCOBJ";
 /// Increase this when the layout of an object, or of the program in it, changes.
-const OBJECT_VERSION: u8 = 2;
+const OBJECT_VERSION: u8 = 3;
 
 impl ObjectDefinition {
+    /// The name of one of the object's sources, for messages. `index` is the object's place in
+    /// the link, used when it did not come from source.
+    pub fn source_name(&self, index: usize, file: u32) -> String {
+        self.debug_info
+            .as_ref()
+            .and_then(|info| info.sources.get(file as usize))
+            .map_or_else(
+                || format!("object {}", index + 1),
+                |source| source.filename.clone(),
+            )
+    }
+
     /// The contents of an object file.
     pub fn to_bytes(&self) -> Result<Vec<u8>, postcard::Error> {
         let mut bytes = [OBJECT_MAGIC, &[OBJECT_VERSION]].concat();
@@ -86,10 +100,7 @@ pub fn try_merge_object_definitions(
     let mut definitions = HashMap::new();
     for (index, object) in object_definitions.iter().enumerate() {
         for symbol in &object.symbols {
-            let filename = object.debug_info.as_ref().map_or_else(
-                || format!("object {}", index + 1),
-                |info| info.original_filename.clone(),
-            );
+            let filename = object.source_name(index, symbol.file);
             let location = if symbol.line == 0 {
                 format!("{filename} (byte offset {})", symbol.offset)
             } else {
@@ -120,6 +131,7 @@ pub fn try_merge_object_definitions(
             .map(|s| SymbolDefinition {
                 name: s.name.clone(),
                 offset: prev_offset + s.offset,
+                file: s.file,
                 line: s.line,
             })
             .collect();
@@ -140,15 +152,13 @@ pub fn try_merge_object_definitions(
         if let Some(debug_info) = &object_definition.debug_info {
             let prev_offset_words = prev_offset / INSTRUCTION_SIZE_WORDS;
             let offset_mapping = debug_info
-                .program_to_input_offset_mapping
+                .program_to_source_mapping
                 .iter()
                 .map(|(k, v)| (k + prev_offset_words, *v))
                 .collect();
             let offset_debug_info = ObjectDebugInfo {
-                original_filename: debug_info.original_filename.clone(),
-                original_input: debug_info.original_input.clone(),
-                program_to_input_offset_mapping: offset_mapping,
-                checksum: debug_info.checksum.clone(),
+                sources: debug_info.sources.clone(),
+                program_to_source_mapping: offset_mapping,
             };
             debug_info_map.insert(prev_offset_words, offset_debug_info);
         }

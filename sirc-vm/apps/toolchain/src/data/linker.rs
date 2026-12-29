@@ -55,16 +55,13 @@ fn resolve_data_symbol_ref_bytes(
 fn placements(
     objects: &[ObjectDefinition],
     segment_offset: u32,
-) -> impl Iterator<Item = (u32, String, &ObjectDefinition)> {
+) -> impl Iterator<Item = (u32, String, usize, &ObjectDefinition)> {
     let mut base = segment_offset;
     objects.iter().enumerate().map(move |(index, object)| {
-        let file = object.debug_info.as_ref().map_or_else(
-            || format!("object {}", index + 1),
-            |info| info.original_filename.clone(),
-        );
+        let file = object.source_name(index, 0);
         let address = base;
         base = base.saturating_add(object_words(object));
-        (address, file, object)
+        (address, file, index, object)
     })
 }
 
@@ -75,7 +72,7 @@ fn object_words(object: &ObjectDefinition) -> u32 {
 /// Lists where each object of a link ended up and how big it is, in words.
 pub fn object_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
     let mut listing = "address   words     file\n".to_string();
-    for (address, file, object) in placements(objects, segment_offset) {
+    for (address, file, _, object) in placements(objects, segment_offset) {
         let words = object_words(object);
         // Writing to a String cannot fail.
         let _ = writeln!(listing, "0x{address:06X}  0x{words:06X}  {file}");
@@ -86,10 +83,11 @@ pub fn object_listing(objects: &[ObjectDefinition], segment_offset: u32) -> Stri
 /// Lists where each object and each label of a link ended up, as word addresses.
 pub fn map_listing(objects: &[ObjectDefinition], segment_offset: u32) -> String {
     let mut symbols = Vec::new();
-    for (base, file, object) in placements(objects, segment_offset) {
+    for (base, _, index, object) in placements(objects, segment_offset) {
         symbols.extend(object.symbols.iter().map(|symbol| {
             let address = base + symbol.offset / INSTRUCTION_SIZE_WORDS;
-            (address, symbol.name.clone(), file.clone())
+            let file = object.source_name(index, symbol.file);
+            (address, symbol.name.clone(), file)
         }));
     }
     symbols.sort();

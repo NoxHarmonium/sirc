@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sirc_debug_info::{ObjectDebugInfo, ProgramDebugInfo};
+use sirc_debug_info::{ObjectDebugInfo, ProgramDebugInfo, SourceFile, SourcePosition};
 use sirc_vm::utils::lines::{translate_line_column_to_pc, translate_pc_to_line_column};
 
 static TEST_SOURCE_FILE_CONTENTS: &str = r"; Reserved space for 128x32 bit exception vectors
@@ -25,28 +25,72 @@ NOOP
 ; Halt CPU
 STOR    (a), r1";
 
-// TODO: Add tests for multiple source files for PC <-> Line/Column translation
-// category=Testing
+#[test]
+pub fn a_line_in_an_included_file_translates_both_ways() {
+    let source = |filename: &str, content: &str| SourceFile {
+        filename: filename.to_string(),
+        content: content.to_string(),
+        checksum: String::new(),
+    };
+    let debug_info = ProgramDebugInfo {
+        debug_info_map: BTreeMap::from([(
+            0,
+            ObjectDebugInfo {
+                sources: vec![
+                    source("main.sasm", "NOOP\nNOOP\n"),
+                    source("lib.sasm", "; lib\nNOOP\n"),
+                ],
+                program_to_source_mapping: BTreeMap::from([
+                    (0, SourcePosition { file: 0, offset: 0 }),
+                    (2, SourcePosition { file: 1, offset: 6 }),
+                    (4, SourcePosition { file: 0, offset: 5 }),
+                ]),
+            },
+        )]),
+    };
+
+    assert_eq!(
+        Some((2, 1, "lib.sasm".to_string())),
+        translate_pc_to_line_column(&debug_info, 2)
+    );
+    assert_eq!(
+        Some(2),
+        translate_line_column_to_pc(&debug_info, "lib.sasm", (2, 1))
+    );
+    assert_eq!(
+        Some(4),
+        translate_line_column_to_pc(&debug_info, "main.sasm", (2, 1))
+    );
+    // Nothing in the included file comes before its first instruction
+    assert_eq!(
+        None,
+        translate_line_column_to_pc(&debug_info, "lib.sasm", (1, 1))
+    );
+}
 
 fn get_debug_info() -> ProgramDebugInfo {
     ProgramDebugInfo {
         debug_info_map: BTreeMap::from([(
             0,
             ObjectDebugInfo {
-                checksum: "91ee2c63df623437ce2af12bba2f40fa2401783ea349e838914cc31b3fbb2f95"
-                    .to_string(),
-                original_filename: "UNIT_TEST.sasm".to_string(),
-                original_input: TEST_SOURCE_FILE_CONTENTS.to_string(),
-                program_to_input_offset_mapping: BTreeMap::from([
-                    (0x0200, 92),
-                    (0x0202, 107),
-                    (0x0204, 122),
-                    (0x0206, 145),
-                    (0x0208, 217),
-                    (0x020A, 232),
-                    (0x020C, 247),
-                    (0x020E, 264),
-                ]),
+                sources: vec![SourceFile {
+                    filename: "UNIT_TEST.sasm".to_string(),
+                    content: TEST_SOURCE_FILE_CONTENTS.to_string(),
+                    checksum: String::new(),
+                }],
+                program_to_source_mapping: BTreeMap::from(
+                    [
+                        (0x0200, 92),
+                        (0x0202, 107),
+                        (0x0204, 122),
+                        (0x0206, 145),
+                        (0x0208, 217),
+                        (0x020A, 232),
+                        (0x020C, 247),
+                        (0x020E, 264),
+                    ]
+                    .map(|(pc, offset)| (pc, SourcePosition { file: 0, offset })),
+                ),
             },
         )]),
     }

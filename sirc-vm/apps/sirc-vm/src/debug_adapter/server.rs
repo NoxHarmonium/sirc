@@ -117,13 +117,14 @@ pub fn start_server(
     let sources: HashMap<String, (Source, String)> = program_debug_info
         .debug_info_map
         .values()
+        .flat_map(|d| &d.sources)
         .map(|d| {
             (
-                d.original_filename.clone(),
+                d.filename.clone(),
                 (
                     Source {
-                        name: Some(d.original_filename.clone()),
-                        path: Some(d.original_filename.clone()),
+                        name: Some(d.filename.clone()),
+                        path: Some(d.filename.clone()),
                         source_reference: None,
                         presentation_hint: None,
                         origin: None,
@@ -134,7 +135,7 @@ pub fn start_server(
                             checksum: d.checksum.clone(),
                         }]),
                     },
-                    d.original_input.clone(),
+                    d.content.clone(),
                 ),
             )
         })
