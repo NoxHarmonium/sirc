@@ -1,0 +1,1314 @@
+; Two consoles draw one Mandelbrot set between them, over serial channel B (controller port 2).
+; README.md says how to run it.
+;
+; Both consoles run this same program. First they agree who leads, then the leader hands out bands
+; of the picture (a row of tiles, four dot rows) as each console asks, and every dot row drawn is
+; sent to the other one, so both screens end with the whole picture. The colours say who drew what:
+; blue is the leader, orange the follower. A console that hears nothing for a while draws the rest
+; by itself.
+;
+; Characters arrive by interrupt (IRQ2) into a ring buffer, which the main program empties between
+; dots. The vertical sync handler copies what has changed into video memory.
+;
+; The messages, one byte of kind and then its operands:
+;   'H'              is anyone there? Sent twice a second until the roles are agreed
+;   'N' hi lo        my number in the draw for leader: the higher one leads
+;   'A'              follower: give me a band
+;   'W' band         leader: draw this one
+;   'D' row 64bytes  a finished dot row, two dots a byte, the left one in the high nibble
+;   'F'              leader: you have everything
+;   'K'              follower: so do I, goodbye
+
+.INC "../demo-scene/hardware.sinc"
+.INC "../common/debug.sinc"
+
+;;;;;;; System ROM jump table (SIRCLE system manual, "ROM Routines")
+
+.EQU $ROM_MEM_COPY              #0x0220
+.EQU $ROM_MEM_FILL              #0x0224
+.EQU $ROM_VID_INIT              #0x022A
+.EQU $ROM_TXT_INIT              #0x0232
+.EQU $ROM_TXT_AT                #0x0234
+.EQU $ROM_TXT_PUTS              #0x0238
+.EQU $ROM_PAD_READ              #0x0254
+.EQU $ROM_PAD_HELD              #0x0256
+.EQU $ROM_SER_INIT              #0x025E
+.EQU $ROM_SER_PUTC              #0x0260
+.EQU $ROM_SER_POLL              #0x0264
+.EQU $ROM_MATH_FIXMUL           #0x0278
+
+;;;;;;; SIRCULAR
+
+.EQU $PORT_MODE                 #18
+.EQU $PORT_2_IS_SERIAL          #0x0001
+.EQU $B_IMASK                   #15
+.EQU $RXINT                     #0x0001
+.EQU $CHANNEL_B                 #1
+.EQU $BAUD_38400                #7
+
+;;;;;;; The picture
+
+; 128 by 112 dots, each 2 pixels square: 32 by 28 tiles, a tile being 4 by 4 dots
+.EQU $DOT_ROWS                  #112
+.EQU $BANDS                     #28         ; A band is a row of tiles: four dot rows
+.EQU $ROW_BYTES                 #64         ; Two dots a byte
+.EQU $BAND_WORDS                #512
+.EQU $MAX_ITERATIONS            #32
+
+; The part of the plane shown, 16.16: x from -2.25, y from -1.4, 0.025 a dot
+.EQU $STEP                      #0x0666
+.EQU $LEFT_HI                   #0xFFFD
+.EQU $LEFT_LO                   #0xC000
+.EQU $TOP_HI                    #0xFFFE
+.EQU $TOP_LO                    #0x9AB0
+
+.EQU $PICTURE_TILES             #0x8000     ; Video memory: tile n is (row * 32) + column
+.EQU $TEXT_TILES                #0xC000
+.EQU $TEXT_MAP                  #0xE000     ; Background 1
+.EQU $PICTURE_MAP               #0xE800     ; Background 2
+.EQU $PALETTE_STEP              #0x0400     ; In a map entry
+.EQU $TEXT_PALETTE_CONFIG       #0x4002     ; 16 colours from entry 0x40
+.EQU $PICTURE_PALETTE_CONFIG    #0x0002     ; 16 colours from entry 0: the leader's, then 16 more
+.EQU $SHOW_CONFIG               #0x1878     ; Mode 1, full brightness, backgrounds 1 and 2
+
+.EQU $WHITE_COLOUR              #0x7FFF
+
+;;;;;;; Timing, in frames
+
+.EQU $HELLO_EVERY               #30
+.EQU $PARTNER_LOST              #3600       ; A minute of silence, after which a console carries on alone
+.EQU $LINGER                    #30         ; For the last characters to leave
+
+;;;;;;; Working memory
+
+.EQU $FRAMES                    #0x0200     ; Vertical syncs
+.EQU $RX_HEAD                   #0x0201     ; Where the handler puts the next character
+.EQU $RX_TAIL                   #0x0202     ; Where the program takes the next one
+.EQU $ROLE                      #0x0203     ; 0 not agreed, 1 leader, 2 follower
+.EQU $NUMBER                    #0x0204     ; Mine in the draw, 0 until there is one
+.EQU $SPINS                     #0x0205     ; Times round the waiting loop, for the draw
+.EQU $HEARD_AT                  #0x0206     ; The frame of the last character
+.EQU $SAID_HELLO_AT             #0x0207
+.EQU $NEXT_BAND                 #0x0208     ; Leader: the next one to hand out
+.EQU $MY_ROW                    #0x0209     ; The dot row being drawn
+.EQU $MY_ROWS_LEFT              #0x020A     ; Of my band
+.EQU $ROWS_HAD                  #0x020B     ; Dot rows of the picture I have, either console's
+.EQU $ALONE                     #0x020C
+.EQU $FINISHED                  #0x020D     ; The other console has said goodbye, or said 'F'
+.EQU $MESSAGE                   #0x020E     ; The kind being received, 0 between messages
+.EQU $MESSAGE_AT                #0x020F     ; Operand bytes received
+.EQU $DOT_X                     #0x0211
+.EQU $ITERATION                 #0x0212
+.EQU $CX                        #0x0214     ; The dot's point, 16.16: high word, low word
+.EQU $CY                        #0x0216
+.EQU $ZX                        #0x0218
+.EQU $ZY                        #0x021A
+.EQU $XX                        #0x021C
+.EQU $YY                        #0x021E
+
+.EQU $BAND_DIRTY                #0x0220     ; 28 words: copy this band to video memory
+.EQU $BAND_OWNER                #0x0240     ; 28 words: 0 nobody yet, 1 the leader, 2 the follower
+.EQU $ROW_HAVE                  #0x0260     ; 112 words: the same, for each dot row
+.EQU $ROW_BUFFER                #0x0300     ; 64 bytes, one to a word: the row drawn or received
+.EQU $INCOMING                  #0x0340     ; The operands of the message being received
+.EQU $INCOMING_ROW              #0x0341     ; The 64 bytes of a 'D', after its row number
+.EQU $RX_RING                   #0x0400     ; 256 words
+.EQU $MAP_SHADOW                #0x0500     ; 32 words: one row of the picture's map
+.EQU $PICTURE                   #0x4000     ; 0x3800 words, laid out as the tiles are
+.EQU $STACK_TOP                 #0xF000
+
+;;;;;;; Vector table
+
+.ORG 0x0000
+.DQ #0x00200210                 ; Reset: the system ROM's start-up routine
+
+.ORG 0x0020
+.DQ @vsync                      ; Level 5
+
+.ORG 0x0080
+.DQ @serial_interrupt           ; Level 2: SIRCULAR
+
+;;;;;;; Cartridge header (SIRCLE system manual, "The Cartridge Header")
+
+.ORG 0x0200
+.DB "SIRC"
+.DQ #0x00010000                 ; Header version 1, no flags
+.DQ @main
+.DQ #0                          ; Check length and
+.DQ #0                          ; CRC-32: header.py fills both in
+.DQ #0x01000000
+.DB "SERIAL FRACTAL                  "
+.ORG 0x0240
+
+;;;;;;; Start
+
+:main
+MOVI    sh, $WRAM_SEGMENT
+MOVI    sl, $STACK_TOP
+
+; The two vectors, from the cartridge into working memory
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVI    lh, $WRAM_SEGMENT
+MOVI    al, #0x0020
+MOVI    ll, #0x0020
+LOAD    r1, (a)
+STOR    (l), r1
+LOAD    r1, (#1, a)
+STOR    (#1, l), r1
+MOVI    al, #0x0080
+MOVI    ll, #0x0080
+LOAD    r1, (a)
+STOR    (l), r1
+LOAD    r1, (#1, a)
+STOR    (#1, l), r1
+
+; Variables, and the picture
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+MOVI    r1, #0
+MOVI    r2, #0x0200
+BRSR    @fill
+MOVI    al, $PICTURE
+MOVI    r1, #0
+MOVI    r2, #0x3800
+BRSR    @fill
+
+BRSR    @video_init
+BRSR    @serial_init
+ORRI    sr, $SR_ENABLE_IRQS
+
+;;;;;;; Who leads
+
+:agree
+BRSR    @receive
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @agreed
+MOVI    al, $SPINS
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+MOVI    al, $SAID_HELLO_AT
+LOAD    r2, (a)
+MOVR    r3, r1
+SUBR    r3, r2
+CMPI    r3, $HELLO_EVERY
+BRAN|LO @agree
+STOR    (a), r1
+MOVI    r1, #0x48               ; 'H'
+BRSR    @send
+; A number that has been drawn is said again, in case the other end had not been listening
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+CMPI    r1, #0
+BRSR|!= @send_number
+BRAN    @agree
+
+:agreed
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+MOVI    al, $HEARD_AT
+STOR    (a), r1
+BRSR    @show_role
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #2
+BRSR|== @ask
+
+;;;;;;; Draw
+
+:work
+BRSR    @receive
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROWS_HAD
+LOAD    r1, (a)
+CMPI    r1, $DOT_ROWS
+BRAN|== @complete
+
+MOVI    al, $MY_ROWS_LEFT
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @draw
+MOVI    al, $ALONE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @find_missing
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #1
+BRAN|!= @idle
+; The leader takes the next band for itself
+MOVI    al, $NEXT_BAND
+LOAD    r1, (a)
+CMPI    r1, $BANDS
+BRAN|HS @idle
+MOVR    r2, r1
+ADDI    r2, #1
+STOR    (a), r2
+BRSR    @take_band
+BRAN    @work
+
+:draw
+BRSR    @draw_row
+BRSR    @keep_row
+BRSR    @send_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MY_ROW
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+MOVI    al, $MY_ROWS_LEFT
+LOAD    r1, (a)
+SUBI    r1, #1
+STOR    (a), r1
+BRAN|!= @work
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #2
+BRSR|== @ask
+BRAN    @work
+
+; Alone: draw the first dot row that nobody has
+:find_missing
+MOVI    r2, #0
+:.next
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROW_HAVE
+ADDR    al, r2
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @.found
+ADDI    r2, #1
+CMPI    r2, $DOT_ROWS
+BRAN|!= @.next
+BRAN    @work
+:.found
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MY_ROW
+STOR    (a), r2
+MOVI    al, $MY_ROWS_LEFT
+MOVI    r1, #1
+STOR    (a), r1
+BRAN    @work
+
+; Nothing to draw. Give up on the other console if it has said nothing for a long time.
+:idle
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+MOVI    al, $HEARD_AT
+LOAD    r2, (a)
+SUBR    r1, r2
+CMPI    r1, $PARTNER_LOST
+BRAN|LO @.wait
+MOVI    al, $ALONE
+MOVI    r1, #1
+STOR    (a), r1
+BRAN    @work
+:.wait
+WAIT
+BRAN    @work
+
+;;;;;;; The whole picture is here
+
+:complete
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ALONE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.said
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #1
+BRAN|!= @.follower
+; The leader says so and waits for the goodbye
+MOVI    r1, #0x46               ; 'F'
+BRSR    @send
+BRSR    @wait_finished
+BRAN    @.said
+:.follower
+BRSR    @wait_finished
+MOVI    r1, #0x4B               ; 'K'
+BRSR    @send
+:.said
+BRSR    @show_done
+MOVI    r1, $LINGER
+BRSR    @wait_frames
+
+; Start on controller 1 ends the program, for the runs with no window
+:show
+WAIT
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_PAD_READ
+LJSR    l
+MOVI    r1, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_PAD_HELD
+LJSR    l
+ANDI    r1, $PAD_START
+BRAN|== @show
+; In the register dump: r1 = the dot rows had, r5 = 0 (no fault), r7 = 1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROWS_HAD
+LOAD    r1, (a)
+MOVI    r5, #0
+MOVI    ah, $DEBUG_SEGMENT
+MOVI    al, $DEBUG_EXIT_OFFSET
+MOVI    r7, #1
+STOR    (a), r7
+:.stopped
+BRAN    @.stopped
+
+; Until the other console's last word, or long enough without it
+:wait_finished
+STOR    -(s), lh
+STOR    -(s), ll
+:.wait
+BRSR    @receive
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FINISHED
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.done
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+MOVI    al, $HEARD_AT
+LOAD    r2, (a)
+SUBR    r1, r2
+CMPI    r1, $PARTNER_LOST
+BRAN|LO @.wait
+:.done
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; In: r1 = frames
+:wait_frames
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+LOAD    r2, (a)
+ADDR    r2, r1
+:.wait
+WAIT
+LOAD    r1, (a)
+CMPR    r1, r2
+BRAN|!= @.wait
+RETS
+
+;;;;;;; Bands and rows
+
+; In: r1 = band, which is mine to draw
+:take_band
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r2, (a)
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_OWNER
+ADDR    al, r1
+STOR    (a), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_DIRTY
+ADDR    al, r1
+MOVI    r2, #1
+STOR    (a), r2                 ; So that the colour of the band shows who has it
+SHFT    r1, LSL #2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MY_ROW
+STOR    (a), r1
+MOVI    al, $MY_ROWS_LEFT
+MOVI    r1, #4
+STOR    (a), r1
+RETS
+
+; Follower: ask the leader for a band
+:ask
+MOVI    r1, #0x41               ; 'A'
+BRAN    @send
+
+; Puts $ROW_BUFFER into the picture as dot row $MY_ROW, drawn by me
+:keep_row
+MOVI    r7, $ROW_BUFFER
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r2, (a)
+MOVI    al, $MY_ROW
+LOAD    r1, (a)
+; Falls through
+
+; In: r1 = dot row, r2 = who drew it, r7 = where its 64 bytes are
+:store_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROW_HAVE
+ADDR    al, r1
+LOAD    r3, (a)
+STOR    (a), r2
+CMPI    r3, #0
+BRAN|!= @.counted
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROWS_HAD
+LOAD    r3, (a)
+ADDI    r3, #1
+STOR    (a), r3
+:.counted
+MOVR    r3, r1
+SHFT    r3, LSR #2              ; The band
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_OWNER
+ADDR    al, r3
+STOR    (a), r2
+; The picture's words for this row: in each of the band's 32 tiles, line (row % 4) * 2 and the next,
+; 2 words a line
+SHFT    r3, LSL #9
+ADDI    r3, $PICTURE
+MOVR    r4, r1
+ANDI    r4, #3
+SHFT    r4, LSL #2
+ADDR    r3, r4
+MOVI    r5, #0                  ; Byte of the row
+:.byte
+MOVR    al, r7
+ADDR    al, r5
+LOAD    r2, (a)
+; 0x00AB becomes the word 0xAABB: two dots, each two pixels wide
+MOVR    r4, r2
+ANDI    r4, #0x00F0
+MOVR    r6, r4
+SHFT    r6, LSL #4
+ORRR    r4, r6
+SHFT    r4, LSL #4
+ANDI    r2, #0x000F
+MOVR    r6, r2
+SHFT    r6, LSL #4
+ORRR    r2, r6
+ORRR    r2, r4
+MOVR    al, r3
+STOR    (a), r2
+ADDI    al, #2                  ; The line below
+STOR    (a), r2
+; The other word of this tile's line, then the next tile
+MOVR    r4, r5
+ANDI    r4, #1
+CMPI    r4, #0
+BRAN|!= @.next_tile
+ADDI    r3, #1
+BRAN    @.counted_byte
+:.next_tile
+ADDI    r3, #15
+:.counted_byte
+ADDI    r5, #1
+CMPI    r5, $ROW_BYTES
+BRAN|!= @.byte
+SHFT    r1, LSR #2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_DIRTY
+ADDR    al, r1
+MOVI    r2, #1
+STOR    (a), r2
+RETS
+
+; Draws dot row $MY_ROW into $ROW_BUFFER, listening between dots
+:draw_row
+STOR    -(s), lh
+STOR    -(s), ll
+; cy = top + row * step
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MY_ROW
+LOAD    r1, (a)
+MOVI    r2, #0
+MOVI    r3, #0
+MOVI    r4, $STEP
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MATH_FIXMUL
+LJSR    l
+ADDI    r2, $TOP_LO
+ADCI    r1, $TOP_HI
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CY
+STOR    (a), r1
+STOR    (#1, a), r2
+MOVI    al, $CX
+MOVI    r1, $LEFT_HI
+MOVI    r2, $LEFT_LO
+STOR    (a), r1
+STOR    (#1, a), r2
+MOVI    al, $DOT_X
+MOVI    r1, #0
+STOR    (a), r1
+:.dot
+BRSR    @receive
+BRSR    @colour_of_dot           ; r1 = 1 to 15
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $DOT_X
+LOAD    r2, (a)
+MOVR    r3, r2
+SHFT    r3, LSR #1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROW_BUFFER
+ADDR    al, r3
+ANDI    r2, #1
+CMPI    r2, #0
+BRAN|!= @.right
+SHFT    r1, LSL #4
+STOR    (a), r1
+BRAN    @.next
+:.right
+LOAD    r3, (a)
+ORRR    r1, r3
+STOR    (a), r1
+:.next
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CX
+LOAD    r2, (#1, a)
+LOAD    r1, (a)
+ADDI    r2, $STEP
+ADCI    r1, #0
+STOR    (a), r1
+STOR    (#1, a), r2
+MOVI    al, $DOT_X
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+CMPI    r1, #128
+BRAN|!= @.dot
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; The Mandelbrot iteration for the point $CX, $CY. Out: r1 = its colour, 1 to 15.
+:colour_of_dot
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ZX
+MOVI    r1, #0
+STOR    (a), r1
+STOR    (#1, a), r1
+STOR    (#2, a), r1             ; $ZY follows $ZX
+STOR    (#3, a), r1
+MOVI    al, $ITERATION
+STOR    (a), r1
+:.iterate
+; xx = x * x, yy = y * y
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ZX
+LOAD    r1, (a)
+LOAD    r2, (#1, a)
+MOVR    r3, r1
+MOVR    r4, r2
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MATH_FIXMUL
+LJSR    l
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $XX
+STOR    (a), r1
+STOR    (#1, a), r2
+MOVI    al, $ZY
+LOAD    r1, (a)
+LOAD    r2, (#1, a)
+MOVR    r3, r1
+MOVR    r4, r2
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MATH_FIXMUL
+LJSR    l
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $YY
+STOR    (a), r1
+STOR    (#1, a), r2
+; Escaped once xx + yy reaches 4
+MOVI    al, $XX
+LOAD    r3, (a)
+LOAD    r4, (#1, a)
+ADDR    r4, r2
+ADCR    r3, r1
+CMPI    r3, #4
+BRAN|HS @.escaped
+; y = 2xy + cy
+MOVI    al, $ZX
+LOAD    r1, (a)
+LOAD    r2, (#1, a)
+LOAD    r3, (#2, a)
+LOAD    r4, (#3, a)
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MATH_FIXMUL
+LJSR    l
+ADDR    r2, r2
+ADCR    r1, r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CY
+LOAD    r3, (a)
+LOAD    r4, (#1, a)
+ADDR    r2, r4
+ADCR    r1, r3
+MOVI    al, $ZY
+STOR    (a), r1
+STOR    (#1, a), r2
+; x = xx - yy + cx
+MOVI    al, $XX
+LOAD    r1, (a)
+LOAD    r2, (#1, a)
+LOAD    r3, (#2, a)             ; $YY follows $XX
+LOAD    r4, (#3, a)
+SUBR    r2, r4
+SBCR    r1, r3
+MOVI    al, $CX
+LOAD    r3, (a)
+LOAD    r4, (#1, a)
+ADDR    r2, r4
+ADCR    r1, r3
+MOVI    al, $ZX
+STOR    (a), r1
+STOR    (#1, a), r2
+MOVI    al, $ITERATION
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+CMPI    r1, $MAX_ITERATIONS
+BRAN|!= @.iterate
+MOVI    r1, #15                 ; Never escaped: in the set
+BRAN    @.done
+:.escaped
+; 1 to 14, round and round
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ITERATION
+LOAD    r1, (a)
+CMPI    r1, #14
+BRAN|LO @.below
+SUBI    r1, #14
+CMPI    r1, #14
+BRAN|LO @.below
+SUBI    r1, #14
+:.below
+ADDI    r1, #1
+:.done
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+;;;;;;; Talking
+
+; Channel B on port 2, 38,400 baud, interrupting when a character arrives
+:serial_init
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    ah, $IO_SEGMENT
+MOVI    al, $PORT_MODE
+MOVI    r1, $PORT_2_IS_SERIAL
+STOR    (a), r1
+MOVI    r1, $CHANNEL_B
+MOVI    r2, $BAUD_38400
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SER_INIT
+LJSR    l
+MOVI    ah, $IO_SEGMENT
+MOVI    al, $B_IMASK
+MOVI    r1, $RXINT
+STOR    (a), r1
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; In: r1 = character. Changes r1 to r5 and a.
+:send
+STOR    -(s), lh
+STOR    -(s), ll
+MOVR    r2, r1
+MOVI    r1, $CHANNEL_B
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SER_PUTC
+LJSR    l
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+:send_number
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #0x4E               ; 'N'
+BRSR    @send
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+SHFT    r1, LSR #8
+BRSR    @send
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+ANDI    r1, #0x00FF
+BRSR    @send
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; Sends $ROW_BUFFER as dot row $MY_ROW, unless there is no one to hear it
+:send_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ALONE
+LOAD    r1, (a)
+CMPI    r1, #0
+RETS|!=
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #0x44               ; 'D'
+BRSR    @send
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MY_ROW
+LOAD    r1, (a)
+BRSR    @send
+MOVI    r6, #0
+:.byte
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROW_BUFFER
+ADDR    al, r6
+LOAD    r1, (a)
+BRSR    @send
+ADDI    r6, #1
+CMPI    r6, $ROW_BYTES
+BRAN|!= @.byte
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; Takes everything waiting in the ring and acts on whole messages. Changes r1 to r5 and a; keeps
+; r6 and r7.
+:receive
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r6
+:.next
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RX_TAIL
+LOAD    r1, (a)
+MOVI    al, $RX_HEAD
+LOAD    r2, (a)
+CMPR    r1, r2
+BRAN|== @.empty
+MOVR    r2, r1
+ADDI    r2, #1
+ANDI    r2, #0x00FF
+MOVI    al, $RX_TAIL
+STOR    (a), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RX_RING
+ADDR    al, r1
+LOAD    r6, (a)                 ; The character
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+MOVI    al, $HEARD_AT
+STOR    (a), r1
+BRSR    @character
+BRAN    @.next
+:.empty
+LOAD    r6, (s)+
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; In: r6 = the character
+:character
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MESSAGE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.operand
+CMPI    r6, #0x4E               ; 'N'
+BRAN|== @.start
+CMPI    r6, #0x57               ; 'W'
+BRAN|== @.start
+CMPI    r6, #0x44               ; 'D'
+BRAN|== @.start
+CMPI    r6, #0x48               ; 'H'
+BRAN|== @heard_hello
+CMPI    r6, #0x41               ; 'A'
+BRAN|== @heard_ask
+CMPI    r6, #0x46               ; 'F'
+BRAN|== @heard_goodbye
+CMPI    r6, #0x4B               ; 'K'
+BRAN|== @heard_goodbye
+BRAN    @character_done         ; Noise
+:.start
+STOR    (a), r6
+MOVI    al, $MESSAGE_AT
+MOVI    r1, #0
+STOR    (a), r1
+BRAN    @character_done
+:.operand
+MOVI    al, $MESSAGE_AT
+LOAD    r2, (a)
+MOVR    r3, r2
+ADDI    r3, #1
+STOR    (a), r3
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $INCOMING
+ADDR    al, r2
+STOR    (a), r6
+; r1 = the kind, r3 = operands so far
+CMPI    r1, #0x57
+BRAN|== @heard_work
+CMPI    r1, #0x4E
+BRAN|== @heard_number
+CMPI    r3, #65
+BRAN|== @heard_row
+
+:character_done
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+:heard_goodbye
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FINISHED
+MOVI    r1, #1
+STOR    (a), r1
+BRAN    @character_done
+
+; The other console is there. Draw my number, from how long I have been waiting, and say it.
+:heard_hello
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @character_done
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.say
+BRSR    @draw_number
+:.say
+BRSR    @send_number
+BRAN    @character_done
+
+; A number that is never 0. Changes r1 and a.
+:draw_number
+STOR    -(s), r2
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+SHFT    r1, LSL #5
+MOVI    al, $SPINS
+LOAD    r2, (a)
+XORR    r1, r2
+ORRI    r1, #0x0001
+MOVI    al, $NUMBER
+STOR    (a), r1
+LOAD    r2, (s)+
+RETS
+
+:heard_number
+CMPI    r3, #2
+BRAN|!= @character_done
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MESSAGE
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @character_done
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.compare
+BRSR    @draw_number
+BRSR    @send_number
+:.compare
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $INCOMING
+LOAD    r2, (a)
+SHFT    r2, LSL #8
+LOAD    r3, (#1, a)
+ORRR    r2, r3                  ; Theirs
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NUMBER
+LOAD    r1, (a)
+MOVI    r3, #1                  ; Before the compare: MOVI sets flags too
+CMPR    r1, r2
+BRAN|== @.tie
+BRAN|HI @.decided
+MOVI    r3, #2
+:.decided
+; The other console may not have had mine, if it drew after I last said it
+STOR    -(s), r3
+BRSR    @send_number
+LOAD    r3, (s)+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+STOR    (a), r3
+BRAN    @character_done
+:.tie
+BRSR    @draw_number
+BRSR    @send_number
+BRAN    @character_done
+
+:heard_ask
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #1
+BRAN|!= @character_done
+MOVI    al, $NEXT_BAND
+LOAD    r6, (a)
+CMPI    r6, $BANDS
+BRAN|HS @character_done
+MOVR    r1, r6
+ADDI    r1, #1
+STOR    (a), r1
+; Theirs now: show it
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_OWNER
+ADDR    al, r6
+MOVI    r1, #2
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_DIRTY
+ADDR    al, r6
+STOR    (a), r1
+MOVI    r1, #0x57               ; 'W'
+BRSR    @send
+MOVR    r1, r6
+BRSR    @send
+BRAN    @character_done
+
+:heard_work
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MESSAGE
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r1, (a)
+CMPI    r1, #2
+BRAN|!= @character_done
+MOVR    r1, r6
+CMPI    r1, $BANDS
+BRAN|HS @character_done
+BRSR    @take_band
+BRAN    @character_done
+
+; A dot row: the row, then its bytes
+:heard_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MESSAGE
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $INCOMING
+LOAD    r1, (a)
+CMPI    r1, $DOT_ROWS
+BRAN|HS @.done
+; The other console's role
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r2, (a)
+XORI    r2, #3
+MOVI    r7, $INCOMING_ROW       ; Not $ROW_BUFFER, which may be half drawn
+BRSR    @store_row
+:.done
+BRAN    @character_done
+
+;;;;;;; Interrupts
+
+; IRQ2: a character is waiting on channel B. Empty the receiver into the ring.
+:serial_interrupt
+STOR    -(s), ah
+STOR    -(s), al
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r1
+STOR    -(s), r2
+STOR    -(s), r3
+STOR    -(s), r4
+STOR    -(s), r5
+:.next
+MOVI    r1, $CHANNEL_B
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SER_POLL
+LJSR    l
+CMPI    r1, #0xFFFF
+BRAN|== @.empty
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RX_HEAD
+LOAD    r2, (a)
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RX_RING
+ADDR    al, r2
+STOR    (a), r1
+ADDI    r2, #1
+ANDI    r2, #0x00FF
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $RX_HEAD
+STOR    (a), r2
+BRAN    @.next
+:.empty
+LOAD    r5, (s)+
+LOAD    r4, (s)+
+LOAD    r3, (s)+
+LOAD    r2, (s)+
+LOAD    r1, (s)+
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+LOAD    al, (s)+
+LOAD    ah, (s)+
+RETE
+
+; Vertical sync: count the frame, and copy one band that has changed to video memory, with the
+; palette of whoever drew it
+:vsync
+STOR    -(s), ah
+STOR    -(s), al
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r1
+STOR    -(s), r2
+STOR    -(s), r3
+STOR    -(s), r4
+STOR    -(s), r5
+STOR    -(s), r6
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $FRAMES
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+MOVI    r6, #0                  ; Band
+:.look
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_DIRTY
+ADDR    al, r6
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.copy
+ADDI    r6, #1
+CMPI    r6, $BANDS
+BRAN|!= @.look
+BRAN    @.done
+:.copy
+MOVI    r1, #0
+STOR    (a), r1
+; The map's row: tile n, in palette 1 if the follower drew the band
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $BAND_OWNER
+ADDR    al, r6
+LOAD    r1, (a)
+MOVR    r2, r6
+SHFT    r2, LSL #5              ; The first tile
+CMPI    r1, #2
+BRAN|!= @.palette
+ADDI    r2, $PALETTE_STEP
+:.palette
+MOVR    r3, r6
+SHFT    r3, LSL #5
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PICTURE_MAP
+ADDR    al, r3
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    r3, #32
+:.entry
+STOR    (a), r2
+ADDI    al, #1
+ADDI    r2, #1
+SUBI    r3, #1
+BRAN|!= @.entry
+; The tiles
+MOVR    r3, r6
+SHFT    r3, LSL #9
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PICTURE
+ADDR    al, r3
+MOVI    r4, $PICTURE_TILES
+ADDR    r4, r3
+MOVI    r3, $VIDEO_SEGMENT
+MOVI    r1, #0
+MOVI    r2, $BAND_WORDS
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MEM_COPY
+LJSR    l
+:.done
+LOAD    r6, (s)+
+LOAD    r5, (s)+
+LOAD    r4, (s)+
+LOAD    r3, (s)+
+LOAD    r2, (s)+
+LOAD    r1, (s)+
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+LOAD    al, (s)+
+LOAD    ah, (s)+
+RETE
+
+;;;;;;; Screen
+
+; In: a = start (working memory), r1 = value, r2 = words
+:fill
+STOR    (a), r1
+ADDI    al, #1
+SUBI    r2, #1
+BRAN|!= @fill
+RETS
+
+; Picture off, palettes and the text layer set up, then on. Called before the vertical sync handler
+; has anything to do.
+:video_init
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #0                  ; Mode 1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_INIT
+LJSR    l
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_BG1_TILEMAP_ADDR
+MOVI    r1, $TEXT_MAP
+STOR    (a), r1
+MOVI    al, $PPU_BG2_TILEMAP_ADDR
+MOVI    r1, $PICTURE_MAP
+STOR    (a), r1
+MOVI    al, $PPU_BG1_TILE_ADDR
+MOVI    r1, $TEXT_TILES
+STOR    (a), r1
+MOVI    al, $PPU_BG2_TILE_ADDR
+MOVI    r1, $PICTURE_TILES
+STOR    (a), r1
+MOVI    al, $PPU_BG1_PALETTE_CONFIG
+MOVI    r1, $TEXT_PALETTE_CONFIG
+STOR    (a), r1
+MOVI    al, $PPU_BG2_PALETTE_CONFIG
+MOVI    r1, $PICTURE_PALETTE_CONFIG
+STOR    (a), r1
+
+; The two picture palettes, and white for the text
+MOVI    lh, @palettes.u
+MOVI    ll, @palettes
+MOVI    al, $PALETTE_BASE
+MOVI    r2, #32
+:.colour
+LOAD    r1, (l)
+STOR    (a), r1
+ADDI    ll, #1
+ADDI    al, #1
+SUBI    r2, #1
+BRAN|!= @.colour
+MOVI    al, #0x6041             ; Colour 1 of entry 0x40 on
+MOVI    r1, $WHITE_COLOUR
+STOR    (a), r1
+
+MOVI    r1, #1                  ; Background 1
+MOVI    r2, #0                  ; From tile 0, so that an empty map is spaces
+MOVI    r3, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_TXT_INIT
+LJSR    l
+MOVI    r1, @text_waiting
+MOVI    r2, @text_waiting.u
+BRSR    @status
+
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, $SHOW_CONFIG
+STOR    (a), r1
+MOVI    al, $PPU_INTERRUPT_CONTROL
+MOVI    r1, $INT_VSYNC
+STOR    (a), r1
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+; Writes a line on the bottom row. In: r2:r1 = the string. Call in vertical blanking or with the
+; picture off.
+:status
+STOR    -(s), lh
+STOR    -(s), ll
+STOR    -(s), r2
+STOR    -(s), r1
+MOVI    r1, #0
+MOVI    r2, #27
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_TXT_AT
+LJSR    l
+LOAD    al, (s)+
+LOAD    ah, (s)+
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_TXT_PUTS
+LJSR    l
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+:show_role
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #1
+BRSR    @wait_frames
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROLE
+LOAD    r3, (a)
+MOVI    r1, @text_leader
+MOVI    r2, @text_leader.u
+CMPI    r3, #1
+BRAN|== @.write
+MOVI    r1, @text_follower
+MOVI    r2, @text_follower.u
+:.write
+BRSR    @status
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+:show_done
+STOR    -(s), lh
+STOR    -(s), ll
+MOVI    r1, #1
+BRSR    @wait_frames
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ALONE
+LOAD    r3, (a)
+MOVI    r1, @text_done
+MOVI    r2, @text_done.u
+CMPI    r3, #0
+BRAN|== @.write
+MOVI    r1, @text_alone
+MOVI    r2, @text_alone.u
+:.write
+BRSR    @status
+LOAD    ll, (s)+
+LOAD    lh, (s)+
+RETS
+
+;;;;;;; Data
+
+; 16 colours for what the leader drew, then 16 for the follower. 0RRRRRGGGGGBBBBB
+:palettes
+.DQ #0x00000008                 ; Blues
+.DQ #0x000A002D
+.DQ #0x00500073
+.DQ #0x00960CD9
+.DQ #0x153C1D9E
+.DQ #0x2A1F369F
+.DQ #0x431F579F
+.DQ #0x6BBF0005
+.DQ #0x00002000                 ; Oranges
+.DQ #0x30003C00
+.DQ #0x4C205840
+.DQ #0x68807CC0
+.DQ #0x7D007D60
+.DQ #0x7DC07E20
+.DQ #0x7E807EE0
+.DQ #0x7F531000
+
+:text_waiting
+.STR "WAITING FOR A PARTNER "
+:text_leader
+.STR "LEADER (BLUE)         "
+:text_follower
+.STR "FOLLOWER (ORANGE)     "
+:text_done
+.STR "DONE: BOTH DREW IT    "
+:text_alone
+.STR "DONE: PARTNER STOPPED "
