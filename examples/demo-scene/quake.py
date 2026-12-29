@@ -159,13 +159,21 @@ def cliff_tile(pattern, height):
     """
     tile = [[0] * SIZE for _ in range(SIZE)]
     bit = {(-1, 0): 1, (0, -1): 2, (-1, -1): 4}
+
+    def raised(du, dv):
+        return bool(pattern & bit.get((du, dv), 0))
+
     for v in range(SIZE):
         for u in range(SIZE):
             for k in range(1, height + 1):
                 cell = ((u - k) // SIZE, (v - k) // SIZE)
-                if cell != (0, 0) and pattern & bit[cell]:
-                    # Which edge was crossed: +u is the right-hand face, in shadow
-                    right = (u - k) // SIZE != (u - k + 1) // SIZE
+                if raised(*cell):
+                    # Which edge was crossed: +u is the right-hand face, in shadow. At a column
+                    # where the step crosses both, it is the one with a raised cell behind it
+                    before = ((u - k + 1) // SIZE, (v - k + 1) // SIZE)
+                    right = cell[0] != before[0]
+                    if right and cell[1] != before[1]:
+                        right = raised(cell[0], before[1]) and not raised(before[0], cell[1])
                     depth = height - k  # Pixels above the foot of the wall
                     from_top = k
                     grain = (u * 7 + v * 3) % 11 == 0
