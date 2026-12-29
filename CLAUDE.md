@@ -24,6 +24,7 @@ Directories:
 | `vscode-sirc/` | VS Code extension: syntax highlighting and a debug adapter client |
 | `examples/` | Assembly programs with a Makefile each. `make check` runs them and compares the output |
 | `docs/` | The manuals as PDFs only |
+| `roms/` | Released system ROM and diagnostic cartridge images, copied from their releases |
 
 ## The manuals are the source of truth
 
@@ -57,7 +58,7 @@ body chapter; put it in the status file or design notes.
   `cargo nextest run`, `cargo test --doc`. CI uses `RUSTFLAGS=--deny warnings`.
 - Use `--no-default-features` on `sirc_vm`, `assembler` and `linker` unless you need the video window.
 - Do not push to `main`. The repository requires signed commits on `main`.
-- Do not commit generated files, `target/` or binaries. Examples keep an `expected` file next to their source.
+- Do not commit generated files, `target/` or binaries (the released ROMs in `roms/` are the exception). Examples keep an `expected` file next to their source.
 - New devices and timing code are written for lazy synchronisation (epic E3) once it exists. See ARCHITECTURE.md.
 - **Fix nearby TODO issues as you go.** Many open issues came from TODO comments. Before starting, search the open issues for the files and functions you are about to change (`gh issue list --search "<name>"`, or grep for `TODO` in the file). If one is small (XS or S), related to your change and clearly still valid, fix it in the same PR and write `Fixes #n`; otherwise leave it and mention it. Larger ones get their own PR. See CODE-STYLE.md.
 - Do not add a dependency without saying why in the PR. Renovate groups minor and patch updates.
