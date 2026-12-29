@@ -7,17 +7,33 @@
 #   make check   a short run with no window, which fails if the program faults
 #   make bench   how fast the simulator runs the ray tracer, in frames a second
 #
-# README.md says what each scene tests.
+# The cartridge starts through the system ROM, which is not in this repository: give its image as
+# SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
 EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
-# The board's textures go on the end of the cartridge
-POST_LINK=python3 -B pcb.py append $(NAME).bin
-include ../common/sircle.mk
+
+SYSTEM_ROM ?= ../../../sirc-roms/system-rom/rom.bin
+CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
+CARTRIDGE_OFFSET=4194304
+.DEFAULT_GOAL := all
+SIRCLE_RUN_ARGS=--rom $(SYSTEM_ROM) --cartridge ./$(NAME).bin --dev-devices
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
 
-all: demo-scene.bin rom.bin
+all: demo-scene.bin
+
+$(SYSTEM_ROM):
+	$(error No system ROM at $(SYSTEM_ROM). Set SYSTEM_ROM=path/to/rom.bin)
+
+%.o: %.sasm
+	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
+
+# The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
+$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py
+	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
+	python3 -B pcb.py append $@
+	python3 -B header.py $@
 
 # The main file is demo.sasm, not the $(NAME).sasm that sircle.mk expects
 demo-scene.o: demo.sasm
@@ -25,20 +41,20 @@ demo-scene.o: demo.sasm
 
 # No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops
 # the run if the program never gets there.
-run: demo-scene.bin rom.bin
-	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 300
+run: demo-scene.bin $(SYSTEM_ROM)
+	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 600
 
 # No window, release build. bench.input goes straight to the ray tracer, where the processor never
 # waits and the video chip has the most to do; a real console draws 60.1 frames a second.
-BENCH_FRAMES=2000
+BENCH_FRAMES=2300
 BENCH_BIN=../../sirc-vm/target/release/sirc_vm
 
-bench: demo-scene.bin rom.bin
+bench: demo-scene.bin $(SYSTEM_ROM)
 	cargo build --release ${CARGO_ARGS} --bin sirc_vm
 	@{ /usr/bin/time -p $(BENCH_BIN) $(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --headless-video --input-script bench.input --frames $(BENCH_FRAMES) >/dev/null; } 2>&1 \
 		| awk '/^real/ { printf "demo-scene: $(BENCH_FRAMES) frames in %.1f s, %.1f frames a second\n", $$2, $(BENCH_FRAMES) / $$2; found = 1 } END { exit !found }'
 
-play: demo-scene.bin rom.bin
+play: demo-scene.bin $(SYSTEM_ROM)
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --enable-video --play-audio
 
 check: run
@@ -61,6 +77,6 @@ swell:
 	rm swell.export
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o demo-scene.register-dump
 
 .PHONY: all run play check bench clean

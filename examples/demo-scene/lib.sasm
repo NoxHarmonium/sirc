@@ -1,4 +1,5 @@
-; General routines for SIRCLE: the start of what a system ROM could offer.
+; General routines for SIRCLE. Where the system ROM has a routine for the job (SIRCLE system manual,
+; "System ROM"), these call it, keeping the names and registers the demo already uses.
 ;
 ; Calling convention
 ;   - Call with BRSR (or LJSR), return with RETS. The return address is in l.
@@ -7,7 +8,7 @@
 ;   - Arguments are in r1 to r5, results in r1 and r2.
 ;   - Any of r1 to r7 and a may be changed. s is kept.
 ;
-; The interrupt and fault handlers are here too; the program's vector table points at them.
+; The interrupt handler is here too. Faults are left to the ROM's vectors and its fault screen.
 
 ; The constants used here, repeated from demo.sasm (the assembler has no include directive)
 
@@ -48,7 +49,17 @@
 .EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
 .EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
 .EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
-.EQU $LIB_RANDOM                #0x0203      ; lib_random's state
+.EQU $PAD_PORT_1                #0
+
+; The system ROM's jump table: entry n is at 0x0020_0210 + 2n
+.EQU $ROM_SEGMENT               #0x0020
+.EQU $ROM_MEM_COPY              #0x0220
+.EQU $ROM_MEM_FILL              #0x0224
+.EQU $ROM_VID_INIT              #0x022A
+.EQU $ROM_SND_INIT              #0x0250
+.EQU $ROM_PAD_READ              #0x0254
+.EQU $ROM_PAD_HELD              #0x0256
+.EQU $ROM_RAND                  #0x027C
 
 ;;;;;;; Frames
 
@@ -95,66 +106,63 @@ RETS
 
 ;;;;;;; Memory
 
-; Copies words, with the DMA unit for all but the last few.
+; Copies words (MEM_COPY, which uses the DMA unit).
 ; In: r2:r1 = source (high, low), r4:r3 = destination (high, low), r5 = words.
 ; Source and destination must not run over the end of a 64K-word segment. Data in the cartridge must
 ; be written as .DQ, two words to a line: .DW leaves a zero word after each value.
-; An interrupt waits for the DMA instruction in progress, up to about 520 cycles.
 :lib_memcpy
 STOR -(s), lh
 STOR -(s), ll
 MOVR    ah, r2
 MOVR    al, r1
-MOVR    lh, r4
-MOVR    ll, r3
-; DMAT uses r1 to r7 itself, so the count waits on the stack
-STOR -(s), r5
-:lib_memcpy_blocks
-LOAD r1, (s)+
-CMPI    r1, #224
-BRAN|<< @lib_memcpy_rest
-SUBI    r1, #224
-STOR -(s), r1
-DMAT    a, l, #224
-BRAN    @lib_memcpy_blocks
-:lib_memcpy_rest
-CMPI    r1, #0
-BRAN|== @lib_memcpy_done
-:lib_memcpy_word
-LOAD    r2, (a)
-STOR    (l), r2
-ADDI    al, #1
-ADDI    ll, #1
-SUBI    r1, #1
-BRAN|!= @lib_memcpy_word
-:lib_memcpy_done
+MOVR    r1, r3
+MOVR    r3, r4
+MOVR    r4, r1
+MOVI    r1, #0
+MOVR    r2, r5
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MEM_COPY
+LJSR    l
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-; Fills words with one value.
-; In: r1 = value, r4:r3 = destination, r5 = words (not 0).
+; Fills words with one value (MEM_FILL).
+; In: r1 = value, r4:r3 = destination, r5 = words. r1 to r4 are kept.
 :lib_fill
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r1
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
 MOVR    ah, r4
 MOVR    al, r3
-:lib_fill_word
-STOR    (a), r1
-ADDI    al, #1
-SUBI    r5, #1
-BRAN|!= @lib_fill_word
+MOVR    r3, r1
+MOVI    r1, #0
+MOVR    r2, r5
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MEM_FILL
+LJSR    l
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
+LOAD r1, (s)+
+LOAD ll, (s)+
+LOAD lh, (s)+
 RETS
 
 ;;;;;;; Video
 
-; Puts SIRCADA in a known state with the picture off: registers, palette and VRAM all zero, every
-; sprite hidden, and the vertical sync interrupt on. Load your data, then write $PPU_CONFIG to show it.
+; Puts SIRCADA in a known state with the picture off (VID_INIT: scroll, palette, sprites and VRAM
+; cleared), then clears the registers VID_INIT leaves alone and turns the vertical sync interrupt on.
 :lib_video_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    ah, $VIDEO_SEGMENT
-MOVI    al, $PPU_CONFIG
-MOVI    r1, $CONFIG_BLANK
-STOR    (a), r1
+MOVI    r1, #0                  ; Mode 1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_INIT
+LJSR    l
 
 ; Registers 1 to 0x18
 MOVI    r1, #0
@@ -162,20 +170,6 @@ MOVI    r3, $PPU_TILE_SIZE
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, $PPU_SPRITE_TILE_ADDR
 BRSR    @lib_fill
-
-MOVI    r1, #0
-MOVI    r3, $PALETTE_BASE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #256
-BRSR    @lib_fill
-
-MOVI    r1, #0
-MOVI    r3, $VRAM_BASE
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, $VRAM_WORDS
-BRSR    @lib_fill
-
-BRSR    @lib_hide_sprites
 
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_INTERRUPT_CONTROL
@@ -200,11 +194,14 @@ RETS
 
 ;;;;;;; Sound
 
-; Loads two instruments (a square and a sine wave) into audio memory, gives all six voices a middle
-; volume and turns the output on.
+; Silences the chip and clears audio memory (SND_INIT), loads two instruments (a square and a sine
+; wave), gives all six voices a middle volume and turns the output on.
 :lib_sound_init
 STOR -(s), lh
 STOR -(s), ll
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_SND_INIT
+LJSR    l
 MOVI    r1, @lib_audio_image.l
 MOVI    r2, @lib_audio_image.u
 MOVI    r3, $AUDIO_WINDOW
@@ -238,66 +235,28 @@ LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-; Starts a note. In: r1 = voice (0 to 5), r2 = instrument, r3 = note (0 to 119).
-:lib_note_on
-SHFT[N] r1, LSL #4
-ADDI    r1, $SND_VOICE_0
-MOVI    ah, $AUDIO_SEGMENT
-MOVR    al, r1
-STOR    ($VOICE_INSTR, a), r2
-ORRI    r3, $VOICE_NOTE_ON
-STOR    ($VOICE_COMMAND, a), r3
-RETS
-
-; Releases a voice's note. In: r1 = voice.
-:lib_note_off
-SHFT[N] r1, LSL #4
-ADDI    r1, $SND_VOICE_0
-MOVI    ah, $AUDIO_SEGMENT
-MOVR    al, r1
-MOVI    r2, #0
-STOR    ($VOICE_COMMAND, a), r2
-RETS
-
 ;;;;;;; Controllers
 
-; Reads both controller ports (SIRCLE system manual, "Controller Ports").
-; Out: r1 = port 1, r2 = port 2, the $PAD_ bits, 1 meaning held. An empty port reads 0.
+; Reads both controller ports (PAD_READ, PAD_HELD).
+; Out: r1 = port 1, r2 = port 2, the $PAD_ bits, 1 meaning held.
 :lib_read_pads
-MOVI    ah, $IO_SEGMENT
-MOVI    al, #0
-MOVI    r1, #0
-MOVI    r2, #0
-MOVI    r6, #0
-; Pulse latch (a set bit pulls its line low): the pads load their switches
-MOVI    r5, #0x000A
-STOR    ($IO_PORT_OUT, a), r5
-STOR    ($IO_PORT_OUT, a), r6
-LOAD    r3, ($IO_PORT_IN, a)
-MOVI    r5, #0x0005
-MOVI    r7, #16
-:lib_read_pads_bit
-MOVR    r4, r3
-ANDI    r4, #1
-SHFT    r1, LSL #1
-ORRR    r1, r4
-SHFT    r3, LSR #1
-ANDI    r3, #1
-SHFT    r2, LSL #1
-ORRR    r2, r3
-SUBI    r7, #1
-BRAN|== @lib_read_pads_done
-; Pulse clock: the next bit
-STOR    ($IO_PORT_OUT, a), r5
-STOR    ($IO_PORT_OUT, a), r6
-LOAD    r3, ($IO_PORT_IN, a)
-BRAN    @lib_read_pads_bit
-:lib_read_pads_done
-; A held switch reads 0, and the top four bits are the pad's identity
-XORI    r1, #0x0FFF
-ANDI    r1, #0x0FFF
-XORI    r2, #0x0FFF
-ANDI    r2, #0x0FFF
+STOR -(s), lh
+STOR -(s), ll
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_PAD_READ
+LJSR    l
+; A call leaves its return address in l, so each one loads l again
+MOVI    r1, #1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_PAD_HELD
+LJSR    l
+MOVR    r2, r1
+MOVI    r1, $PAD_PORT_1
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_PAD_HELD
+LJSR    l
+LOAD ll, (s)+
+LOAD lh, (s)+
 RETS
 
 ;;;;;;; Numbers
@@ -310,45 +269,25 @@ MOVI    al, @lib_sine_table.l
 LOAD    r1, (r1, a)
 RETS
 
-; Out: r1 = the next pseudo-random number (16-bit xorshift). Never 0.
+; Out: r1 = the next pseudo-random number (RAND). Changes r2 and a.
 :lib_random
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $LIB_RANDOM
-LOAD    r1, (a)
-CMPI    r1, #0
-MOVI|== r1, #0xACE1
-MOVR    r2, r1
-SHFT[N] r2, LSL #7
-XORR    r1, r2
-MOVR    r2, r1
-SHFT[N] r2, LSR #9
-XORR    r1, r2
-MOVR    r2, r1
-SHFT[N] r2, LSL #8
-XORR    r1, r2
-STOR    (a), r1
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r3
+STOR -(s), r4
+STOR -(s), r5
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_RAND
+LJSR    l
+LOAD r5, (s)+
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD ll, (s)+
+LOAD lh, (s)+
 RETS
 
-;;;;;;; Faults
+;;;;;;; The end of a run
 
-; A fault stops the simulator so that the register dump can be read: r5 = 0xDEAD, r6 = the vector
-; number (SIRC-1 Architecture Reference Manual, "Exception and Interrupt Handling").
-:lib_fault_bus
-MOVI    r6, #0x01
-BRAN    @lib_fault
-:lib_fault_alignment
-MOVI    r6, #0x02
-BRAN    @lib_fault
-:lib_fault_segment_overflow
-MOVI    r6, #0x03
-BRAN    @lib_fault
-:lib_fault_opcode
-MOVI    r6, #0x04
-BRAN    @lib_fault
-:lib_fault_protection
-MOVI    r6, #0x09
-:lib_fault
-MOVI    r5, #0xDEAD
 ; Stops the simulator, keeping r1 to r6. Jump here to end a run.
 :lib_exit
 MOVI    ah, $DEBUG_SEGMENT
