@@ -37,7 +37,8 @@ pub fn format_error_in_sources(sources: &Sources, error: &ParseErrorTree) -> Str
     let (file, offset) = sources.locate(line_start);
     let source = &sources.files[file];
     diagnostic.line = source.line(offset);
-    format_diagnostic(&source.name, &source.content, diagnostic) + &sources.include_trail(file)
+    format_diagnostic(&source.name, &source.content, diagnostic)
+        + &sources.include_trail(line_start)
 }
 
 fn format_diagnostic(input_file: &str, contents: &str, diagnostic: Diagnostic) -> String {

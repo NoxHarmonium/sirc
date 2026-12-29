@@ -21,7 +21,7 @@ use types::{
 use crate::debug_adapter::types::{
     BreakpointRef, ResumeCondition, ServerState, VmPauseReason, VmState,
 };
-use crate::utils::lines::{translate_line_column_to_pc, translate_pc_to_line_column};
+use crate::utils::lines::{translate_line_column_to_pcs, translate_pc_to_line_column};
 
 use super::types::{DebuggerChannels, DebuggerMessage, ServerChannels, VmChannels, VmMessage};
 use sirc_debug_info::ProgramDebugInfo;
@@ -101,7 +101,7 @@ pub fn start_server(
     let input = BufReader::new(stream);
     let mut server = Server::new(input, output);
     let mut server_state = ServerState {
-        breakpoints: vec![],
+        breakpoints: HashMap::new(),
     };
     // TODO: Investigate whether there is a better way to share the VM state than a mutex
     // category=Refactoring
@@ -301,53 +301,55 @@ pub fn start_server(
                 if args.source_modified.is_some_and(|x| x) {
                     unimplemented!("Source modification is not supported");
                 }
-                let breakpoints: Vec<Breakpoint> = args.breakpoints.as_ref().map_or_else(
-                    std::vec::Vec::new,
-                    |source_breakpoints| {
-                        source_breakpoints
-                            .iter()
-                            .map(|b| {
-                                let pc = args.source.name.as_ref().and_then(|c| {
-                                    translate_line_column_to_pc(
-                                        program_debug_info,
-                                        c.as_str(),
-                                        (b.line, b.column.unwrap_or(1)),
-                                    )
-                                });
+                // The editor's path says which file it means; its name may not be unique
+                let path = args.source.path.as_ref().or(args.source.name.as_ref());
+                let mut refs = vec![];
+                let breakpoints: Vec<Breakpoint> = args
+                    .breakpoints
+                    .iter()
+                    .flatten()
+                    .map(|b| {
+                        let pcs = path.map_or_else(Vec::new, |path| {
+                            translate_line_column_to_pcs(program_debug_info, path, b.line, b.column)
+                        });
+                        let breakpoint_id = get_new_id();
+                        refs.extend(pcs.iter().map(|pc| BreakpointRef {
+                            breakpoint_id,
+                            pc: *pc,
+                        }));
 
-                                Breakpoint {
-                                    id: Some(get_new_id()),
-                                    verified: pc.is_some(),
-                                    message: None,
-                                    source: Some(args.source.clone()),
-                                    line: Some(b.line),
-                                    column: b.column,
-                                    end_line: None,
-                                    end_column: None,
-                                    instruction_reference: pc.map(format_instruction_ref),
-                                    offset: Some(0),
-                                }
-                            })
-                            .collect()
-                    },
-                );
+                        Breakpoint {
+                            id: Some(breakpoint_id),
+                            verified: !pcs.is_empty(),
+                            message: pcs
+                                .is_empty()
+                                .then(|| "No instruction starts on this line".to_string()),
+                            source: Some(args.source.clone()),
+                            line: Some(b.line),
+                            column: b.column,
+                            end_line: None,
+                            end_column: None,
+                            instruction_reference: pcs.first().copied().map(format_instruction_ref),
+                            offset: Some(0),
+                        }
+                    })
+                    .collect();
 
-                server_state.breakpoints.clone_from(&breakpoints);
-
+                // A request replaces the breakpoints of its own file only
+                server_state
+                    .breakpoints
+                    .insert(path.cloned().unwrap_or_default(), refs);
                 channels.tx.send(DebuggerMessage::UpdateBreakpoints(
-                    breakpoints
-                        .iter()
-                        .map(|b| BreakpointRef {
-                            breakpoint_id: b.id.unwrap(),
-                            pc: parse_instruction_ref(
-                                b.instruction_reference.as_ref().unwrap().as_str(),
-                            ),
-                        })
+                    server_state
+                        .breakpoints
+                        .values()
+                        .flatten()
+                        .cloned()
                         .collect(),
                 ))?;
 
                 let rsp = req.success(ResponseBody::SetBreakpoints(SetBreakpointsResponse {
-                    breakpoints: breakpoints.clone(),
+                    breakpoints,
                 }));
                 server.respond(rsp)?;
             }

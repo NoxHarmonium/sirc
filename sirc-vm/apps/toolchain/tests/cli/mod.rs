@@ -632,3 +632,49 @@ fn the_linker_names_the_included_file_that_holds_a_label() {
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(message.contains("lib.sinc:2"), "{message}");
 }
+
+#[test]
+fn every_include_has_its_own_trail() {
+    for (files, expected) in [
+        // The second copy is the one at fault
+        (
+            vec![
+                ("main.sasm", ".INC \"a.sinc\"\nNOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ":label\nNOOP\n"),
+            ],
+            "main.sasm:3\n",
+        ),
+        (
+            vec![
+                ("main.sasm", "NOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ".INC \"missing.sinc\"\n"),
+            ],
+            "main.sasm:2",
+        ),
+        (
+            vec![
+                ("main.sasm", "NOOP\n.INC \"a.sinc\"\n"),
+                ("a.sinc", ".INC broken\n"),
+            ],
+            "main.sasm:2",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let (output, _) = assemble_files(directory.path(), &files);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(message.contains("a.sinc:1"), "{message}");
+        assert!(message.contains("included from"), "{message}");
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[test]
+fn a_debug_map_from_another_version_is_an_error_and_not_a_panic() {
+    let directory = tempdir().unwrap();
+    let image = directory.path().join("old.bin");
+    std::fs::write(directory.path().join("old.bin.dbg"), [1, 0, 4, 2]).unwrap();
+    let error = sirc_debug_info::read_debug_map(image).unwrap_err();
+    assert_eq!(std::io::ErrorKind::InvalidData, error.kind());
+    assert!(error.to_string().contains("link the program again"));
+}

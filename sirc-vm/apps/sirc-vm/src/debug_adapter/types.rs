@@ -1,9 +1,7 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::mpsc::{Receiver, Sender},
 };
-
-use dap::types::Breakpoint;
 
 #[derive(Debug, Clone, Eq, PartialEq, Default, Hash)]
 pub struct BreakpointRef {
@@ -62,5 +60,6 @@ pub struct ServerChannels {
 }
 
 pub struct ServerState {
-    pub breakpoints: Vec<Breakpoint>,
+    /// The breakpoints of each source file, by the path the editor gave
+    pub breakpoints: HashMap<String, Vec<BreakpointRef>>,
 }

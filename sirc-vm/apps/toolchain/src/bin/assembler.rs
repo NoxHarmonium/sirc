@@ -59,10 +59,9 @@ fn main() -> io::Result<()> {
     };
     let object_definition =
         try_build_object_from_sources(tokens, &sources).unwrap_or_else(|error| {
-            let (file, _) = sources.locate(error.input_offset);
             let (filename, line, column) = sources.describe(error.input_offset);
             eprintln!("error: {}\n  --> {filename}:{line}:{column}", error.message);
-            eprint!("{}", sources.include_trail(file));
+            eprint!("{}", sources.include_trail(error.input_offset));
             exit(1);
         });
     let bytes_to_write = match object_definition.to_bytes() {

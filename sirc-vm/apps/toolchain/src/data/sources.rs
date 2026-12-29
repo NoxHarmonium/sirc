@@ -17,12 +17,10 @@ pub struct SourceText {
     pub content: String,
     /// The byte offset at which each line starts.
     line_starts: Vec<usize>,
-    /// The file and line of the `.INC` that first brought this file in.
-    pub included_from: Option<(usize, usize)>,
 }
 
 impl SourceText {
-    fn new(name: String, content: &str, included_from: Option<(usize, usize)>) -> Self {
+    fn new(name: String, content: &str) -> Self {
         // A final newline is added, as the parser needs one.
         let content = content.trim_end().to_owned() + "\n";
         let line_starts = std::iter::once(0)
@@ -32,7 +30,6 @@ impl SourceText {
             name,
             content,
             line_starts,
-            included_from,
         }
     }
 
@@ -48,6 +45,15 @@ struct Segment {
     start: usize,
     file: usize,
     file_offset: usize,
+    expansion: usize,
+}
+
+/// One time a file was brought in: a file included twice is expanded twice.
+#[derive(Debug, Clone)]
+struct Expansion {
+    file: usize,
+    /// The expansion and line of the `.INC` that did it. `None` for the first file.
+    included_from: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,6 +63,7 @@ pub struct Sources {
     /// The text to assemble, with the included files in place.
     pub combined: String,
     segments: Vec<Segment>,
+    expansions: Vec<Expansion>,
 }
 
 impl Sources {
@@ -71,12 +78,16 @@ impl Sources {
                 name,
                 content,
                 line_starts,
-                included_from: None,
             }],
             segments: vec![Segment {
                 start: 0,
                 file: 0,
                 file_offset: 0,
+                expansion: 0,
+            }],
+            expansions: vec![Expansion {
+                file: 0,
+                included_from: None,
             }],
         }
     }
@@ -88,7 +99,11 @@ impl Sources {
         let mut sources = Self::default();
         sources
             .files
-            .push(SourceText::new(path.display().to_string(), &content, None));
+            .push(SourceText::new(path.display().to_string(), &content));
+        sources.expansions.push(Expansion {
+            file: 0,
+            included_from: None,
+        });
         let mut open = vec![canonicalize(path).unwrap_or_else(|_| path.to_path_buf())];
         let mut known = vec![open[0].clone()];
         sources.splice(0, path, &mut open, &mut known)?;
@@ -99,11 +114,12 @@ impl Sources {
     /// being included, and `known` the file behind each entry of `self.files`.
     fn splice(
         &mut self,
-        file: usize,
+        expansion: usize,
         path: &Path,
         open: &mut Vec<PathBuf>,
         known: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        let file = self.expansions[expansion].file;
         let content = self.files[file].content.clone();
         let mut file_offset = 0;
         let mut resume = true;
@@ -115,6 +131,7 @@ impl Sources {
                         start: self.combined.len(),
                         file,
                         file_offset,
+                        expansion,
                     });
                     resume = false;
                 }
@@ -125,7 +142,12 @@ impl Sources {
             file_offset += line.len();
             resume = true;
 
-            let here = format!("{}:{line_number}", self.files[file].name);
+            let here = format!(
+                "{}:{line_number}\n{}",
+                self.files[file].name,
+                self.trail(expansion)
+            );
+            let here = here.trim_end();
             let name = argument.map_err(|()| {
                 format!("Expected a file name in quotes: {INCLUDE_TOKEN} \"file\"\n  --> {here}")
             })?;
@@ -148,28 +170,32 @@ impl Sources {
                 child
             } else {
                 let content = read_to_string(&target).map_err(unreadable)?;
-                self.files.push(SourceText::new(
-                    target.display().to_string(),
-                    &content,
-                    Some((file, line_number)),
-                ));
+                self.files
+                    .push(SourceText::new(target.display().to_string(), &content));
                 known.push(identity.clone());
                 self.files.len() - 1
             };
             open.push(identity);
-            self.splice(child, &target, open, known)?;
+            self.expansions.push(Expansion {
+                file: child,
+                included_from: Some((expansion, line_number)),
+            });
+            self.splice(self.expansions.len() - 1, &target, open, known)?;
             open.pop();
         }
         Ok(())
     }
 
-    /// The file, and the byte offset in it, of a byte offset in the combined text.
-    pub fn locate(&self, offset: usize) -> (usize, usize) {
+    fn segment(&self, offset: usize) -> Option<&Segment> {
         let index = self
             .segments
-            .partition_point(|segment| segment.start <= offset)
-            .saturating_sub(1);
-        self.segments.get(index).map_or((0, offset), |segment| {
+            .partition_point(|segment| segment.start <= offset);
+        self.segments.get(index.saturating_sub(1))
+    }
+
+    /// The file, and the byte offset in it, of a byte offset in the combined text.
+    pub fn locate(&self, offset: usize) -> (usize, usize) {
+        self.segment(offset).map_or((0, offset), |segment| {
             (segment.file, segment.file_offset + offset - segment.start)
         })
     }
@@ -182,13 +208,20 @@ impl Sources {
         (&source.name, line, column)
     }
 
-    /// One line for each `.INC` between the first file and this one, for error messages.
-    pub fn include_trail(&self, mut file: usize) -> String {
+    /// One line for each `.INC` that led to a byte offset in the combined text, for error
+    /// messages.
+    pub fn include_trail(&self, offset: usize) -> String {
+        self.segment(offset)
+            .map_or_else(String::new, |segment| self.trail(segment.expansion))
+    }
+
+    fn trail(&self, mut expansion: usize) -> String {
         let mut trail = String::new();
-        while let Some((parent, line)) = self.files[file].included_from {
+        while let Some((parent, line)) = self.expansions[expansion].included_from {
+            let name = &self.files[self.expansions[parent].file].name;
             // Writing to a String cannot fail.
-            let _ = writeln!(trail, "  included from {}:{line}", self.files[parent].name);
-            file = parent;
+            let _ = writeln!(trail, "  included from {name}:{line}");
+            expansion = parent;
         }
         trail
     }

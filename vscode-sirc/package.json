@@ -67,7 +67,8 @@
           "SIRC"
         ],
         "extensions": [
-          ".sasm"
+          ".sasm",
+          ".sinc"
         ],
         "configuration": "./language-configuration.json"
       }
