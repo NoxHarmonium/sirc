@@ -1,0 +1,38 @@
+; The demo's memory map and constants that more than one file needs.
+
+.EQU $AUDIO_INSTRUMENTS         #0x8000      ; Room for 8 records of 8 words
+
+.EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
+.EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
+.EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
+
+.EQU $TERRAIN_TILES             #0x8000      ; Tile n is solid colour n, for n = 1 to 15
+
+.EQU $LINE_NOW                  #0x0303      ; The line the next interrupt is for
+.EQU $TILE_BUFFER               #0x0400      ; 64 words
+
+.EQU $SCENE                     #0x031B      ; 0 is the towers, 1 the swarm
+.EQU $SCENE_END                 #0x031C      ; The frame the scene ends on
+.EQU $SCENE_START               #0x0320      ; The frame the scene began on
+
+.EQU $FONT_TILES                #0xA000      ; Tile 0 is empty; letter n of the title has 6n+1 to 6n+6
+.EQU $TEXT_PALETTE              #0xC002      ; Four palettes of 16 from entry 0xC0
+
+.EQU $TITLE_PALETTE             #0xC002      ; 16 colours from 0xC0; selection 4 wraps to 0x00
+
+.EQU $RUMBLE                    #0x4A25      ; ambient.sasm's volume for the noise
+
+.EQU $PAD_HELD                  #0x0300
+
+.EQU $SPRITE_SHADOW             #0x0600      ; 256 words, copied to the chip in vertical blanking
+
+; The values of $SCENE, in the order the scenes run
+.EQU $SCENE_TOWERS               #0
+.EQU $SCENE_SWARM                #1
+.EQU $SCENE_SHADOWS              #2
+.EQU $SCENE_SUNRISE              #3
+.EQU $SCENE_NIGHT                #4
+.EQU $SCENE_RAY                  #5
+.EQU $SCENE_OCEAN                #6
+.EQU $SCENE_QUAKE                #7
+.EQU $SCENE_BOARD                #8
