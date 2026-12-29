@@ -8,20 +8,8 @@
 ;   - a second lamp shows the chip's overrun flag. Holding B shortens the tick to 7 samples,
 ;     which is too short
 
-.EQU $AUDIO_SEGMENT             #0x0080
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $SND_STATUS                #0x0001
-.EQU $SND_STATUSCLR             #0x0002
-.EQU $SND_SEQ_PERIOD            #0x0003
-.EQU $SND_FILTER_CONFIG         #0x0008
-.EQU $SND_FILTER_CUTOFF         #0x0009
-.EQU $SND_FILTER_RESONANCE      #0x000A
-.EQU $SND_FILTER_VOL_PAN        #0x000B
-.EQU $SND_VOICE_0               #0x0010      ; 16 words a voice
-.EQU $SND_SFX_0                 #0x0070      ; 16 words a channel
-.EQU $PAD_HELD_NOW              #0x0300      ; demo.sasm's $PAD_HELD
-.EQU $PAD_B                     #0x0040
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 .EQU $CUTOFF                    #20          ; About 400 Hz
 .EQU $TICK                      #8
@@ -36,19 +24,19 @@
 :stress_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @stress_samples.l
+MOVI    r1, @stress_samples
 MOVI    r2, @stress_samples.u
 MOVI    r3, #0x8180
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, #64
 BRSR    @lib_memcpy
-MOVI    r1, @stress_instruments.l
+MOVI    r1, @stress_instruments
 MOVI    r2, @stress_instruments.u
 MOVI    r3, #0x8010
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_memcpy
-MOVI    r1, @stress_sequences.l
+MOVI    r1, @stress_sequences
 MOVI    r2, @stress_sequences.u
 MOVI    r3, #0x8200                 ; 64 words a voice
 MOVI    r4, $AUDIO_SEGMENT
@@ -70,7 +58,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $PERIOD
 MOVI    r1, #0
 STOR    (a), r1
-MOVI    al, #0x031B                 ; demo.sasm's $SCENE
+MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    ah, $AUDIO_SEGMENT
 MOVI    al, $SND_SEQ_PERIOD
@@ -114,14 +102,14 @@ RETS
 :stress_stop
 MOVI    al, $SND_VOICE_0
 MOVI    r4, #6
-:stress_stop_voice
+:.voice
 STOR    (#1, a), r2                 ; r2 = 0: silent,
 STOR    (#0, a), r2                 ; unsequenced,
 STOR    (#2, a), r2                 ; not a modulator,
 STOR    (#6, a), r2                 ; and released
 ADDI    al, #16
 SUBI    r4, #1
-BRAN|!= @stress_stop_voice
+BRAN|!= @.voice
 MOVI    r2, #0x4000
 MOVI    al, #0x0075
 STOR    (a), r2
@@ -133,7 +121,7 @@ RETS
 
 :stress_frame
 MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $PAD_HELD_NOW
+MOVI    al, $PAD_HELD
 LOAD    r1, (a)
 MOVI    r2, $TICK
 ANDI    r1, $PAD_B
@@ -155,7 +143,7 @@ MOVI    al, $SND_SFX_0
 LOAD    r1, (#6, a)
 ANDI    r1, #0x8000
 CMPI    r1, #0
-BRAN|!= @stress_effect_next
+BRAN|!= @.next
 MOVI    r1, #0x0200                 ; lib.sasm's sine
 STOR    (#0, a), r1
 MOVI    r1, #0x0100
@@ -168,10 +156,10 @@ MOVI    r1, #0x0180                 ; Volume 1: it is there to be read, not hear
 STOR    (#4, a), r1
 MOVI    r1, #0x8000
 STOR    (#5, a), r1
-:stress_effect_next
+:.next
 ADDI    al, #16
 CMPI    al, #0x0090
-BRAN|CS @stress_effect
+BRAN|LO @stress_effect
 
 ; The overrun lamp: red if a tick's work was not finished by the next
 MOVI    al, $SND_STATUS

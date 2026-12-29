@@ -6,53 +6,27 @@
 ;
 ; The video memory is the ocean's: quake_scene borrows it, and calls ocean_init to put it back.
 
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $CONFIG_BLANK              #0x8000
+.INC "hardware.sinc"
+.INC "shared.sinc"
+
 .EQU $QUAKE_CONFIG              #0x0101      ; Mode 2, without sprite layer 3
 .EQU $QUAKE_SPRITE_SIZE         #0x0C00      ; 16x16 on layers 1 and 2
-.EQU $PPU_SPRITE_TILE_ADDR      #0x0018
 .EQU $SPRITE_PALETTE            #0x6080      ; 16 entries, borrowed and put back
 .EQU $TREE_TILES                #0xDE00      ; After the ground's 22 tiles
-.EQU $SPRITE_SHADOW             #0x0600      ; demo.sasm's sprite table
-.EQU $SPRITE_HIDDEN             #0x0600
 .EQU $SCATTER                   #390         ; The frame the birds make off
-.EQU $SPRITE_LAYER_S2           #0x0200
 .EQU $PALETTE                   #0x6020      ; 16 entries, borrowed and put back
 .EQU $QUAKE_PALETTE             #0x2002
 .EQU $STATUS_MAP                #0xF000      ; demo.sasm's title
-.EQU $FONT_TILES                #0xA000
-.EQU $TEXT_PALETTE              #0xC002
 .EQU $FRONT_MAP                 #0x9C00      ; The ocean's third map,
 .EQU $FRONT_TILES               #0xAC00      ; its 16x16 tiles,
 .EQU $GROUND_MAP                #0xCC00      ; its first map
 .EQU $GROUND_TILES              #0xD880      ; and its second. The cracks are tiles 0 and 1
 .EQU $CLIFF_TILES               #0xAD40      ; Front tile 5 on: 7 cliffs
-.EQU $SCENE                     #0x031B
-.EQU $SCENE_START               #0x0320
-.EQU $LIB_FRAMES                #0x0200
 .EQU $SHOWN                     #0x4A20      ; The height whose tiles are in video memory
 .EQU $STEP                      #0x4A21      ; The height wanted, 0 to 7
 .EQU $SCROLL_X                  #0x4A22
 .EQU $SCROLL_Y                  #0x4A23      ; The ground's; the front is 2 * $STEP further
 .EQU $BORROWED                  #0x4A24
-.EQU $RUMBLE                    #0x4A25      ; ambient.sasm's volume for the noise
 .EQU $BIRDS_END                 #0x4A26      ; The sprite table after this frame's birds
 .EQU $SAVED                     #0x4A30      ; 16 words of palette
 .EQU $SAVED_SPRITE              #0x4A40      ; and 16 of sprite palette
@@ -118,43 +92,43 @@ MOVI    r4, $WRAM_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_memcpy
 MOVI    r2, @quake_tree_palette.u
-MOVI    r1, @quake_tree_palette.l
+MOVI    r1, @quake_tree_palette
 MOVI    r3, $SPRITE_PALETTE
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_memcpy
 MOVI    r2, @quake_tree_tiles.u
-MOVI    r1, @quake_tree_tiles.l
+MOVI    r1, @quake_tree_tiles
 MOVI    r3, $TREE_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #320                    ; 3 trees and 2 birds
 BRSR    @lib_memcpy
 MOVI    r2, @quake_palette.u
-MOVI    r1, @quake_palette.l
+MOVI    r1, @quake_palette
 MOVI    r3, $PALETTE
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_memcpy
 MOVI    r2, @quake_ground_tiles.u
-MOVI    r1, @quake_ground_tiles.l
+MOVI    r1, @quake_ground_tiles
 MOVI    r3, $GROUND_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1408                   ; 22 tiles
 BRSR    @lib_memcpy
 MOVI    r2, @quake_ground_map.u
-MOVI    r1, @quake_ground_map.l
+MOVI    r1, @quake_ground_map
 MOVI    r3, $GROUND_MAP
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1024
 BRSR    @lib_memcpy
 MOVI    r2, @quake_front_tiles.u
-MOVI    r1, @quake_front_tiles.l
+MOVI    r1, @quake_front_tiles
 MOVI    r3, $FRONT_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #320                    ; 5 tiles; the cliffs follow each frame
 BRSR    @lib_memcpy
 MOVI    r2, @quake_front_map.u
-MOVI    r1, @quake_front_map.l
+MOVI    r1, @quake_front_map
 MOVI    r3, $FRONT_MAP
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1024
@@ -280,48 +254,48 @@ STOR    (a), r1
 MOVI    r5, #0                  ; The bird's offset in its table
 :quake_bird
 MOVI    ah, @quake_birds.u
-MOVI    al, @quake_birds.l
+MOVI    al, @quake_birds
 ADDR    al, r5
 LOAD    r1, (#0, a)             ; Start
 LOAD    r2, (#1, a)             ; Speed, 3 to 6
 MOVI    r3, #0                  ; speed * distance, by adding
-:quake_bird_far
+:.far
 ADDR    r3, r6
 SUBI    r2, #1
-BRAN|!= @quake_bird_far
+BRAN|!= @.far
 SHFT[N] r3, LSR #2
 ADDR    r1, r3
 ANDI    r1, #0x01FF             ; There and back: 0 to 255 and down again
 MOVI    r3, #0
 CMPI    r1, #256
-BRAN|<< @quake_bird_out
+BRAN|<< @.out
 MOVI    r2, #511
 SUBR    r2, r1
 MOVR    r1, r2
 MOVI    r3, #0x4000             ; Flying the other way
-:quake_bird_out
+:.out
 MOVI    r2, #0                  ; Frames since they scattered
 CMPI    r7, $SCATTER
-BRAN|CS @quake_bird_here
+BRAN|LO @.here
 MOVR    r2, r7
 SUBI    r2, $SCATTER
-:quake_bird_here
+:.here
 MOVR    r4, r2
 SHFT[N] r4, LSL #1
 ADDR    r4, r2                  ; Out by 3 pixels a frame, to the nearer side
 CMPI    r1, #128
-BRAN|CS @quake_bird_left
+BRAN|LO @.left
 ADDR    r1, r4
-BRAN    @quake_bird_across
-:quake_bird_left
+BRAN    @.across
+:.left
 SUBR    r1, r4
-:quake_bird_across
+:.across
 MOVR    r4, r1
 ADDI    r4, #7
 CMPI    r4, #271
-BRAN|CS @quake_bird_in_x
-BRAN    @quake_bird_next
-:quake_bird_in_x
+BRAN|LO @.in_x
+BRAN    @.next
+:.in_x
 SUBI    r1, #8
 ANDI    r1, #0x01FF
 ORRR    r1, r3
@@ -334,24 +308,24 @@ ADDR    r1, r7
 BRSR    @lib_sine               ; The bob
 SHFT[N] r1, ASR #4
 MOVI    ah, @quake_birds.u
-MOVI    al, @quake_birds.l
+MOVI    al, @quake_birds
 ADDR    al, r5
 LOAD    r2, (#2, a)             ; Height
 ADDR    r2, r1
 MOVI    r1, #0                  ; And up
 CMPI    r7, $SCATTER
-BRAN|CS @quake_bird_level
+BRAN|LO @.level
 MOVR    r1, r7
 SUBI    r1, $SCATTER
-:quake_bird_level
+:.level
 SUBR    r2, r1
 SUBR    r2, r1
 MOVR    r1, r2
 ADDI    r1, #15
 CMPI    r1, #239
-BRAN|CS @quake_bird_in_y
-BRAN    @quake_bird_next
-:quake_bird_in_y
+BRAN|LO @.in_y
+BRAN    @.next
+:.in_y
 SHFT[N] r2, LSL #8
 LOAD    r1, (#3, a)
 ADDR    r1, r7
@@ -368,7 +342,7 @@ STOR    (#0, l), r4
 STOR    (#1, l), r2
 ADDI    r1, #2
 STOR    (a), r1
-:quake_bird_next
+:.next
 ADDI    r5, #4
 CMPI    r5, #128                ; 32 birds
 BRAN|<< @quake_bird
@@ -387,7 +361,7 @@ LOAD    r6, (a)                 ; r6 = the height step
 MOVI    al, $BIRDS_END
 LOAD    r5, (a)
 MOVI    ah, @quake_trees.u
-MOVI    al, @quake_trees.l
+MOVI    al, @quake_trees
 LOAD    r7, (a)                 ; r7 = trees left
 ADDI    al, #4
 MOVI    lh, $WRAM_SEGMENT
@@ -410,48 +384,48 @@ LOAD al, (s)+
 MOVR    r5, r3
 ANDI    r5, #0x0002
 CMPI    r5, #0
-BRAN|== @quake_tree_low
+BRAN|== @.low
 SUBR    r2, r6                  ; On a block: it rises with it
 SUBR    r2, r6
-:quake_tree_low
+:.low
 MOVR    r5, r1
 ADDI    r5, #15
 CMPI    r5, #271                ; Unsigned: left of the screen is a huge number
-BRAN|CS @quake_tree_in_x
-BRAN    @quake_tree_next
-:quake_tree_in_x
+BRAN|LO @.in_x
+BRAN    @.next
+:.in_x
 MOVR    r5, r2
 ADDI    r5, #15
 CMPI    r5, #239
-BRAN|CS @quake_tree_in_y
-BRAN    @quake_tree_next
-:quake_tree_in_y
+BRAN|LO @.in_y
+BRAN    @.next
+:.in_y
 ANDI    r1, #0x01FF
 SHFT[N] r2, LSL #8
 ORRR    r2, r4
 ANDI    r3, #0x0001
 CMPI    r3, #0
-BRAN|== @quake_tree_put
+BRAN|== @.put
 CMPI    r6, #2                  ; While the ground is flat, nothing is in front of it
-BRAN|<< @quake_tree_put
+BRAN|<< @.put
 ORRI    r1, $SPRITE_LAYER_S2
-:quake_tree_put
+:.put
 STOR    (#0, l), r1
 STOR    (#1, l), r2
 ADDI    ll, #2
 CMPI    ll, #0x0700             ; The table is full
 BRAN|== @quake_trees_done
-:quake_tree_next
+:.next
 ADDI    al, #4
 SUBI    r7, #1
 BRAN|!= @quake_tree
-:quake_tree_hide
+:.hide
 CMPI    ll, #0x0700
 BRAN|== @quake_trees_done
 MOVI    r1, $SPRITE_HIDDEN
 STOR    (#0, l), r1
 ADDI    ll, #2
-BRAN    @quake_tree_hide
+BRAN    @.hide
 :quake_trees_done
 LOAD ll, (s)+
 LOAD lh, (s)+
@@ -512,7 +486,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SHOWN
 LOAD    r1, (a)
 CMPR    r1, r5
-BRAN|== @quake_vblank_done
+BRAN|== @.done
 STOR    (a), r5
 STOR -(s), r5
 MOVR    r1, r5                  ; 7 tiles, 448 words, a height
@@ -521,8 +495,7 @@ MOVR    r2, r1
 SHFT[N] r2, LSL #3
 SUBR    r2, r1
 MOVR    r1, r2
-MOVI    r3, @quake_cliffs.l
-ADDR    r1, r3
+ADDI    r1, @quake_cliffs
 MOVI    r2, @quake_cliffs.u
 MOVI    r3, $CLIFF_TILES
 MOVI    r4, $VIDEO_SEGMENT
@@ -530,14 +503,13 @@ MOVI    r5, #448
 BRSR    @lib_memcpy
 LOAD r1, (s)+
 SHFT[N] r1, LSL #7              ; 2 tiles, 128 words
-MOVI    r3, @quake_cracks.l
-ADDR    r1, r3
+ADDI    r1, @quake_cracks
 MOVI    r2, @quake_cracks.u
 MOVI    r3, $GROUND_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #128
 BRSR    @lib_memcpy
-:quake_vblank_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS

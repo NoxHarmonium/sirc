@@ -7,38 +7,8 @@
 ;   - below it, the line interrupt changes to Mode 2 and an isometric floor
 ;   - 128 sprites, which is more than 32 to a line: the lamp in the corner is the overflow flag
 
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG4_TILE_ADDR         #0x0009
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG3_SCROLL_X          #0x000C
-.EQU $PPU_BG4_SCROLL_X          #0x000D
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG3_SCROLL_Y          #0x0010
-.EQU $PPU_BG4_SCROLL_Y          #0x0011
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_LINE_COMPARE          #0x0017
-.EQU $PPU_STATUS                #0x0019
-
-.EQU $LIB_FRAMES                #0x0200
-.EQU $LIB_SEEN_FRAME            #0x0201
-.EQU $LIB_DROPPED               #0x0202
-.EQU $SCENE                     #0x031B
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 .EQU $RAY_MAP                   #0xC800
 .EQU $RAY_TILES                 #0x9100      ; Tile 0 is empty, then 12 rows of 12
@@ -46,16 +16,13 @@
 .EQU $LAMP_CELL                 #0xF03E      ; Row 1, column 30
 ; The line numbers in the top left corner, both read from the chip's VLINE register: the line the
 ; split's interrupt ran on (143), and the line by which vertical blanking's work was done
-.EQU $PPU_VLINE                 #0x001A
 .EQU $DIGIT_TILES               #0xA370      ; Tiles 55 to 63 of the font's set: the digits 0 to 8,
 .EQU $DIGIT_NINE                #0xA7C0      ; and tile 124: 9
 .EQU $SPLIT_SEEN                #0x48D0
 .EQU $BLANK_SEEN                #0x48D1
 .EQU $NUMBER_ENTRIES            #0x48D2      ; 6 words: both numbers' cells, ready to copy
-.EQU $SCENE_NOW                 #0x031B      ; demo.sasm's $SCENE
 .EQU $SPLIT_CELLS               #0xF021      ; Row 1, column 1
 .EQU $BLANK_CELLS               #0xF041      ; Row 2, column 1
-.EQU $TERRAIN_TILES             #0x8000
 .EQU $TERRAIN_MAP               #0xE800
 .EQU $SPLIT_LINE                #143
 .EQU $BUFFER                    #0x5000      ; The picture: 12 rows of 192 words
@@ -117,13 +84,13 @@ MOVI    r3, $LAMP_TILE
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_fill
-MOVI    r1, @ray_digits.l
+MOVI    r1, @ray_digits
 MOVI    r2, @ray_digits.u
 MOVI    r3, $DIGIT_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #144
 BRSR    @lib_memcpy
-MOVI    r1, @ray_digit_nine.l
+MOVI    r1, @ray_digit_nine
 MOVI    r2, @ray_digit_nine.u
 MOVI    r3, $DIGIT_NINE
 MOVI    r4, $VIDEO_SEGMENT
@@ -148,12 +115,12 @@ STOR    (a), r7
 ADDI    r5, #1
 ADDI    r6, #1
 CMPI    r6, #12
-BRAN|CS @ray_cell_same_row
+BRAN|LO @.same_row
 MOVI    r6, #0
 ADDI    r5, #20
-:ray_cell_same_row
+:.same_row
 CMPI    r7, #144
-BRAN|CS @ray_cell
+BRAN|LO @ray_cell
 BRSR    @ray_reset
 LOAD ll, (s)+
 LOAD lh, (s)+
@@ -326,13 +293,13 @@ ORRR    r1, r5
 MOVR    r2, r1
 MULU
 CMPR    r1, r6
-BRAN|CS @ray_root_keep
-BRAN|!= @ray_root_next
+BRAN|LO @.keep
+BRAN|!= @.next
 CMPR    r7, r2
-BRAN|CS @ray_root_next
-:ray_root_keep
+BRAN|LO @.next
+:.keep
 ORRR    r4, r5
-:ray_root_next
+:.next
 SHFT[N] r5, LSR #1
 CMPI    r5, #0
 BRAN|!= @ray_root
@@ -349,7 +316,7 @@ DIVU
 MOVI    al, $T_BEST
 LOAD    r1, (a)
 CMPR    r2, r1
-BRAN|CS @ray_nearer
+BRAN|LO @ray_nearer
 BRAN    @ray_miss
 :ray_nearer
 MOVI    al, $T_BEST
@@ -365,7 +332,7 @@ ADDI    r1, #16
 MOVI    al, $SPH
 STOR    (a), r1
 CMPI    r1, #0x48A0
-BRAN|CS @ray_try
+BRAN|LO @ray_try
 MOVI    al, $S_BEST
 LOAD    r1, (a)
 CMPI    r1, #0
@@ -454,7 +421,7 @@ LOAD    r2, (a)
 MOVR    r1, r6
 SHFT[N] r1, LSR r2
 CMPI    r1, #4
-BRAN|CS @ray_level
+BRAN|LO @ray_level
 MOVI    r1, #4
 :ray_level
 MOVI    al, $LV
@@ -666,14 +633,14 @@ MOVI    al, $N0
 LOAD    r1, (a)
 ADDI    r1, #127
 CMPI    r1, #255
-BRAN|CS @ray_near_N0
+BRAN|LO @ray_near_N0
 BRAN    @ray_no_shadow
 :ray_near_N0
 MOVI    al, $N2
 LOAD    r1, (a)
 ADDI    r1, #127
 CMPI    r1, #255
-BRAN|CS @ray_near_N2
+BRAN|LO @ray_near_N2
 BRAN    @ray_no_shadow
 :ray_near_N2
 MOVI    r6, #0
@@ -725,13 +692,13 @@ LOAD    r2, (a)
 MULS
 ADDR    r6, r2
 CMPR    r6, r5
-BRAN|CS @ray_shadowed
+BRAN|LO @ray_shadowed
 :ray_no_shadow
 MOVI    al, $SPH
 LOAD    r1, (a)
 ADDI    r1, #16
 CMPI    r1, #0x48A0
-BRAN|CS @ray_shadow
+BRAN|LO @ray_shadow
 BRAN    @ray_done
 :ray_shadowed
 MOVI    r1, #15
@@ -778,13 +745,13 @@ STOR    (a), r1
 :ray_advance
 ADDI    r2, #1
 CMPI    r2, #96
-BRAN|CS @ray_same_line
+BRAN|LO @ray_same_line
 MOVI    r2, #0
 MOVI    al, $PY
 LOAD    r3, (a)
 ADDI    r3, #1
 CMPI    r3, #96
-BRAN|CS @ray_line_store
+BRAN|LO @ray_line_store
 MOVI    r3, #0
 MOVI    al, $IMAGE
 LOAD    r4, (a)
@@ -828,7 +795,7 @@ SHFT[N] r1, LSR #3              ; 0 to 31
 MOVI    r2, #32
 SUBR    r2, r1                  ; The small sphere's height
 STOR -(s), r2
-MOVI    r1, @ray_sphere_data.l
+MOVI    r1, @ray_sphere_data
 MOVI    r2, @ray_sphere_data.u
 MOVI    r3, $SPHERES_RECORDS
 MOVI    r4, $WRAM_SEGMENT
@@ -929,21 +896,21 @@ STOR    (a), r1
 
 BRSR    @stress_frame
 MOVI    ah, @night_colours.u
-MOVI    al, @night_colours.l
+MOVI    al, @night_colours
 ADDI    al, #8
 MOVI    lh, $VIDEO_SEGMENT
 MOVI    ll, #0x6038
 DMAT    a, l, #4                ; Rain
 MOVI    ah, @night_near_colours.u
-MOVI    al, @night_near_colours.l
+MOVI    al, @night_near_colours
 MOVI    ll, #0x604F
 DMAT    a, l, #16
 MOVI    ah, @night_star_colours.u
-MOVI    al, @night_star_colours.l
+MOVI    al, @night_star_colours
 MOVI    ll, #0x6001
 DMAT    a, l, #6
 MOVI    ah, @ray_colours.u
-MOVI    al, @ray_colours.l
+MOVI    al, @ray_colours
 MOVI    ll, #0x6028
 DMAT    a, l, #15
 
@@ -954,7 +921,7 @@ LOAD    r1, (a)
 MOVR    r2, r1
 ADDI    r2, #1
 CMPI    r2, #12
-BRAN|CS @ray_row
+BRAN|LO @ray_row
 MOVI    r2, #0
 :ray_row
 STOR    (a), r2
@@ -1006,10 +973,10 @@ RETS
 STOR -(s), lh
 STOR -(s), ll
 MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $SCENE_NOW
+MOVI    al, $SCENE
 LOAD    r1, (a)
 CMPI    r1, #5
-BRAN|!= @ray_numbers_done
+BRAN|!= @.done
 MOVI    al, $SPLIT_SEEN
 LOAD    r1, (a)
 MOVI    r3, $NUMBER_ENTRIES
@@ -1018,7 +985,7 @@ MOVI    al, $BLANK_SEEN
 LOAD    r1, (a)
 MOVI    r3, #0x48D5             ; $NUMBER_ENTRIES + 3
 BRSR    @ray_number
-:ray_numbers_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -1035,13 +1002,13 @@ BRAN    @ray_digit
 MOVI    r4, #1
 :ray_digit
 MOVI    r2, #55                 ; The tile of digit 0
-:ray_digit_count
+:.count
 CMPR    r1, r4
-BRAN|CS @ray_digit_counted
+BRAN|LO @.counted
 SUBR    r1, r4
 ADDI    r2, #1
-BRAN    @ray_digit_count
-:ray_digit_counted
+BRAN    @.count
+:.counted
 CMPI    r2, #64
 MOVI|== r2, #124                ; 9 is elsewhere
 ORRI    r2, #0x3000             ; In front of everything, palette selection 4

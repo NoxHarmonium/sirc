@@ -5,13 +5,9 @@
 ; processor sets the voice's volume each frame: the sea swells with the tide in the picture, the
 ; rain is steady, and both fade with the scene.
 
-.EQU $AUDIO_SEGMENT             #0x0080
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VOICE_5                   #0x0060      ; Control, volume and pan, ., instrument, ., ., command
-.EQU $SCENE                     #0x031B
-.EQU $SCENE_END                 #0x031C
-.EQU $SCENE_START               #0x0320
-.EQU $LIB_FRAMES                #0x0200
+.INC "hardware.sinc"
+.INC "shared.sinc"
+
 .EQU $SUNRISE_TIME              #0x0334      ; sunrise.sasm's $TIME: the tide goes by it
 .EQU $PLAYING                   #0x4A10      ; The scene the noise was started for
 .EQU $SURF                      #4           ; Instruments
@@ -20,20 +16,19 @@
 .EQU $RAIN_VOLUME               #44
 .EQU $QUAKE                     #7
 .EQU $QUAKE_NOTE                #0x8018      ; The same noise two octaves down: a rumble
-.EQU $RUMBLE                    #0x4A25      ; quake.sasm's volume for it
 
 ;;;;;;; Set-up, after lib_sound_init, while the screen is blank
 
 :ambient_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @ambient_samples.l
+MOVI    r1, @ambient_samples
 MOVI    r2, @ambient_samples.u
 MOVI    r3, #0x8800                 ; Bytes 0x1000 to 0x8FFF of audio memory
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, #16384
 BRSR    @lib_memcpy
-MOVI    r1, @ambient_instruments.l
+MOVI    r1, @ambient_instruments
 MOVI    r2, @ambient_instruments.u
 MOVI    r3, #0x8020
 MOVI    r4, $AUDIO_SEGMENT
@@ -124,7 +119,7 @@ MOVI    r5, #0
 SUBR    r5, r2
 SHFT[N] r5, LSL #1                  ; r5 = 2 * frames since
 CMPR    r4, r5
-BRAN|CS @ambient_not_starting
+BRAN|LO @ambient_not_starting
 MOVR    r4, r5
 :ambient_not_starting
 MOVI    al, $SCENE_END
@@ -136,7 +131,7 @@ CMPI    r5, #0
 MOVI|!= r2, #0
 SHFT[N] r2, LSL #1
 CMPR    r4, r2
-BRAN|CS @ambient_set
+BRAN|LO @ambient_set
 MOVR    r4, r2
 :ambient_set
 SHFT[N] r4, LSL #8

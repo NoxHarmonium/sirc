@@ -7,37 +7,8 @@
 ;   - 100 fish in five schools, 8 by 8 sprites, mirrored when they turn back; 8 more leaping
 ;     out of the water, flipped both ways; and 8 bubbles
 
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG4_TILE_ADDR         #0x0009
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG3_SCROLL_X          #0x000C
-.EQU $PPU_BG4_SCROLL_X          #0x000D
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG3_SCROLL_Y          #0x0010
-.EQU $PPU_BG4_SCROLL_Y          #0x0011
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_LINE_COMPARE          #0x0017
-.EQU $PPU_SPRITE_TILE_ADDR      #0x0018
-
-.EQU $LIB_FRAMES                #0x0200
-.EQU $SCENE_START               #0x0320
-.EQU $SPRITE_SHADOW             #0x0600
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 .EQU $OCEAN_TILES16             #0xAC00
 .EQU $OCEAN_TILES8              #0x9A10
@@ -60,37 +31,37 @@
 :ocean_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @ocean_tiles16.l
+MOVI    r1, @ocean_tiles16
 MOVI    r2, @ocean_tiles16.u
 MOVI    r3, $OCEAN_TILES16
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1024
 BRSR    @lib_memcpy
-MOVI    r1, @ocean_tiles8.l
+MOVI    r1, @ocean_tiles8
 MOVI    r2, @ocean_tiles8.u
 MOVI    r3, $OCEAN_TILES8
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #176
 BRSR    @lib_memcpy
-MOVI    r1, @ocean_sprites.l
+MOVI    r1, @ocean_sprites
 MOVI    r2, @ocean_sprites.u
 MOVI    r3, $OCEAN_SPRITES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #96
 BRSR    @lib_memcpy
-MOVI    r1, @ocean_map1.l
+MOVI    r1, @ocean_map1
 MOVI    r2, @ocean_map1.u
 MOVI    r3, $OCEAN_MAP1
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1024
 BRSR    @lib_memcpy
-MOVI    r1, @ocean_map2.l
+MOVI    r1, @ocean_map2
 MOVI    r2, @ocean_map2.u
 MOVI    r3, $OCEAN_MAP2
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1920
 BRSR    @lib_memcpy
-MOVI    r1, @ocean_map3.l
+MOVI    r1, @ocean_map3
 MOVI    r2, @ocean_map3.u
 MOVI    r3, $OCEAN_MAP3
 MOVI    r4, $VIDEO_SEGMENT
@@ -144,7 +115,7 @@ LOAD    r4, (a)
 MOVI    al, $TIME
 LOAD    r5, (a)
 MOVI    ah, @ocean_schools.u
-MOVI    al, @ocean_schools.l
+MOVI    al, @ocean_schools
 LOAD    r6, (r3, a)             ; Height in the world
 SUBR    r6, r4                  ; r6 = on the screen
 ADDI    r3, #1
@@ -157,7 +128,7 @@ ADDI    r3, #1
 LOAD    r7, (r3, a)             ; r7 = layer and palette
 MOVI    r4, #0                  ; Twice the fish
 :ocean_fish
-MOVI    al, @lib_sine_table.l   ; In the same segment as the tables here
+MOVI    al, @lib_sine_table   ; In the same segment as the tables here
 MOVR    r1, r5
 ANDI    r1, #0x00FF
 LOAD    r2, (r1, a)             ; Where it is across
@@ -168,7 +139,7 @@ MOVR    r1, r2
 SHFT[N] r1, ASR #2
 SUBR    r2, r1                  ; Three quarters: 95 either way
 ADDI    r2, #96
-MOVI    al, @ocean_spots.l
+MOVI    al, @ocean_spots
 LOAD    r1, (r4, a)
 ADDR    r2, r1
 ANDI    r2, #0x01FF
@@ -185,7 +156,7 @@ ADDR    r1, r3
 MOVR    r3, r1
 SUBI    r3, #1
 CMPI    r3, #222
-BRAN|CS @ocean_seen
+BRAN|LO @ocean_seen
 MOVI    r2, #0x0600             ; Off the screen: hidden
 :ocean_seen
 SHFT[N] r1, LSL #8
@@ -201,7 +172,7 @@ ADDI    ll, #2
 SUBI    r5, #2
 ADDI    r4, #1
 CMPI    r4, #40
-BRAN|CS @ocean_fish
+BRAN|LO @ocean_fish
 LOAD r1, (s)+
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCHOOL
@@ -209,7 +180,7 @@ LOAD    r1, (a)
 ADDI    r1, #1
 STOR    (a), r1
 CMPI    r1, #5
-BRAN|CS @ocean_school
+BRAN|LO @ocean_school
 MOVI    al, $SPRITE
 MOVI    r1, #200                ; The words the schools used
 STOR    (a), r1
@@ -247,9 +218,9 @@ MOVI    r7, #0x2805             ; Layer S1, palette 5; r7 is the X word for now
 MOVR    r1, r2
 ANDI    r1, #1
 CMPI    r1, #0
-BRAN|== @ocean_leaper_palette
+BRAN|== @.palette
 MOVI    r7, #0x3005
-:ocean_leaper_palette
+:.palette
 ANDI    r7, #0xF800
 MOVR    r3, r2
 SHFT[N] r3, LSL #5              ; 30 apart across
@@ -259,20 +230,20 @@ ADDI    r3, #16
 MOVR    r1, r4
 SHFT[N] r1, LSR #1              ; 64 pixels a leap
 CMPI    r2, #4
-BRAN|CS @ocean_leaper_right
+BRAN|LO @.right
 ORRI    r7, #0x4000             ; The last four go left
 ADDI    r3, #64
 SUBR    r3, r1
-BRAN    @ocean_leaper_across
-:ocean_leaper_right
+BRAN    @.across
+:.right
 ADDR    r3, r1
-:ocean_leaper_across
+:.across
 ANDI    r3, #0x00FF
 ORRR    r7, r3
 CMPI    r6, #0
-BRAN|>= @ocean_leaper_climbing
+BRAN|>= @.climbing
 ORRI    r7, #0x8000             ; Flipped top to bottom
-:ocean_leaper_climbing
+:.climbing
 MOVR    r1, r5
 SHFT[N] r1, LSR #2
 MOVR    r3, r5
@@ -286,13 +257,13 @@ SUBR    r1, r3
 MOVR    r3, r1
 SUBI    r3, #1
 CMPI    r3, #222
-BRAN|CS @ocean_leaper_on
+BRAN|LO @.on
 MOVI    r7, #0x0600
-:ocean_leaper_on
+:.on
 CMPI    r4, #128
-BRAN|CS @ocean_leaper_air
+BRAN|LO @.air
 MOVI    r7, #0x0600
-:ocean_leaper_air
+:.air
 SHFT[N] r1, LSL #8
 ORRI    r1, #5
 BRSR    @ocean_put
@@ -301,7 +272,7 @@ LOAD    r1, (a)
 ADDI    r1, #1
 STOR    (a), r1
 CMPI    r1, #8
-BRAN|CS @ocean_leaper
+BRAN|LO @ocean_leaper
 
 ; Eight bubbles rise from the floor, wobbling, turned over now and then
 MOVI    al, $FISH
@@ -332,9 +303,9 @@ MOVR    r5, r4
 SHFT[N] r5, LSL #2
 ANDI    r5, #0x0040
 CMPI    r5, #0
-BRAN|== @ocean_bubble_upright
+BRAN|== @.upright
 ORRI    r1, #0x8000             ; Flipped top to bottom
-:ocean_bubble_upright
+:.upright
 MOVR    r7, r1
 MOVR    r3, r2
 SHFT[N] r3, LSL #6
@@ -353,9 +324,9 @@ SUBR    r1, r5
 MOVR    r2, r1
 SUBI    r2, #1
 CMPI    r2, #222
-BRAN|CS @ocean_bubble_seen
+BRAN|LO @.seen
 MOVI    r7, #0x0600
-:ocean_bubble_seen
+:.seen
 MOVI    r2, #0x2800
 ORRR    r7, r2
 SHFT[N] r1, LSL #8
@@ -366,7 +337,7 @@ LOAD    r1, (a)
 ADDI    r1, #1
 STOR    (a), r1
 CMPI    r1, #8
-BRAN|CS @ocean_bubble
+BRAN|LO @ocean_bubble
 :ocean_rest
 MOVI    r7, #0x0600
 MOVI    r1, #0
@@ -374,7 +345,7 @@ BRSR    @ocean_put
 MOVI    al, $SPRITE
 LOAD    r1, (a)
 CMPI    r1, #256
-BRAN|CS @ocean_rest
+BRAN|LO @ocean_rest
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -461,7 +432,7 @@ STOR    (a), r2
 MOVR    r1, r3
 SHFT[N] r1, LSR #3
 MOVI    ah, @ocean_backdrop.u
-MOVI    al, @ocean_backdrop.l
+MOVI    al, @ocean_backdrop
 LOAD    r1, (r1, a)
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, #0x6000
@@ -475,7 +446,7 @@ SHFT[N] r1, LSL #5
 SHFT[N] r2, LSL #4
 ADDR    r1, r2                  ; 48 a level
 MOVI    ah, @ocean_palettes.u
-MOVI    al, @ocean_palettes.l
+MOVI    al, @ocean_palettes
 ADDR    al, r1
 MOVI    lh, $VIDEO_SEGMENT
 MOVI    ll, #0x6030
@@ -503,13 +474,13 @@ ADDR    r2, r1
 SHFT[N] r2, LSR #3
 ADDI    r1, #8
 CMPI    r1, #224
-BRAN|CS @ocean_irq_next
+BRAN|LO @ocean_irq_next
 MOVI    r1, #511                ; No such line: no more this frame
 :ocean_irq_next
 MOVI    al, $NEXT_LINE
 STOR    (a), r1
 MOVI    ah, @ocean_backdrop.u
-MOVI    al, @ocean_backdrop.l
+MOVI    al, @ocean_backdrop
 LOAD    r2, (r2, a)
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, #0x6000

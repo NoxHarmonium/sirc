@@ -3,10 +3,9 @@
 ; scene does. The songs play on the chip's own sequencers, with the sea or the rain on voice 5.
 ; The gulls are on the effect channels.
 
-.EQU $AUDIO_SEGMENT             #0x0080
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $SND_INSTR_BASE            #0x0006
-.EQU $SND_MASTER_VOL            #0x0007
+.INC "hardware.sinc"
+.INC "shared.sinc"
+
 .EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
 .EQU $CITY_WINDOW               #0xC800
 .EQU $GULL_WINDOW               #0xE000
@@ -17,10 +16,6 @@
 .EQU $LIB_VOLUME                #200
 .EQU $SWELL_VOLUME              #176         ; Room for the sea and the gulls
 .EQU $CITY_VOLUME               #224
-.EQU $SCENE                     #0x031B
-.EQU $SCENE_END                 #0x031C
-.EQU $SCENE_START               #0x0320
-.EQU $LIB_FRAMES                #0x0200
 .EQU $NEXT_GULL                 #0x4A12      ; Offset of the next entry in gull_calls
 .EQU $SUNRISE                   #3
 .EQU $NIGHT                     #4
@@ -31,25 +26,25 @@
 STOR -(s), lh
 STOR -(s), ll
 MOVI    ah, @swell_image.u
-MOVI    al, @swell_image.l
+MOVI    al, @swell_image
 LOAD    r5, (a)                 ; The image's length in words, then the words
 MOVI    r2, @swell_image.u
-MOVI    r1, @swell_image.l
+MOVI    r1, @swell_image
 ADDI    r1, #1
 MOVI    r3, $SWELL_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
 BRSR    @lib_memcpy
 MOVI    ah, @city_image.u
-MOVI    al, @city_image.l
+MOVI    al, @city_image
 LOAD    r5, (a)
 MOVI    r2, @city_image.u
-MOVI    r1, @city_image.l
+MOVI    r1, @city_image
 ADDI    r1, #1
 MOVI    r3, $CITY_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
 BRSR    @lib_memcpy
 MOVI    r2, @gull_data.u
-MOVI    r1, @gull_data.l
+MOVI    r1, @gull_data
 MOVI    r3, $GULL_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, $GULL_WORDS
@@ -68,11 +63,11 @@ STOR    (a), r1
 MOVI    al, $SCENE
 LOAD    r2, (a)
 MOVI    ah, @swell_regs.u
-MOVI    al, @swell_regs.l
+MOVI    al, @swell_regs
 CMPI    r2, $SUNRISE
 BRAN|== @music_start
 MOVI    ah, @city_regs.u
-MOVI    al, @city_regs.l
+MOVI    al, @city_regs
 CMPI    r2, $NIGHT
 BRAN|== @music_start
 MOVI    ah, $AUDIO_SEGMENT      ; The other scenes' sounds
@@ -121,7 +116,7 @@ LOAD    r3, (a)
 SUBR    r1, r3                  ; Frames left
 SHFT[N] r1, LSL #3              ; 8 a frame, up to the song's volume
 CMPR    r2, r1
-MOVR|CS r1, r2
+MOVR|LO r1, r2
 MOVI    ah, $AUDIO_SEGMENT
 MOVI    al, $SND_MASTER_VOL
 STOR    (a), r1
@@ -139,11 +134,11 @@ SUBR    r1, r2                  ; Frames since the scene began
 MOVI    al, $NEXT_GULL
 LOAD    r2, (a)
 MOVI    ah, @gull_calls.u
-MOVI    al, @gull_calls.l
+MOVI    al, @gull_calls
 ADDR    al, r2
 LOAD    r3, (a)                 ; The frame it is due
 CMPR    r1, r3
-BRAN|CS @music_frame_done
+BRAN|LO @music_frame_done
 ADDI    al, #1
 LOAD    r3, (a)                 ; Step
 ADDI    al, #1

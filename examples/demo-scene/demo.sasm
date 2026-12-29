@@ -1,69 +1,12 @@
 ; The demo. Replace demo_init, demo_vblank, demo_update and demo_line_irq with your own.
 ;
 ; lib.sasm holds the general routines; the two are assembled separately and linked. The hardware
-; constants are below, from the SIRCADA, SIRCAS, SIRCULAR, SIRC-1 and SIRCLE system manuals (docs/).
-; The assembler has no include directive, so lib.sasm repeats the ones it uses: change both.
+; constants are in hardware.sinc, and the ones both need in shared.sinc.
 
-;;;;;;; Memory map (the high word of the address, which goes in ah, lh or sh)
-
-.EQU $WRAM_SEGMENT              #0x0000      ; Working memory, 64K words
-.EQU $ROM_SEGMENT               #0x0020      ; System ROM
-.EQU $CARTRIDGE_SEGMENT         #0x0040      ; This program
-.EQU $VIDEO_SEGMENT             #0x0060      ; SIRCADA
-.EQU $AUDIO_SEGMENT             #0x0080      ; SIRCAS
-.EQU $IO_SEGMENT                #0x00A0      ; SIRCULAR
-.EQU $DEBUG_SEGMENT             #0x00E1      ; Simulator only (--dev-devices)
-.EQU $DEBUG_EXIT                #0x0007      ; Writing 1 here stops the simulator
-
-;;;;;;; CPU
-
-; SR bits that enable IRQ1 to IRQ4. The vertical sync interrupt (NMI) cannot be masked.
-.EQU $SR_ENABLE_IRQS            #0b0001_1110_0000_0000
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 ;;;;;;; SIRCADA registers (offsets in $VIDEO_SEGMENT)
-
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG4_TILE_ADDR         #0x0009
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG3_SCROLL_X          #0x000C
-.EQU $PPU_BG4_SCROLL_X          #0x000D
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG3_SCROLL_Y          #0x0010
-.EQU $PPU_BG4_SCROLL_Y          #0x0011
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_LINE_COMPARE          #0x0017      ; A write also acknowledges the line interrupt
-.EQU $PPU_SPRITE_TILE_ADDR      #0x0018
-.EQU $PPU_STATUS                #0x0019      ; Read only
-.EQU $PPU_VLINE                 #0x001A      ; Read only: the line the beam is on
-
-; $PPU_CONFIG
-.EQU $CONFIG_MODE_1             #0x0000      ; Four backgrounds
-.EQU $CONFIG_MODE_2             #0x0001      ; Isometric
-.EQU $CONFIG_MODE_3             #0x0002      ; Isometric with two ordinary backgrounds
-.EQU $CONFIG_BRIGHTNESS_FULL    #0x0078      ; Brightness is bits 3 to 6, 0 to 15
-.EQU $CONFIG_SHADOWS            #0x0080      ; Colour 15 of sprite palette 7 darkens
-.EQU $CONFIG_HIDE_S3            #0x0100
-.EQU $CONFIG_HIDE_S2            #0x0200
-.EQU $CONFIG_HIDE_S1            #0x0400
-.EQU $CONFIG_HIDE_BG4           #0x0800
-.EQU $CONFIG_HIDE_BG3           #0x1000
-.EQU $CONFIG_HIDE_BG2           #0x2000
-.EQU $CONFIG_HIDE_BG1           #0x4000
-.EQU $CONFIG_BLANK              #0x8000      ; Picture off: VRAM and sprites are open at any time
 
 ; $PPU_TILE_SIZE (all zero: 8x8 tiles, 8x8 sprites, 32x32 tilemaps)
 .EQU $TILES_BG1_16X16           #0x8000
@@ -92,27 +35,10 @@
 .EQU $STATUS_SPRITE_OVERFLOW    #0x0020
 .EQU $STATUS_LINE_PENDING       #0x0040
 .EQU $STATUS_VBLANK             #0x0080
-.EQU $INT_VSYNC                 #0x0001
-.EQU $INT_LINE                  #0x0002
 
 ;;;;;;; SIRCADA memory (offsets in $VIDEO_SEGMENT)
 
-.EQU $PALETTE_BASE              #0x6000      ; 256 colours. 0 is the backdrop
 .EQU $SPRITE_PALETTE_BASE       #0x6080      ; 8 sprite palettes of 16
-.EQU $SPRITE_TABLE              #0x7000      ; 128 sprites of two words
-.EQU $SPRITE_COUNT              #128
-.EQU $VRAM_BASE                 #0x8000      ; 32K words, to 0xFFFF
-.EQU $VRAM_WORDS                #0x8000
-.EQU $SCREEN_WIDTH              #256
-.EQU $SCREEN_HEIGHT             #224
-
-; A VRAM layout to start from. Nothing in the chip requires it.
-.EQU $VRAM_TILES                #0x8000      ; 16 words for each 8x8 tile
-.EQU $VRAM_SPRITE_TILES         #0xC000
-.EQU $VRAM_BG1_TILEMAP          #0xE000      ; 0x800 words each: room for 64x32 entries
-.EQU $VRAM_BG2_TILEMAP          #0xE800
-.EQU $VRAM_BG3_TILEMAP          #0xF000
-.EQU $VRAM_BG4_TILEMAP          #0xF800
 
 ; Tilemap entry: tile number in bits 0 to 9, palette in bits 10 to 12
 .EQU $MAP_PALETTE_STEP          #0x0400
@@ -121,10 +47,6 @@
 .EQU $MAP_FLIP_Y                #0x8000
 
 ; Sprite word 0: X (9 bits, signed) | layer | palette | flips. Word 1: (Y << 8) | tile
-.EQU $SPRITE_LAYER_S1           #0x0000
-.EQU $SPRITE_LAYER_S2           #0x0200
-.EQU $SPRITE_LAYER_S3           #0x0400
-.EQU $SPRITE_HIDDEN             #0x0600
 .EQU $SPRITE_PALETTE_STEP       #0x0800
 .EQU $SPRITE_FLIP_X             #0x4000
 .EQU $SPRITE_FLIP_Y             #0x8000
@@ -138,57 +60,12 @@
 
 ;;;;;;; SIRCAS registers (offsets in $AUDIO_SEGMENT)
 
-.EQU $SND_CONFIG                #0x0000
-.EQU $SND_STATUS                #0x0001
-.EQU $SND_STATUS_CLEAR          #0x0002
-.EQU $SND_SEQ_PERIOD            #0x0003      ; Output samples in a sequencer tick. 0 stops
-.EQU $SND_SEQ_DONE              #0x0004      ; A bit per voice. Write 1 to clear
-.EQU $SND_SEQ_INT_EN            #0x0005      ; Raises IRQ3
-.EQU $SND_INSTR_BASE            #0x0006      ; Window address of the instrument table
-.EQU $SND_MASTER_VOL            #0x0007      ; 0 to 255
-.EQU $SND_FILTER_CONFIG         #0x0008      ; 0 low pass, 1 band pass, 2 high pass
-.EQU $SND_FILTER_CUTOFF         #0x0009
-.EQU $SND_FILTER_RESONANCE      #0x000A
-.EQU $SND_FILTER_VOL_PAN        #0x000B
-.EQU $SND_VOICE_MUTE            #0x000C
-
-.EQU $SND_ENABLE                #0x8000      ; $SND_CONFIG
-.EQU $SND_SAMPLE_RATE           #31960       ; NTSC, samples a second
-
-; Six voices. Voice n's registers start at $SND_VOICE_0 + n * $SND_VOICE_STRIDE
-.EQU $SND_VOICES                #6
-.EQU $SND_VOICE_0               #0x0010
-.EQU $SND_VOICE_STRIDE          #0x0010
-.EQU $VOICE_CONTROL             #0x0000
-.EQU $VOICE_VOLUME_PAN          #0x0001      ; (volume << 8) | pan, pan 128 is the centre
-.EQU $VOICE_MOD_ROUTE           #0x0002
-.EQU $VOICE_INSTR               #0x0003
-.EQU $VOICE_FINE                #0x0004
-.EQU $VOICE_PORTA_RATE          #0x0005
-.EQU $VOICE_COMMAND             #0x0006      ; $VOICE_NOTE_ON | note starts, 0 releases
-.EQU $VOICE_SEQ_PC              #0x0007
-
-.EQU $VOICE_SEQ_ENABLE          #0x8000      ; $VOICE_CONTROL
-.EQU $VOICE_MODULATOR           #0x4000
-.EQU $VOICE_FILTERED            #0x2000
-.EQU $VOICE_PORTAMENTO          #0x1000
-.EQU $VOICE_NOTE_ON             #0x8000      ; $VOICE_COMMAND
-
 ; Note numbers are semitones: 0 is A0, 48 is A4 (440 Hz), 51 is C5
 .EQU $NOTE_C4                   #39
 .EQU $NOTE_E4                   #43
 .EQU $NOTE_G4                   #46
 .EQU $NOTE_A4                   #48
 .EQU $NOTE_C5                   #51
-
-; Sequencer instructions are one word: add the operand to the opcode
-.EQU $SEQ_NOTE                  #0x0000
-.EQU $SEQ_STOP                  #0x2000
-.EQU $SEQ_WAIT                  #0x4000      ; 1 to 8191 ticks
-.EQU $SEQ_INST                  #0x6000
-.EQU $SEQ_FINE                  #0x8000
-.EQU $SEQ_GOTO                  #0xA000      ; Signed, 13 bits, in instructions
-.EQU $SEQ_END                   #0xC000
 
 ; Two effect channels for raw samples: $SFX_0 and $SFX_1, plus:
 .EQU $SFX_0                     #0x0070
@@ -204,31 +81,10 @@
 .EQU $SFX_STOP                  #0x4000
 
 ; Audio memory is 32K words, seen by the CPU as a window. Samples are signed bytes, high byte first.
-.EQU $AUDIO_WINDOW              #0x8000
 ; What lib_sound_init puts there (see the end of lib.sasm), and where your own data can go
-.EQU $AUDIO_INSTRUMENTS         #0x8000      ; Room for 8 records of 8 words
 .EQU $INSTRUMENT_SQUARE         #0
 .EQU $INSTRUMENT_SINE           #1
 .EQU $AUDIO_FREE                #0x8180      ; Window address; byte offset 0x0300
-
-;;;;;;; SIRCULAR (offsets in $IO_SEGMENT). lib_read_pads drives these.
-
-.EQU $IO_PORT_OUT               #16
-.EQU $IO_PORT_IN                #17
-
-; What lib_read_pads returns: 1 means held
-.EQU $PAD_UP                    #0x0800
-.EQU $PAD_DOWN                  #0x0400
-.EQU $PAD_LEFT                  #0x0200
-.EQU $PAD_RIGHT                 #0x0100
-.EQU $PAD_A                     #0x0080
-.EQU $PAD_B                     #0x0040
-.EQU $PAD_C                     #0x0020
-.EQU $PAD_D                     #0x0010
-.EQU $PAD_SELECT                #0x0008
-.EQU $PAD_START                 #0x0004
-.EQU $PAD_Y                     #0x0002
-.EQU $PAD_X                     #0x0001
 
 ;;;;;;; Working memory layout
 
@@ -237,9 +93,6 @@
 ; 0x0300 upward      yours
 ; 0xEFFF downward    the stack
 ; 0xF000 upward      the system ROM's
-.EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
-.EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
-.EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
 .EQU $LIB_RANDOM                #0x0203      ; lib_random's state
 .EQU $USER_RAM                  #0x0300
 .EQU $STACK_TOP                 #0xF000
@@ -250,7 +103,6 @@
 .EQU $DEMO_CONFIG               #0x0601      ; The towers: all three backgrounds, no sprites
 
 ; Video memory
-.EQU $TERRAIN_TILES             #0x8000      ; Tile n is solid colour n, for n = 1 to 15
 .EQU $TOWER_TILES               #0x9000      ; Tile 1 has a dark left face and a light right one
 .EQU $TOWER_TILE_1              #0x9040
 .EQU $TOWER_MAP_CELL            #0xE108      ; Cell (8, 8) of background 1's map
@@ -258,10 +110,8 @@
 .EQU $TOWER_HIDE_Y              #256         ; A row of the plane with nothing on it
 
 ; Variables, from $USER_RAM
-.EQU $PAD_HELD                  #0x0300
 ; 0x0302 is free
 .EQU $NEXT_PAL                  #0x0301      ; The B2PAL the next line interrupt writes
-.EQU $LINE_NOW                  #0x0303      ; The line the next interrupt is for
 .EQU $WAVE                      #0x0304      ; The ripple's phase at line 0
 .EQU $TOWER_TOP                 #0x0305      ; The tower on screen now: its first line,
 .EQU $TOWER_HEIGHT              #0x0306      ; and the height of its walls
@@ -282,7 +132,6 @@
 .EQU $NOISE_SUM                 #0x0319
 .EQU $LATTICE_COARSE            #0x0340      ; 64 words each, 8 to a row
 .EQU $LATTICE_FINE              #0x0380
-.EQU $TILE_BUFFER               #0x0400      ; 64 words
 .EQU $WAVE_TABLE                #0x0500      ; 256 values of B2PAL along a sine wave
 .EQU $TERRAIN_COPY              #0x6000      ; The ground's 32x32 map again: video memory is
                                               ; only readable while the screen is blank
@@ -291,8 +140,6 @@
 .EQU $EARLIEST_EXIT             #30
 
 ; Scenes. A or ten seconds moves to the next one
-.EQU $SCENE                     #0x031B      ; 0 is the towers, 1 the swarm
-.EQU $SCENE_END                 #0x031C      ; The frame the scene ends on
 .EQU $CENTRE_LEFT               #0x031D      ; The swarm's centre, less 8 across
 .EQU $CENTRE_TOP                #0x031E      ; and less 40 down
 .EQU $SCENE_FRAMES              #600
@@ -304,7 +151,6 @@
 .EQU $CLOUD2_TILES              #0x9B60      ; The same two at 2 bits a pixel, 32 words each
 .EQU $TITLE_TILES_2BIT          #0xA010      ; Tile 2 on, 8 words each: tile 1 would be half of the
                                               ; other scenes' empty 16-word tile
-.EQU $SCENE_START               #0x0320      ; The frame the scene began on
 .EQU $MAP_KIND                  #0x0321      ; What demo_make_map is making: 0 terrain, 1 clouds
 .EQU $TITLE_LENGTH              #0x0322      ; Letters in the title, spaces included
 .EQU $TITLE_COLUMN              #0x0323      ; Its first column of the status layer
@@ -323,17 +169,14 @@
 ; The text: each letter of the title has 2x3 tiles of its own on the status layer, so that it can
 ; be redrawn higher or lower every frame
 .EQU $TITLE_SHOWN               #0x031F      ; The scene whose title is in the tilemap
-.EQU $FONT_TILES                #0xA000      ; Tile 0 is empty; letter n of the title has 6n+1 to 6n+6
 .EQU $TITLE_TILES_A             #0xA010
 .EQU $TITLE_ROW                 #0xF020      ; Rows 1 to 3 of the status layer's tilemap
-.EQU $TEXT_PALETTE              #0xC002      ; Four palettes of 16 from entry 0xC0
 .EQU $TEXT_ENTRY                #0x2000      ; The priority bit: in front of everything
 
 ; The swarm: 128 spheres, one sprite each
 .EQU $TWICE_FRAMES              #0x031A
 .EQU $SPHERE_TILES              #0xC000      ; Tile k is a sphere 2k+2 pixels across, 16x16
 .EQU $SPHERE_TILE_SIZE          #0x0E00      ; Sprites are 16x16 on all three layers
-.EQU $SPRITE_SHADOW             #0x0600      ; 256 words, copied to the chip in vertical blanking
 .EQU $ANGLE                     #0x0700      ; 128 words each. Angle round the middle, 8.8
 .EQU $SPEED                     #0x0780      ; Added to the angle each frame
 .EQU $RADIUS_ROW                #0x0800      ; Address of the sphere's row of $CIRCLES
@@ -450,7 +293,7 @@ MOVI    al, $LIB_DROPPED
 MOVI    r1, #0
 STOR    (a), r1
 
-:main_loop
+:.loop
 BRSR    @ray_next_frame         ; Waits, except in the ray tracer
 BRSR    @demo_vblank            ; First: there are 38 lines (about 25,000 cycles) before the picture
 BRSR    @demo_update            ; Then everything that does not touch VRAM
@@ -460,11 +303,11 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $PAD_HELD
 LOAD    r1, (a)
 ANDI    r1, $PAD_START
-BRAN|== @main_loop
+BRAN|== @.loop
 MOVI    al, $LIB_FRAMES
 LOAD    r1, (a)
 CMPI    r1, $EARLIEST_EXIT
-BRAN|<< @main_loop
+BRAN|<< @.loop
 ; In the register dump: r1 = frames, r2 = frames dropped, r5 = 0 (no fault)
 MOVI    al, $LIB_DROPPED
 LOAD    r2, (a)
@@ -522,7 +365,7 @@ BRSR    @ray_init
 BRSR    @ocean_init
 
 ; The 24 shades of the terrain, from palette entry 16
-MOVI    r1, @demo_gradient.l
+MOVI    r1, @demo_gradient
 MOVI    r2, @demo_gradient.u
 MOVI    r3, #0x6010
 MOVI    r4, $VIDEO_SEGMENT
@@ -636,7 +479,7 @@ SUBI    r1, #3
 CMPI    r1, #0
 MOVI|<< r1, #0                  ; Stop at the first shade
 MOVI    ah, @demo_gradient.u
-MOVI    al, @demo_gradient.l
+MOVI    al, @demo_gradient
 LOAD    r2, (r4, a)             ; Light
 ADDR    al, r1
 LOAD    r1, (a)                 ; Dark
@@ -676,11 +519,11 @@ CMPI    r4, #0
 MOVI|!= r2, #0                  ; The end has passed
 SHFT[N] r2, LSR #1              ; Half the frames left
 CMPR    r2, r1
-BRAN|CS @demo_fade_out
+BRAN|LO @demo_fade_out
 MOVR    r2, r1
 :demo_fade_out
 CMPI    r2, #15
-BRAN|CS @demo_fade_level
+BRAN|LO @demo_fade_level
 MOVI    r2, #15
 :demo_fade_level
 SHFT[N] r2, LSL #3              ; r2 = the brightness bits
@@ -952,7 +795,7 @@ LOAD    r2, (a)
 SUBR    r2, r1
 SUBI    r2, #16
 CMPI    r2, #240
-BRAN|CS @demo_tower_same
+BRAN|LO @demo_tower_same
 :demo_tower_new
 BRSR    @demo_new_tower
 :demo_tower_same
@@ -1204,9 +1047,9 @@ MOVI|<< r1, #64
 SUBI    r1, #64
 SHFT[N] r1, LSR #3
 CMPI    r1, #15
-BRAN|<< @demo_height_ok
+BRAN|<< @.ok
 MOVI    r1, #14
-:demo_height_ok
+:.ok
 ADDI    r1, #1
 :demo_map_store
 ; Store it at row * 32 + column
@@ -1258,14 +1101,14 @@ MOVI    al, $NOISE_MASK
 STOR    (a), r3
 MOVI    al, $NOISE_BASE
 STOR    (a), r4
-BRSR    @demo_noise_edge        ; Along the top of the square
+BRSR    @.edge        ; Along the top of the square
 MOVI    al, $NOISE_TOP
 STOR    (a), r1
 MOVI    al, $NOISE_CY
 LOAD    r2, (a)
 ADDI    r2, #1
 STOR    (a), r2
-BRSR    @demo_noise_edge        ; Along the bottom
+BRSR    @.edge        ; Along the bottom
 MOVR    r2, r1
 MOVI    al, $NOISE_TOP
 LOAD    r1, (a)
@@ -1277,7 +1120,7 @@ LOAD lh, (s)+
 RETS
 
 ; The value at $NOISE_FX along the edge between two corners of row $NOISE_CY
-:demo_noise_edge
+:.edge
 STOR -(s), lh
 STOR -(s), ll
 MOVI    al, $NOISE_MASK
@@ -1313,12 +1156,12 @@ RETS
 SUBR    r2, r1
 SHFT[N] r1, LSL #3
 CMPI    r3, #0
-BRAN|== @demo_lerp_done
-:demo_lerp_step
+BRAN|== @.done
+:.step
 ADDR    r1, r2
 SUBI    r3, #1
-BRAN|!= @demo_lerp_step
-:demo_lerp_done
+BRAN|!= @.step
+:.done
 SHFT[N] r1, LSR #3
 RETS
 
@@ -1403,15 +1246,15 @@ MOVI    al, $TOWER_HEIGHT
 LOAD    r2, (a)
 ADDI    r2, #16
 CMPR    r3, r2
-BRAN|CS @demo_irq_inside
+BRAN|LO @demo_irq_inside
 MOVI    r2, $TOWER_HIDE_Y
 BRAN    @demo_irq_scroll
 :demo_irq_inside
 CMPI    r3, #8
-BRAN|CS @demo_irq_row           ; The top half of the diamond
+BRAN|LO @demo_irq_row           ; The top half of the diamond
 SUBI    r2, #8
 CMPR    r3, r2
-BRAN|CS @demo_irq_wall
+BRAN|LO @demo_irq_wall
 SUBR    r3, r2                  ; The bottom half: rows 8 to 15
 ADDI    r3, #8
 BRAN    @demo_irq_row
@@ -1578,7 +1421,7 @@ CMPI    r1, #18
 BRAN|<< @demo_sphere_tile
 
 BRSR    @demo_make_shadows
-MOVI    r1, @demo_sphere_palettes.l
+MOVI    r1, @demo_sphere_palettes
 MOVI    r2, @demo_sphere_palettes.u
 MOVI    r3, $SPRITE_PALETTE_BASE
 MOVI    r4, $VIDEO_SEGMENT
@@ -1740,20 +1583,20 @@ RETS
 :demo_distance
 STOR -(s), r1
 MOVI    ah, @demo_squares.u
-MOVI    al, @demo_squares.l
+MOVI    al, @demo_squares
 CMPI    r3, #32
-BRAN|CS @demo_distance_x
+BRAN|LO @.x
 MOVI    r1, #0
 SUBR    r1, r3
 MOVR    r3, r1
-:demo_distance_x
+:.x
 LOAD    r3, (r3, a)
 CMPI    r4, #32
-BRAN|CS @demo_distance_y
+BRAN|LO @.y
 MOVI    r1, #0
 SUBR    r1, r4
 MOVR    r4, r1
-:demo_distance_y
+:.y
 LOAD    r4, (r4, a)
 ADDR    r3, r4
 MOVI    ah, $WRAM_SEGMENT
@@ -1978,7 +1821,7 @@ ANDI    r5, #0x01FF
 MOVI    al, $SPHERES
 LOAD    r3, (a)
 CMPI    r3, $SPRITE_COUNT
-BRAN|== @demo_move_no_shadow
+BRAN|== @.no_shadow
 ; Its shadow: the same column and depth, on the ground, in the table's second half
 MOVR    r2, r6
 ADDI    r2, #64
@@ -1999,17 +1842,17 @@ STOR    (#1, a), r2
 MOVR    r2, r5
 ORRI    r2, $SHADOW_SPRITE
 STOR    (a), r2
-:demo_move_no_shadow
+:.no_shadow
 MOVR    r2, r1
 SHFT[N] r2, LSR #1
 SHFT[N] r2, LSL #11             ; Farther ones have darker palettes
 ORRR    r5, r2
 CMPI    r1, #4
-BRAN|<< @demo_move_behind
-BRAN    @demo_move_layered
-:demo_move_behind
+BRAN|<< @.behind
+BRAN    @.layered
+:.behind
 ORRI    r5, $SPRITE_LAYER_S2
-:demo_move_layered
+:.layered
 MOVI    al, $WORD_0
 STOR    (r7, a), r5
 MOVI    al, $DEPTH
@@ -2037,7 +1880,7 @@ STOR    (r7, a), r2
 ADDR    r2, r3
 SUBI    r7, #1
 CMPI    r7, #8                  ; Past 0, r7 is 0xFFFF
-BRAN|CS @demo_place             ; CS is unsigned lower; << is signed
+BRAN|LO @demo_place             ; CS is unsigned lower; << is signed
 
 MOVI    r7, #0
 :demo_sort
@@ -2088,7 +1931,7 @@ ADDI    al, #1
 SUBI    r2, #1
 BRAN|!= @demo_cloud_edge
 ; The swarm's own copies, 2 bits a pixel and with some texture
-MOVI    r1, @demo_cloud2.l
+MOVI    r1, @demo_cloud2
 MOVI    r2, @demo_cloud2.u
 MOVI    r3, #0x9BA0             ; Tiles 2 and 3 from $CLOUD2_TILES
 MOVI    r4, $VIDEO_SEGMENT
@@ -2101,7 +1944,7 @@ STOR    (a), r1
 MOVI    al, #0x6044
 MOVI    r1, #0x5E17             ; A dimmer pink
 STOR    (a), r1
-MOVI    r1, @demo_dusk.l
+MOVI    r1, @demo_dusk
 MOVI    r2, @demo_dusk.u
 MOVI    r3, #0x6060
 MOVI    r4, $VIDEO_SEGMENT
@@ -2158,35 +2001,35 @@ LOAD    r1, (a)
 CMPI    r1, #5
 BRAN|!= @demo_prepare_not_ray
 BRSR    @ray_reset
-MOVI    r2, @demo_title_ray.l
+MOVI    r2, @demo_title_ray
 BRAN    @demo_prepare_string
 :demo_prepare_not_ray
-MOVI    r2, @demo_title_board.l
+MOVI    r2, @demo_title_board
 CMPI    r1, #8
 BRAN|== @demo_prepare_string
-MOVI    r2, @demo_title_quake.l
+MOVI    r2, @demo_title_quake
 CMPI    r1, #7
 BRAN|== @demo_prepare_string
-MOVI    r2, @demo_title_ocean.l
+MOVI    r2, @demo_title_ocean
 CMPI    r1, #6
 BRAN|== @demo_prepare_string
-MOVI    r2, @demo_title_night.l
+MOVI    r2, @demo_title_night
 CMPI    r1, #4
 BRAN|== @demo_prepare_string
 CMPI    r1, #3
 BRAN|!= @demo_prepare_not_sunrise
 BRSR    @sunrise_begin
 MOVI    ah, $WRAM_SEGMENT
-MOVI    r2, @demo_title_sunrise.l
+MOVI    r2, @demo_title_sunrise
 BRAN    @demo_prepare_string
 :demo_prepare_not_sunrise
-MOVI    r2, @demo_title_towers.l
+MOVI    r2, @demo_title_towers
 CMPI    r1, #0
 BRAN|== @demo_prepare_string
-MOVI    r2, @demo_title_swarm.l
+MOVI    r2, @demo_title_swarm
 CMPI    r1, #1
 BRAN|== @demo_prepare_string
-MOVI    r2, @demo_title_shadows.l
+MOVI    r2, @demo_title_shadows
 :demo_prepare_string
 MOVI    al, $TITLE_STRING
 STOR    (a), r2
@@ -2223,8 +2066,7 @@ BRAN|== @demo_prepare_step
 ; The font has 64 words a letter: top left, top right, bottom left, bottom right
 SUBI    r1, #0x41               ; 'A'
 SHFT[N] r1, LSL #6
-MOVI    r5, @demo_font.l
-ADDR    r1, r5
+ADDI    r1, @demo_font
 MOVI    r2, @demo_font.u
 MOVR    r3, r4
 ADDI    r3, #16                 ; Top left: rows 8 to 15 of the left column
@@ -2301,7 +2143,7 @@ MOVR    al, r1
 STOR    (a), r4
 ADDI    r5, #1
 CMPI    r5, #32
-BRAN|CS @demo_pack_row
+BRAN|LO @demo_pack_row
 ADDI    r6, #64
 SUBI    r7, #1
 BRAN|!= @demo_pack_column
@@ -2344,7 +2186,7 @@ MOVR    al, r6
 STOR    (a), r4
 ADDI    r5, #1
 CMPI    r5, #16
-BRAN|CS @demo_copy_word
+BRAN|LO @demo_copy_word
 RETS
 
 ; In vertical blanking: rolls the letters' colours, lays out a new title, and draws the letters
@@ -2361,7 +2203,7 @@ MOVI    r2, #0x60C1
 MOVR    r3, r1
 ANDI    r3, #7
 MOVI    ah, @demo_rainbow.u
-MOVI    al, @demo_rainbow.l
+MOVI    al, @demo_rainbow
 SHFT[N] r3, LSL #1              ; One colour to a line, in the second word
 ADDI    r3, #1
 LOAD    r4, (r3, a)
@@ -2371,7 +2213,7 @@ STOR    (a), r4
 ADDI    r1, #1
 ADDI    r2, #16
 CMPI    r2, #0x6101
-BRAN|CS @demo_text_colour
+BRAN|LO @demo_text_colour
 
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
@@ -2469,7 +2311,7 @@ BRAN|== @demo_letters_done
 MOVI    al, $SCENE
 LOAD    r3, (a)
 CMPI    r3, #1
-BRAN|== @demo_letter_2bit
+BRAN|== @.2bit
 MOVR    r3, r2
 SHFT[N] r3, LSL #7
 ADDI    r3, $STRIPS
@@ -2496,7 +2338,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVR    al, r1
 DMAT    a, l, #48               ; The right one
 BRAN    @demo_letter
-:demo_letter_2bit
+:.2bit
 MOVR    r3, r2
 SHFT[N] r3, LSL #7
 ADDI    r3, $STRIPS

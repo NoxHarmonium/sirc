@@ -10,49 +10,11 @@
 ;
 ; The interrupt handler is here too. Faults are left to the ROM's vectors and its fault screen.
 
-; The constants used here, repeated from demo.sasm (the assembler has no include directive)
-
-.EQU $WRAM_SEGMENT              #0x0000      ; Working memory, 64K words
-.EQU $VIDEO_SEGMENT             #0x0060      ; SIRCADA
-.EQU $AUDIO_SEGMENT             #0x0080      ; SIRCAS
-.EQU $IO_SEGMENT                #0x00A0      ; SIRCULAR
-.EQU $DEBUG_SEGMENT             #0x00E1      ; Simulator only (--dev-devices)
-.EQU $DEBUG_EXIT                #0x0007      ; Writing 1 here stops the simulator
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_SPRITE_TILE_ADDR      #0x0018
-.EQU $CONFIG_BLANK              #0x8000      ; Picture off: VRAM and sprites are open at any time
-.EQU $INT_VSYNC                 #0x0001
-.EQU $PALETTE_BASE              #0x6000      ; 256 colours. 0 is the backdrop
-.EQU $SPRITE_TABLE              #0x7000      ; 128 sprites of two words
-.EQU $SPRITE_COUNT              #128
-.EQU $VRAM_BASE                 #0x8000      ; 32K words, to 0xFFFF
-.EQU $VRAM_WORDS                #0x8000
-.EQU $SPRITE_HIDDEN             #0x0600
-.EQU $SND_CONFIG                #0x0000
-.EQU $SND_INSTR_BASE            #0x0006      ; Window address of the instrument table
-.EQU $SND_MASTER_VOL            #0x0007      ; 0 to 255
-.EQU $SND_ENABLE                #0x8000      ; $SND_CONFIG
-.EQU $SND_VOICES                #6
-.EQU $SND_VOICE_0               #0x0010
-.EQU $SND_VOICE_STRIDE          #0x0010
-.EQU $VOICE_CONTROL             #0x0000
-.EQU $VOICE_VOLUME_PAN          #0x0001      ; (volume << 8) | pan, pan 128 is the centre
-.EQU $VOICE_INSTR               #0x0003
-.EQU $VOICE_COMMAND             #0x0006      ; $VOICE_NOTE_ON | note starts, 0 releases
-.EQU $VOICE_NOTE_ON             #0x8000      ; $VOICE_COMMAND
-.EQU $AUDIO_WINDOW              #0x8000
-.EQU $AUDIO_INSTRUMENTS         #0x8000      ; Room for 8 records of 8 words
-.EQU $IO_PORT_OUT               #16
-.EQU $IO_PORT_IN                #17
-.EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
-.EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
-.EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
-.EQU $PAD_PORT_1                #0
+.INC "hardware.sinc"
+.INC "shared.sinc"
+.INC "../common/debug.sinc"
 
 ; The system ROM's jump table: entry n is at 0x0020_0210 + 2n
-.EQU $ROM_SEGMENT               #0x0020
 .EQU $ROM_MEM_COPY              #0x0220
 .EQU $ROM_MEM_FILL              #0x0224
 .EQU $ROM_VID_INIT              #0x022A
@@ -86,11 +48,11 @@ RETE
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $LIB_FRAMES
 LOAD    r2, (a)
-:lib_wait_frame_sleep
+:.sleep
 WAIT
 LOAD    r1, (a)
 CMPR    r1, r2
-BRAN|== @lib_wait_frame_sleep
+BRAN|== @.sleep
 ; Count what was missed: one frame on from the last call is on time
 MOVI    al, $LIB_SEEN_FRAME
 LOAD    r2, (a)
@@ -202,7 +164,7 @@ STOR -(s), ll
 MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_SND_INIT
 LJSR    l
-MOVI    r1, @lib_audio_image.l
+MOVI    r1, @lib_audio_image
 MOVI    r2, @lib_audio_image.u
 MOVI    r3, $AUDIO_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
@@ -265,7 +227,7 @@ RETS
 :lib_sine
 ANDI    r1, #0x00FF
 MOVI    ah, @lib_sine_table.u
-MOVI    al, @lib_sine_table.l
+MOVI    al, @lib_sine_table
 LOAD    r1, (r1, a)
 RETS
 
@@ -291,11 +253,11 @@ RETS
 ; Stops the simulator, keeping r1 to r6. Jump here to end a run.
 :lib_exit
 MOVI    ah, $DEBUG_SEGMENT
-MOVI    al, $DEBUG_EXIT
+MOVI    al, $DEBUG_EXIT_OFFSET
 MOVI    r7, #1
 STOR    (a), r7
-:lib_exit_wait
-BRAN    @lib_exit_wait
+:.wait
+BRAN    @.wait
 
 ;;;;;;; Data
 

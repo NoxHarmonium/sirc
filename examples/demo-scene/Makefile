@@ -7,13 +7,13 @@
 #   make check   a short run with no window, which fails if the program faults
 #   make bench   how fast the simulator runs the ray tracer, in frames a second
 #
-# The cartridge starts through the system ROM, which is not in this repository: give its image as
+# The cartridge starts through the system ROM, the released image in roms/ unless another is given as
 # SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
 EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
 
-SYSTEM_ROM ?= ../../../sirc-roms/system-rom/rom.bin
+SYSTEM_ROM ?= ../../roms/system-rom.bin
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
 CARTRIDGE_OFFSET=4194304
 .DEFAULT_GOAL := all
@@ -26,7 +26,7 @@ all: demo-scene.bin
 $(SYSTEM_ROM):
 	$(error No system ROM at $(SYSTEM_ROM). Set SYSTEM_ROM=path/to/rom.bin)
 
-%.o: %.sasm
+%.o: %.sasm $(wildcard *.sinc ../common/*.sinc)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 # The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
@@ -36,7 +36,7 @@ $(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py
 	python3 -B header.py $@
 
 # The main file is demo.sasm, not the $(NAME).sasm that sircle.mk expects
-demo-scene.o: demo.sasm
+demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file demo.sasm --output-file $@
 
 # No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops

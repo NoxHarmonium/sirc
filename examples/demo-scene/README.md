@@ -23,10 +23,11 @@ processor has.
 
 ## The system ROM
 
-This version of the demo starts through the SIRCLE system ROM, as a game would. The ROM is not in this repository:
+The demo starts through the SIRCLE system ROM, as a game would. A released image is in `roms/`, which is used unless
+another is given:
 
 ```sh
-make play SYSTEM_ROM=path/to/rom.bin    # default: ../../../sirc-roms/system-rom/rom.bin
+make play SYSTEM_ROM=path/to/rom.bin    # default: ../../roms/system-rom.bin
 ```
 
 - The ROM checks the cartridge header (at `0x0200`, with a CRC that `header.py` fills in), shows its logo and plays
@@ -85,12 +86,14 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `swell.erence`, `swell.sasm` | The sunrise's swell, and its data |
 | `gull.py`, `gull.sasm` | Synthesises the gull's cry, and the cry |
 | `ride.py` | Synthesises the song's ride cymbal |
+| `hardware.sinc`, `shared.sinc` | The registers, and the constants the files share |
 | `lib.sasm` | General routines, most of them calls into the system ROM: copying, set-up, controllers, sine, random numbers |
 | `header.py` | Fills in the cartridge header's check length and CRC |
 | `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |
 | `start.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
 
-The assembler has no include directive, so each file declares the constants it uses.
+The registers and memory map are in `hardware.sinc`, and the constants that more than one file needs are in
+`shared.sinc`. A file declares its own constants itself.
 
 ## Font
 

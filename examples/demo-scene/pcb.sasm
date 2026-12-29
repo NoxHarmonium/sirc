@@ -10,35 +10,14 @@
 ; For each new picture a table is made of where each dot of a row of tiles is in the texture,
 ; from the tiles' corner: rotation, scale and the flag's wave are all in it.
 
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG4_TILE_ADDR         #0x0009
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG4_SCROLL_X          #0x000D
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG4_SCROLL_Y          #0x0011
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_LINE_COMPARE          #0x0017
-.EQU $CONFIG_BLANK              #0x8000
+.INC "hardware.sinc"
+.INC "shared.sinc"
+
 .EQU $PCB_CONFIG                #0x3700      ; Mode 1, backgrounds 1 and 4, no sprites
 .EQU $BACKDROP                  #0x6000
 .EQU $PCB_PALETTE               #0x6010      ; 16 entries from 0x10
 
-.EQU $LIB_FRAMES                #0x0200
-.EQU $LIB_SEEN_FRAME            #0x0201
-.EQU $LIB_DROPPED               #0x0202
-.EQU $SCENE                     #0x031B
-.EQU $SCENE_START               #0x0320
-.EQU $LINE_NOW                  #0x0303
 .EQU $PCB_SCENE                 #8
-.EQU $SCREEN_HEIGHT             #224
 
 ; Video memory. The tiles and map are another scene's, saved while this one has them
 .EQU $TILES_0                   #0x8000      ; 448 tiles
@@ -153,7 +132,7 @@ MOVI    r3, $SAVED_COLOURS
 MOVI    r4, $WRAM_SEGMENT
 MOVI    r5, #16
 BRSR    @lib_memcpy
-MOVI    r1, @pcb_palette.l
+MOVI    r1, @pcb_palette
 MOVI    r2, @pcb_palette.u
 MOVI    r3, $PCB_PALETTE
 MOVI    r4, $VIDEO_SEGMENT
@@ -232,7 +211,7 @@ SUBR    r1, r2                  ; r1 = 112 * the quarters left
 MOVI    al, $TILE
 LOAD    r2, (a)
 CMPR    r2, r1
-BRAN|CS @pcb_wait
+BRAN|LO @pcb_wait
 BRSR    @pcb_tile
 BRAN    @pcb_stepped
 :pcb_drawn
@@ -287,13 +266,12 @@ LOAD    r2, (a)
 SUBR    r1, r2
 SHFT[N] r1, LSR #2
 CMPI    r1, #224
-BRAN|CS @pcb_camera_known
+BRAN|LO @pcb_camera_known
 MOVI    r1, #224
 :pcb_camera_known
 SHFT[N] r1, LSL #3              ; 8 words a position
 MOVI    r2, @pcb_camera.u
-MOVI    r3, @pcb_camera.l
-ADDR    r1, r3
+ADDI    r1, @pcb_camera
 MOVI    r3, $SEGMENT
 MOVI    r4, $WRAM_SEGMENT
 MOVI    r5, #8
@@ -446,11 +424,11 @@ LOAD    r1, (a)
 SUBI    r1, #1
 STOR    (a), r1
 CMPI    r1, #0xFFFF
-BRAN|!= @pcb_tile_done
+BRAN|!= @.done
 MOVI    al, $STATE
 MOVI    r1, #2
 STOR    (a), r1
-:pcb_tile_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -532,7 +510,7 @@ STOR    ($PPU_LINE_COMPARE, a), r1
 MOVI    r1, #0x0003
 STOR    ($PPU_INTERRUPT_CONTROL, a), r1
 MOVI    ah, @pcb_palette.u      ; Colour 0 is see-through, so the backdrop has to match it
-MOVI    al, @pcb_palette.l
+MOVI    al, @pcb_palette
 LOAD    r1, (a)
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $BACKDROP

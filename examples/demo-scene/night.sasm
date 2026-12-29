@@ -8,50 +8,23 @@
 ;   - background 4: stars, a moon and the title, which stay still
 ; The far sky is the backdrop, palette entry 0, which lightning changes.
 
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_TILE_SIZE             #0x0001
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG4_TILE_ADDR         #0x0009
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG3_SCROLL_X          #0x000C
-.EQU $PPU_BG4_SCROLL_X          #0x000D
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG3_SCROLL_Y          #0x0010
-.EQU $PPU_BG4_SCROLL_Y          #0x0011
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 .EQU $STAR_MAP                  #0xF000      ; Background 4's map is the title's
 .EQU $RAIN_MAP                  #0xF400
 .EQU $NEAR_MAP                  #0xB000      ; 64 by 32
 .EQU $FAR_MAP                   #0xB800      ; 64 by 32
-.EQU $FONT_TILES                #0xA000      ; The stars and moon are tiles 176 on of the font's set
 .EQU $STAR_TILES                #0xAB00
 .EQU $NEAR_TILES                #0xD000
 .EQU $FAR_TILES                 #0xD400
 .EQU $RAIN_TILES                #0xD800      ; 4 tiles of 8 words, four times
 .EQU $NIGHT_CONFIG              #0x0700      ; Mode 1, all four backgrounds, no sprites
 .EQU $NIGHT_TILE_SIZE           #0x0E60      ; 16x16 sprites; backgrounds 2 and 3 two screens wide
-.EQU $TITLE_PALETTE             #0xC002      ; 16 colours from 0xC0; selection 4 wraps to 0x00
 .EQU $NEAR_PALETTE              #0x4F01      ; 8 colours from 0x4F
 .EQU $FAR_PALETTE               #0x3004      ; 2-bit tiles (bit 2), 4 colours from 0x30
 .EQU $RAIN_PALETTE              #0x3804      ; 2-bit tiles, 4 colours from 0x38
 
-.EQU $LIB_FRAMES                #0x0200
-.EQU $SCENE                     #0x031B
 .EQU $NIGHT_SHOWN               #0x0338      ; Whether background 4's map has the stars in it
 .EQU $STAR_CELLS                #0x4000      ; Rows 4 to 31 of its map
 .EQU $CLEAR_CELLS               #0x4400      ; The same, all empty
@@ -61,49 +34,49 @@
 :night_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @night_near_tiles.l
+MOVI    r1, @night_near_tiles
 MOVI    r2, @night_near_tiles.u
 MOVI    r3, $NEAR_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #128
 BRSR    @lib_memcpy
-MOVI    r1, @night_far_tiles.l
+MOVI    r1, @night_far_tiles
 MOVI    r2, @night_far_tiles.u
 MOVI    r3, $FAR_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #32
 BRSR    @lib_memcpy
-MOVI    r1, @night_rain_tiles.l
+MOVI    r1, @night_rain_tiles
 MOVI    r2, @night_rain_tiles.u
 MOVI    r3, $RAIN_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #128
 BRSR    @lib_memcpy
-MOVI    r1, @night_star_tiles.l
+MOVI    r1, @night_star_tiles
 MOVI    r2, @night_star_tiles.u
 MOVI    r3, $STAR_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #192
 BRSR    @lib_memcpy
-MOVI    r1, @night_near_map.l
+MOVI    r1, @night_near_map
 MOVI    r2, @night_near_map.u
 MOVI    r3, $NEAR_MAP
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #2048
 BRSR    @lib_memcpy
-MOVI    r1, @night_far_map.l
+MOVI    r1, @night_far_map
 MOVI    r2, @night_far_map.u
 MOVI    r3, $FAR_MAP
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #2048
 BRSR    @lib_memcpy
-MOVI    r1, @night_rain_map.l
+MOVI    r1, @night_rain_map
 MOVI    r2, @night_rain_map.u
 MOVI    r3, $RAIN_MAP
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #1024
 BRSR    @lib_memcpy
-MOVI    r1, @night_star_map.l
+MOVI    r1, @night_star_map
 MOVI    r2, @night_star_map.u
 MOVI    r3, $STAR_CELLS
 MOVI    r4, $WRAM_SEGMENT
@@ -133,31 +106,31 @@ LOAD    r1, (a)
 MOVI    al, $NIGHT_SHOWN
 LOAD    r2, (a)
 CMPI    r1, #4
-BRAN|== @night_cells_show
+BRAN|== @.show
 CMPI    r1, #5                  ; The ray tracer keeps them, and has no time to copy them again
-BRAN|!= @night_cells_clear
+BRAN|!= @.clear
 CMPI    r2, #0
-BRAN|!= @night_cells_done
-BRAN    @night_cells_show
-:night_cells_clear
+BRAN|!= @.done
+BRAN    @.show
+:.clear
 CMPI    r2, #0
-BRAN|== @night_cells_done       ; Nothing of ours to clear
+BRAN|== @.done       ; Nothing of ours to clear
 MOVI    r1, #0
 STOR    (a), r1
 MOVI    al, $CLEAR_CELLS
-BRAN    @night_cells_copy
-:night_cells_show
+BRAN    @.copy
+:.show
 MOVI    r1, #1
 STOR    (a), r1
 MOVI    al, $STAR_CELLS
-:night_cells_copy
+:.copy
 MOVI    lh, $VIDEO_SEGMENT
 MOVI    ll, #0xF080             ; Row 4
 DMAT    a, l, #224
 DMAT    a, l, #224
 DMAT    a, l, #224
 DMAT    a, l, #224
-:night_cells_done
+:.done
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -231,13 +204,13 @@ MOVR    r1, r3
 ANDI    r1, #0x00FF
 MOVI    r2, #0x0426             ; The night sky
 CMPI    r1, #97
-BRAN|CS @night_sky
+BRAN|LO @night_sky
 CMPI    r1, #101
-BRAN|CS @night_flash
+BRAN|LO @night_flash
 CMPI    r1, #108
-BRAN|CS @night_sky
+BRAN|LO @night_sky
 CMPI    r1, #111
-BRAN|CS @night_flash
+BRAN|LO @night_flash
 BRAN    @night_sky
 :night_flash
 MOVI    r2, #0x4A57
@@ -247,16 +220,16 @@ STOR    (a), r2
 
 ; The colours, which other scenes overwrite
 MOVI    ah, @night_colours.u
-MOVI    al, @night_colours.l
+MOVI    al, @night_colours
 MOVI    lh, $VIDEO_SEGMENT
 MOVI    ll, #0x6030
 DMAT    a, l, #12               ; Far buildings and rain
 MOVI    ah, @night_near_colours.u
-MOVI    al, @night_near_colours.l
+MOVI    al, @night_near_colours
 MOVI    ll, #0x604F
 DMAT    a, l, #16               ; Near buildings and their reflections
 MOVI    ah, @night_star_colours.u
-MOVI    al, @night_star_colours.l
+MOVI    al, @night_star_colours
 MOVI    ll, #0x6001
 DMAT    a, l, #6                ; Stars and moon
 

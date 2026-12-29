@@ -8,47 +8,22 @@
 ;   - the line interrupt moves the water's lines up and down; the sand's stay put
 ;   - sprites: three gulls on layer 1, and their shadows on layer 3, which darken only the ground
 
-.EQU $WRAM_SEGMENT              #0x0000
-.EQU $VIDEO_SEGMENT             #0x0060
-.EQU $PPU_CONFIG                #0x0000
-.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
-.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
-.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
-.EQU $PPU_BG1_TILE_ADDR         #0x0006
-.EQU $PPU_BG2_TILE_ADDR         #0x0007
-.EQU $PPU_BG3_TILE_ADDR         #0x0008
-.EQU $PPU_BG1_SCROLL_X          #0x000A
-.EQU $PPU_BG2_SCROLL_X          #0x000B
-.EQU $PPU_BG3_SCROLL_X          #0x000C
-.EQU $PPU_BG1_SCROLL_Y          #0x000E
-.EQU $PPU_BG2_SCROLL_Y          #0x000F
-.EQU $PPU_BG3_SCROLL_Y          #0x0010
-.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
-.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
-.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
-.EQU $PPU_INTERRUPT_CONTROL     #0x0016
-.EQU $PPU_LINE_COMPARE          #0x0017
+.INC "hardware.sinc"
+.INC "shared.sinc"
 
 .EQU $SUN_MAP                   #0xF000      ; The same map as the title
 .EQU $SKY_MAP                   #0xE400
 .EQU $GROUND_MAP                #0xEC00
-.EQU $FONT_TILES                #0xA000
 .EQU $SUN_TILES                 #0xA400      ; Tile 64 of the font's set: 6 columns of 10
 .EQU $SKY_TILES                 #0xA800
 .EQU $GROUND_TILES              #0x8000      ; The terrain's: tile n is solid colour n
 .EQU $GULL_TILES                #0xC400      ; Sprite tiles 16 to 21
 .EQU $SUNRISE_CONFIG            #0x0882      ; Mode 3, no background 4, sprite shadows
-.EQU $TITLE_PALETTE             #0xC002
 .EQU $SKY_PALETTE               #0x4F02      ; From entry 0x4F
 .EQU $GROUND_PALETTE            #0x2702      ; From entry 0x27
 .EQU $HORIZON                   #112
 .EQU $CELLS                     #127         ; 15 rows of the ground, every other column
 
-.EQU $LIB_FRAMES                #0x0200
-.EQU $SCENE_START               #0x0320
-.EQU $SCENE                     #0x031B
-.EQU $SPRITE_SHADOW             #0x0600
-.EQU $TILE_BUFFER               #0x0400
 .EQU $SUN_HEIGHT                #0x0330      ; Pixels the sun has risen, 0 to 80
 .EQU $SUN_SHOWN                 #0x0331      ; The height in VRAM
 .EQU $KEY                       #0x0332      ; Which of the 16 sets of colours
@@ -70,13 +45,13 @@
 :sunrise_init
 STOR -(s), lh
 STOR -(s), ll
-MOVI    r1, @sunrise_sky_tiles.l
+MOVI    r1, @sunrise_sky_tiles
 MOVI    r2, @sunrise_sky_tiles.u
 MOVI    r3, $SKY_TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #240
 BRSR    @lib_memcpy
-MOVI    r1, @sunrise_gull_tiles.l
+MOVI    r1, @sunrise_gull_tiles
 MOVI    r2, @sunrise_gull_tiles.u
 MOVI    r3, $GULL_TILES
 MOVI    r4, $VIDEO_SEGMENT
@@ -99,7 +74,7 @@ MOVR    r1, r7
 SHFT[N] r1, LSR #5              ; Row
 ADDI    r1, #1
 CMPI    r1, #15
-BRAN|CS @sunrise_sky_store
+BRAN|LO @sunrise_sky_store
 MOVI    r1, #0
 :sunrise_sky_store
 MOVR    r2, r7
@@ -109,7 +84,7 @@ MOVR    al, r2
 STOR    (a), r1
 ADDI    r7, #1
 CMPI    r7, #1024
-BRAN|CS @sunrise_sky_cell
+BRAN|LO @sunrise_sky_cell
 
 BRSR    @sunrise_make_sun
 BRSR    @sunrise_make_cells
@@ -146,7 +121,7 @@ MOVR    r1, r4
 ADDI    r1, #24
 MOVI    r2, #0
 CMPI    r1, #48
-BRAN|CS @sunrise_sun_near
+BRAN|LO @sunrise_sun_near
 BRAN    @sunrise_sun_outside
 :sunrise_sun_near
 BRSR    @demo_distance          ; r3 = distance squared
@@ -184,12 +159,12 @@ BRAN    @sunrise_sun_word
 SUBI    r6, #4
 ADDI    r5, #1
 CMPI    r5, #128
-BRAN|CS @sunrise_sun_word
+BRAN|LO @sunrise_sun_word
 MOVI    r5, #80
 ADDI    r7, #224                ; Past rows 128 to 159 and the next column's 0 to 79
 ADDI    r6, #8
 CMPI    r6, #48
-BRAN|CS @sunrise_sun_word
+BRAN|LO @sunrise_sun_word
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -244,7 +219,7 @@ ANDI    r1, #1
 SHFT[N] r2, LSL #1              ; 2 words a row
 ADDR    r2, r1
 MOVI    ah, @sunrise_rows.u
-MOVI    al, @sunrise_rows.l
+MOVI    al, @sunrise_rows
 LOAD    r1, (r2, a)
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $CELL_TILE
@@ -252,10 +227,10 @@ STOR    (r7, a), r1
 ADDI    r7, #1
 ADDI    r6, #2
 CMPI    r6, #17
-BRAN|CS @sunrise_cells_column
+BRAN|LO @sunrise_cells_column
 ADDI    r5, #1
 CMPI    r5, #28
-BRAN|CS @sunrise_cells_row
+BRAN|LO @sunrise_cells_row
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SPARE
 STOR    (a), r7
@@ -306,10 +281,10 @@ STOR    (a), r1
 ADDI    r3, #32
 ADDI    r2, #1
 CMPI    r3, #0xF1CD
-BRAN|CS @sunrise_sun_cell
+BRAN|LO @sunrise_sun_cell
 SUBI    r3, #319                ; Back up ten rows and one column right
 CMPI    r2, #60
-BRAN|CS @sunrise_sun_cell
+BRAN|LO @sunrise_sun_cell
 LOAD r4, (s)+
 LOAD r3, (s)+
 LOAD r2, (s)+
@@ -336,7 +311,7 @@ MOVR    r3, r1
 SHFT[N] r3, LSR #5
 ADDR    r2, r3
 CMPI    r2, #80
-BRAN|CS @sunrise_height
+BRAN|LO @sunrise_height
 MOVI    r2, #80
 :sunrise_height
 MOVI    al, $SUN_HEIGHT
@@ -344,7 +319,7 @@ STOR    (a), r2
 MOVR    r2, r1
 SHFT[N] r2, LSR #5
 CMPI    r2, #15
-BRAN|CS @sunrise_key
+BRAN|LO @sunrise_key
 MOVI    r2, #15
 :sunrise_key
 MOVI    al, $KEY
@@ -372,19 +347,19 @@ SUBR    r1, r2
 BRSR    @lib_sine
 ADDI    r1, #128                ; 1 to 255
 CMPI    r7, #24
-BRAN|CS @sunrise_wave_far
+BRAN|LO @.far
 SHFT[N] r1, LSR #5              ; 0 to 7, less 4
 SUBI    r1, #4
-BRAN    @sunrise_wave_store
-:sunrise_wave_far
+BRAN    @.store
+:.far
 SHFT[N] r1, LSR #7              ; 0 or 1
-:sunrise_wave_store
+:.store
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $WATER
 STOR    (r7, a), r1
 ADDI    r7, #1
 CMPI    r7, #80
-BRAN|CS @sunrise_wave
+BRAN|LO @sunrise_wave
 
 ; The light on the ground
 MOVI    r7, #0
@@ -395,7 +370,7 @@ LOAD    r2, (a)                 ; r2 = height
 MOVI    al, $CELL_TILE
 LOAD    r1, (r7, a)             ; r1 = tile
 CMPI    r2, #6
-BRAN|CS @sunrise_dark
+BRAN|LO @sunrise_dark
 MOVI    al, $CELL_ROW
 LOAD    r3, (r7, a)
 SHFT[N] r3, LSL #2              ; 4 * row
@@ -404,15 +379,15 @@ LOAD    r4, (r7, a)             ; r4 = distance
 MOVR    r5, r3
 ADDI    r5, #32                 ; The path's half width: 32 + 4 * row
 CMPR    r4, r5
-BRAN|CS @sunrise_path
+BRAN|LO @sunrise_path
 SHFT[N] r2, LSL #1
 ADDR    r5, r2                  ; Beyond this is still dark
 CMPR    r4, r5
-BRAN|CS @sunrise_store
+BRAN|LO @sunrise_store
 BRAN    @sunrise_dark
 :sunrise_path
 CMPR    r2, r3                  ; The light reaches down the screen as the sun rises
-BRAN|CS @sunrise_store
+BRAN|LO @sunrise_store
 CMPI    r3, #32
 BRAN|>= @sunrise_lit            ; Sand
 ; Water glitters: one cell in eight is not lit, a different one every 8 frames
@@ -438,7 +413,7 @@ MOVI    al, $CELL_VALUE
 STOR    (r7, a), r1
 ADDI    r7, #1
 CMPI    r7, $CELLS
-BRAN|CS @sunrise_light
+BRAN|LO @sunrise_light
 
 ; The gulls: across at their own speeds, bobbing, with a shadow on the ground below each
 MOVI    r7, #0                  ; Gull
@@ -448,15 +423,15 @@ MOVI    al, $TIME
 LOAD    r3, (a)
 MOVR    r4, r3
 CMPI    r7, #0
-BRAN|== @sunrise_gull_slow
+BRAN|== @.slow
 SHFT[N] r4, LSR #1
 ADDR    r4, r3                  ; One and a half pixels a frame
 CMPI    r7, #1
-BRAN|== @sunrise_gull_slow
+BRAN|== @.slow
 MOVR    r4, r3
 SHFT[N] r4, LSR #2
 ADDR    r4, r3
-:sunrise_gull_slow
+:.slow
 MOVR    r5, r7
 SHFT[N] r5, LSL #7
 ADDR    r4, r5                  ; Spread them out
@@ -467,9 +442,9 @@ SHFT[N] r5, LSR #3
 ADDR    r5, r7
 ANDI    r5, #3
 CMPI    r5, #3
-BRAN|!= @sunrise_gull_wing
+BRAN|!= @.wing
 MOVI    r5, #1
-:sunrise_gull_wing
+:.wing
 MOVR    r1, r3
 ADDR    r1, r3
 MOVR    r2, r7
@@ -511,7 +486,7 @@ ORRI    r4, #0x3C00
 STOR    (a), r4
 ADDI    r7, #1
 CMPI    r7, #3
-BRAN|CS @sunrise_gull
+BRAN|LO @sunrise_gull
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
@@ -585,7 +560,7 @@ MOVR    al, r1
 STOR    (a), r2
 ADDI    r7, #2
 CMPI    r7, $CELLS
-BRAN|CS @sunrise_ground
+BRAN|LO @sunrise_ground
 :sunrise_ground_done
 
 ; The colours for this stage of the dawn: 48 words a stage
@@ -596,8 +571,7 @@ MOVR    r2, r1
 SHFT[N] r2, LSL #5
 SHFT[N] r1, LSL #4
 ADDR    r1, r2
-MOVI    r3, @sunrise_keys.l
-ADDR    r1, r3
+ADDI    r1, @sunrise_keys
 MOVI    al, $COUNTER
 STOR    (a), r1
 MOVI    ah, @sunrise_keys.u
@@ -664,7 +638,7 @@ LOAD    r1, (a)
 ADDI    r1, #1
 STOR    (a), r1
 CMPI    r1, #6
-BRAN|CS @sunrise_sun_column
+BRAN|LO @sunrise_sun_column
 :sunrise_vblank_done
 LOAD ll, (s)+
 LOAD lh, (s)+
