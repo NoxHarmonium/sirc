@@ -1,7 +1,7 @@
 # A harness for writing a demo: demo.sasm is the program, lib.sasm the general routines,
 # font.sasm the letters and sunrise.sasm, night.sasm and
 # ray.sasm the fourth, fifth and sixth scenes. sound.sasm loads the sound chip in the sixth,
-# and ocean.sasm is the seventh. ambient.sasm is the sound of the sea and the rain.
+# and ocean.sasm is the seventh, and quake.sasm the eighth. ambient.sasm is the sound of the sea and the rain.
 #
 #   make play    in a window with sound (Enter is Start, which quits)
 #   make check   a short run with no window, which fails if the program faults
@@ -10,7 +10,7 @@
 # README.md says what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o
+EXTRA_OBJECTS=lib.o quake.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
 include ../common/sircle.mk
 
 RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
@@ -59,6 +59,6 @@ swell:
 	rm swell.export
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
 .PHONY: all run play check bench clean

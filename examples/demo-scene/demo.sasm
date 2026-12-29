@@ -424,7 +424,7 @@ BRAN    @lib_exit
 
 ;;;;;;; The demo
 ;
-; Seven scenes taking turns every ten seconds or so (A skips on, Start quits). See README.md for
+; Eight scenes taking turns every ten seconds or so (A skips on, Start quits). See README.md for
 ; what each tests. The first three are on an isometric height map:
 ;   - towers: the map ripples, and one tower at a time rises from one of its cells, moves with it
 ;     and takes that cell's colour
@@ -433,6 +433,7 @@ BRAN    @lib_exit
 ;   - sunrise: in Mode 3, the sun comes up over a sea and beach (sunrise.sasm)
 ;   - night: in Mode 1, rain falls on a city with two skylines (night.sasm)
 ;   - ocean: down from the surface to the sea floor, with schools of fish (ocean.sasm)
+;   - quake: the ground shakes, blocks of it rise and cracks open (quake.sasm)
 ;   - raytracer: the processor and the video chip as busy as they get (ray.sasm)
 ; The titles bounce, and each scene fades in and out
 ;   Terrain (background 2): value noise picks one of 15 solid tiles for each map cell. The line
@@ -637,6 +638,11 @@ SHFT[N] r2, LSL #3              ; r2 = the brightness bits
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r4, (a)
+CMPI    r4, #7
+BRAN|!= @demo_vblank_not_quake
+BRSR    @quake_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_not_quake
 CMPI    r4, #6
 BRAN|!= @demo_vblank_not_ocean
 BRSR    @ocean_vblank
@@ -785,7 +791,7 @@ BRAN|!= @demo_scene_run
 MOVI    al, $SCENE              ; The screen is black: change over
 LOAD    r1, (a)
 ADDI    r1, #1
-CMPI    r1, #7
+CMPI    r1, #8
 MOVI|== r1, #0
 STOR    (a), r1
 BRSR    @demo_time_scene
@@ -797,6 +803,11 @@ BRSR    @ray_numbers            ; The ray tracer's line numbers
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
+CMPI    r1, #7
+BRAN|!= @demo_scene_not_quake
+BRSR    @quake_update
+BRAN    @demo_update_done
+:demo_scene_not_quake
 CMPI    r1, #6
 BRAN|!= @demo_scene_not_ocean
 BRSR    @ocean_update
@@ -2057,6 +2068,7 @@ MOVI    r1, #0xFFFF             ; demo_vblank must lay out the tilemap again
 STOR    (a), r1
 BRSR    @stress_scene           ; The ray tracer has the sound chip's worst case
 BRSR    @music_scene            ; The night has a song
+BRSR    @quake_scene            ; The earthquake borrows video memory
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $SCENE
 LOAD    r1, (a)
@@ -2066,6 +2078,9 @@ BRSR    @ray_reset
 MOVI    r2, @demo_title_ray.l
 BRAN    @demo_prepare_string
 :demo_prepare_not_ray
+MOVI    r2, @demo_title_quake.l
+CMPI    r1, #7
+BRAN|== @demo_prepare_string
 MOVI    r2, @demo_title_ocean.l
 CMPI    r1, #6
 BRAN|== @demo_prepare_string
@@ -2524,6 +2539,10 @@ RETS
 .DQ #0x004F0043
 .DQ #0x00450041
 .DQ #0x004E0000
+:demo_title_quake
+.DQ #0x00510055
+.DQ #0x0041004B
+.DQ #0x00450000
 :demo_title_night
 .DQ #0x004E0049
 .DQ #0x00470048
