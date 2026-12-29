@@ -1,0 +1,495 @@
+; The demo. Replace demo_init, demo_vblank, demo_update and demo_line_irq with your own.
+;
+; lib.sasm holds the general routines; the two are assembled separately and linked. The hardware
+; constants are below, from the SIRCADA, SIRCAS, SIRCULAR, SIRC-1 and SIRCLE system manuals (docs/).
+; The assembler has no include directive, so lib.sasm repeats the ones it uses: change both.
+
+;;;;;;; Memory map (the high word of the address, which goes in ah, lh or sh)
+
+.EQU $WRAM_SEGMENT              #0x0000      ; Working memory, 64K words
+.EQU $ROM_SEGMENT               #0x0020      ; System ROM
+.EQU $CARTRIDGE_SEGMENT         #0x0040      ; This program
+.EQU $VIDEO_SEGMENT             #0x0060      ; SIRCADA
+.EQU $AUDIO_SEGMENT             #0x0080      ; SIRCAS
+.EQU $IO_SEGMENT                #0x00A0      ; SIRCULAR
+.EQU $DEBUG_SEGMENT             #0x00E1      ; Simulator only (--dev-devices)
+.EQU $DEBUG_EXIT                #0x0007      ; Writing 1 here stops the simulator
+
+;;;;;;; CPU
+
+; SR bits that enable IRQ1 to IRQ4. The vertical sync interrupt (NMI) cannot be masked.
+.EQU $SR_ENABLE_IRQS            #0b0001_1110_0000_0000
+
+;;;;;;; SIRCADA registers (offsets in $VIDEO_SEGMENT)
+
+.EQU $PPU_CONFIG                #0x0000
+.EQU $PPU_TILE_SIZE             #0x0001
+.EQU $PPU_BG1_TILEMAP_ADDR      #0x0002
+.EQU $PPU_BG2_TILEMAP_ADDR      #0x0003
+.EQU $PPU_BG3_TILEMAP_ADDR      #0x0004
+.EQU $PPU_BG4_TILEMAP_ADDR      #0x0005
+.EQU $PPU_BG1_TILE_ADDR         #0x0006
+.EQU $PPU_BG2_TILE_ADDR         #0x0007
+.EQU $PPU_BG3_TILE_ADDR         #0x0008
+.EQU $PPU_BG4_TILE_ADDR         #0x0009
+.EQU $PPU_BG1_SCROLL_X          #0x000A
+.EQU $PPU_BG2_SCROLL_X          #0x000B
+.EQU $PPU_BG3_SCROLL_X          #0x000C
+.EQU $PPU_BG4_SCROLL_X          #0x000D
+.EQU $PPU_BG1_SCROLL_Y          #0x000E
+.EQU $PPU_BG2_SCROLL_Y          #0x000F
+.EQU $PPU_BG3_SCROLL_Y          #0x0010
+.EQU $PPU_BG4_SCROLL_Y          #0x0011
+.EQU $PPU_BG1_PALETTE_CONFIG    #0x0012
+.EQU $PPU_BG2_PALETTE_CONFIG    #0x0013
+.EQU $PPU_BG3_PALETTE_CONFIG    #0x0014
+.EQU $PPU_BG4_PALETTE_CONFIG    #0x0015
+.EQU $PPU_INTERRUPT_CONTROL     #0x0016
+.EQU $PPU_LINE_COMPARE          #0x0017      ; A write also acknowledges the line interrupt
+.EQU $PPU_SPRITE_TILE_ADDR      #0x0018
+.EQU $PPU_STATUS                #0x0019      ; Read only
+.EQU $PPU_VLINE                 #0x001A      ; Read only: the line the beam is on
+
+; $PPU_CONFIG
+.EQU $CONFIG_MODE_1             #0x0000      ; Four backgrounds
+.EQU $CONFIG_MODE_2             #0x0001      ; Isometric
+.EQU $CONFIG_MODE_3             #0x0002      ; Isometric with two ordinary backgrounds
+.EQU $CONFIG_BRIGHTNESS_FULL    #0x0078      ; Brightness is bits 3 to 6, 0 to 15
+.EQU $CONFIG_SHADOWS            #0x0080      ; Colour 15 of sprite palette 7 darkens
+.EQU $CONFIG_HIDE_S3            #0x0100
+.EQU $CONFIG_HIDE_S2            #0x0200
+.EQU $CONFIG_HIDE_S1            #0x0400
+.EQU $CONFIG_HIDE_BG4           #0x0800
+.EQU $CONFIG_HIDE_BG3           #0x1000
+.EQU $CONFIG_HIDE_BG2           #0x2000
+.EQU $CONFIG_HIDE_BG1           #0x4000
+.EQU $CONFIG_BLANK              #0x8000      ; Picture off: VRAM and sprites are open at any time
+
+; $PPU_TILE_SIZE (all zero: 8x8 tiles, 8x8 sprites, 32x32 tilemaps)
+.EQU $TILES_BG1_16X16           #0x8000
+.EQU $TILES_BG2_16X16           #0x4000
+.EQU $TILES_BG3_16X16           #0x2000
+.EQU $TILES_BG4_16X16           #0x1000
+.EQU $SPRITES_S1_16X16          #0x0800
+.EQU $SPRITES_S2_16X16          #0x0400
+.EQU $SPRITES_S3_16X16          #0x0200
+.EQU $MAP_BG1_WIDE              #0x0080      ; 64 entries wide
+.EQU $MAP_BG2_WIDE              #0x0040
+.EQU $MAP_BG3_WIDE              #0x0020
+.EQU $MAP_BG4_WIDE              #0x0010
+.EQU $MAP_BG1_TALL              #0x0008      ; 64 entries high
+.EQU $MAP_BG2_TALL              #0x0004
+.EQU $MAP_BG3_TALL              #0x0002
+.EQU $MAP_BG4_TALL              #0x0001
+
+; Palette configuration: (first palette entry << 8) | colours in a palette
+.EQU $PALETTE_4_COLOURS         #0x0000
+.EQU $PALETTE_8_COLOURS         #0x0001
+.EQU $PALETTE_16_COLOURS        #0x0002
+.EQU $PALETTE_32_COLOURS        #0x0003
+
+; $PPU_STATUS and $PPU_INTERRUPT_CONTROL
+.EQU $STATUS_SPRITE_OVERFLOW    #0x0020
+.EQU $STATUS_LINE_PENDING       #0x0040
+.EQU $STATUS_VBLANK             #0x0080
+.EQU $INT_VSYNC                 #0x0001
+.EQU $INT_LINE                  #0x0002
+
+;;;;;;; SIRCADA memory (offsets in $VIDEO_SEGMENT)
+
+.EQU $PALETTE_BASE              #0x6000      ; 256 colours. 0 is the backdrop
+.EQU $SPRITE_PALETTE_BASE       #0x6080      ; 8 sprite palettes of 16
+.EQU $SPRITE_TABLE              #0x7000      ; 128 sprites of two words
+.EQU $SPRITE_COUNT              #128
+.EQU $VRAM_BASE                 #0x8000      ; 32K words, to 0xFFFF
+.EQU $VRAM_WORDS                #0x8000
+.EQU $SCREEN_WIDTH              #256
+.EQU $SCREEN_HEIGHT             #224
+
+; A VRAM layout to start from. Nothing in the chip requires it.
+.EQU $VRAM_TILES                #0x8000      ; 16 words for each 8x8 tile
+.EQU $VRAM_SPRITE_TILES         #0xC000
+.EQU $VRAM_BG1_TILEMAP          #0xE000      ; 0x800 words each: room for 64x32 entries
+.EQU $VRAM_BG2_TILEMAP          #0xE800
+.EQU $VRAM_BG3_TILEMAP          #0xF000
+.EQU $VRAM_BG4_TILEMAP          #0xF800
+
+; Tilemap entry: tile number in bits 0 to 9, palette in bits 10 to 12
+.EQU $MAP_PALETTE_STEP          #0x0400
+.EQU $MAP_PRIORITY              #0x2000
+.EQU $MAP_FLIP_X                #0x4000
+.EQU $MAP_FLIP_Y                #0x8000
+
+; Sprite word 0: X (9 bits, signed) | layer | palette | flips. Word 1: (Y << 8) | tile
+.EQU $SPRITE_LAYER_S1           #0x0000
+.EQU $SPRITE_LAYER_S2           #0x0200
+.EQU $SPRITE_LAYER_S3           #0x0400
+.EQU $SPRITE_HIDDEN             #0x0600
+.EQU $SPRITE_PALETTE_STEP       #0x0800
+.EQU $SPRITE_FLIP_X             #0x4000
+.EQU $SPRITE_FLIP_Y             #0x8000
+
+; Colours are 0RRRRRGGGGGBBBBB
+.EQU $BLACK                     #0x0000
+.EQU $WHITE                     #0x7FFF
+.EQU $RED                       #0x7C00
+.EQU $GREEN                     #0x03E0
+.EQU $BLUE                      #0x001F
+
+;;;;;;; SIRCAS registers (offsets in $AUDIO_SEGMENT)
+
+.EQU $SND_CONFIG                #0x0000
+.EQU $SND_STATUS                #0x0001
+.EQU $SND_STATUS_CLEAR          #0x0002
+.EQU $SND_SEQ_PERIOD            #0x0003      ; Output samples in a sequencer tick. 0 stops
+.EQU $SND_SEQ_DONE              #0x0004      ; A bit per voice. Write 1 to clear
+.EQU $SND_SEQ_INT_EN            #0x0005      ; Raises IRQ3
+.EQU $SND_INSTR_BASE            #0x0006      ; Window address of the instrument table
+.EQU $SND_MASTER_VOL            #0x0007      ; 0 to 255
+.EQU $SND_FILTER_CONFIG         #0x0008      ; 0 low pass, 1 band pass, 2 high pass
+.EQU $SND_FILTER_CUTOFF         #0x0009
+.EQU $SND_FILTER_RESONANCE      #0x000A
+.EQU $SND_FILTER_VOL_PAN        #0x000B
+.EQU $SND_VOICE_MUTE            #0x000C
+
+.EQU $SND_ENABLE                #0x8000      ; $SND_CONFIG
+.EQU $SND_SAMPLE_RATE           #31960       ; NTSC, samples a second
+
+; Six voices. Voice n's registers start at $SND_VOICE_0 + n * $SND_VOICE_STRIDE
+.EQU $SND_VOICES                #6
+.EQU $SND_VOICE_0               #0x0010
+.EQU $SND_VOICE_STRIDE          #0x0010
+.EQU $VOICE_CONTROL             #0x0000
+.EQU $VOICE_VOLUME_PAN          #0x0001      ; (volume << 8) | pan, pan 128 is the centre
+.EQU $VOICE_MOD_ROUTE           #0x0002
+.EQU $VOICE_INSTR               #0x0003
+.EQU $VOICE_FINE                #0x0004
+.EQU $VOICE_PORTA_RATE          #0x0005
+.EQU $VOICE_COMMAND             #0x0006      ; $VOICE_NOTE_ON | note starts, 0 releases
+.EQU $VOICE_SEQ_PC              #0x0007
+
+.EQU $VOICE_SEQ_ENABLE          #0x8000      ; $VOICE_CONTROL
+.EQU $VOICE_MODULATOR           #0x4000
+.EQU $VOICE_FILTERED            #0x2000
+.EQU $VOICE_PORTAMENTO          #0x1000
+.EQU $VOICE_NOTE_ON             #0x8000      ; $VOICE_COMMAND
+
+; Note numbers are semitones: 0 is A0, 48 is A4 (440 Hz), 51 is C5
+.EQU $NOTE_C4                   #39
+.EQU $NOTE_E4                   #43
+.EQU $NOTE_G4                   #46
+.EQU $NOTE_A4                   #48
+.EQU $NOTE_C5                   #51
+
+; Sequencer instructions are one word: add the operand to the opcode
+.EQU $SEQ_NOTE                  #0x0000
+.EQU $SEQ_STOP                  #0x2000
+.EQU $SEQ_WAIT                  #0x4000      ; 1 to 8191 ticks
+.EQU $SEQ_INST                  #0x6000
+.EQU $SEQ_FINE                  #0x8000
+.EQU $SEQ_GOTO                  #0xA000      ; Signed, 13 bits, in instructions
+.EQU $SEQ_END                   #0xC000
+
+; Two effect channels for raw samples: $SFX_0 and $SFX_1, plus:
+.EQU $SFX_0                     #0x0070
+.EQU $SFX_1                     #0x0080
+.EQU $SFX_SAMPLE_START          #0x0000      ; Byte offset in audio memory
+.EQU $SFX_SAMPLE_LENGTH         #0x0001      ; In bytes
+.EQU $SFX_STEP_HI               #0x0002      ; Step = rate / $SND_SAMPLE_RATE, as 16.16
+.EQU $SFX_STEP_LO               #0x0003
+.EQU $SFX_VOLUME_PAN            #0x0004
+.EQU $SFX_COMMAND               #0x0005
+.EQU $SFX_STATUS                #0x0006
+.EQU $SFX_PLAY                  #0x8000
+.EQU $SFX_STOP                  #0x4000
+
+; Audio memory is 32K words, seen by the CPU as a window. Samples are signed bytes, high byte first.
+.EQU $AUDIO_WINDOW              #0x8000
+; What lib_sound_init puts there (see the end of lib.sasm), and where your own data can go
+.EQU $AUDIO_INSTRUMENTS         #0x8000      ; Room for 8 records of 8 words
+.EQU $INSTRUMENT_SQUARE         #0
+.EQU $INSTRUMENT_SINE           #1
+.EQU $AUDIO_FREE                #0x8180      ; Window address; byte offset 0x0300
+
+;;;;;;; SIRCULAR (offsets in $IO_SEGMENT). lib_read_pads drives these.
+
+.EQU $IO_PORT_OUT               #16
+.EQU $IO_PORT_IN                #17
+
+; What lib_read_pads returns: 1 means held
+.EQU $PAD_UP                    #0x0800
+.EQU $PAD_DOWN                  #0x0400
+.EQU $PAD_LEFT                  #0x0200
+.EQU $PAD_RIGHT                 #0x0100
+.EQU $PAD_A                     #0x0080
+.EQU $PAD_B                     #0x0040
+.EQU $PAD_C                     #0x0020
+.EQU $PAD_D                     #0x0010
+.EQU $PAD_SELECT                #0x0008
+.EQU $PAD_START                 #0x0004
+.EQU $PAD_Y                     #0x0002
+.EQU $PAD_X                     #0x0001
+
+;;;;;;; Working memory layout
+
+; 0x0000 to 0x01FF   vector table (copied there by the boot code)
+; 0x0200 to 0x02FF   the library's variables
+; 0x0300 upward      yours
+; 0xFFFF downward    the stack
+.EQU $LIB_FRAMES                #0x0200      ; Vertical syncs since the start
+.EQU $LIB_SEEN_FRAME            #0x0201      ; The count lib_wait_frame last returned
+.EQU $LIB_DROPPED               #0x0202      ; Frames the program was too slow for
+.EQU $LIB_RANDOM                #0x0203      ; lib_random's state
+.EQU $USER_RAM                  #0x0300
+.EQU $STACK_TOP                 #0xFFFF
+
+;;;;;;; The demo's own constants
+
+; Your variables, from $USER_RAM
+.EQU $SCROLL_X                  #0x0300
+.EQU $SCROLL_Y                  #0x0301
+.EQU $PAD_HELD                  #0x0302
+.EQU $TILE_BUFFER               #0x0310      ; 16 words
+
+.EQU $RASTER_LINE               #112
+.EQU $SKY_COLOUR                #0x0008
+.EQU $GROUND_COLOUR             #0x1000
+; Start ends the program, but not before this frame: `make check` holds Start from the beginning
+.EQU $EARLIEST_EXIT             #30
+
+;;;;;;; Vector table
+
+.ORG 0x0000
+.DQ @boot                       ; Reset (common/boot.sasm)
+.DQ @lib_fault_bus              ; 0x01
+.DQ @lib_fault_alignment        ; 0x02
+.DQ @lib_fault_segment_overflow ; 0x03
+.DQ @lib_fault_opcode           ; 0x04
+
+.ORG 0x0012
+.DQ @lib_fault_protection       ; 0x09
+
+.ORG 0x0020
+.DQ @lib_nmi_handler            ; Level 5: vertical sync
+
+.ORG 0x0040
+.DQ @demo_line_irq              ; Level 4: SIRCADA line compare
+
+; Level 3 (0x0060) is SIRCAS's sequence end, level 2 (0x0080) the serial channels
+
+;;;;;;; Start
+
+.ORG 0x0200
+:main
+MOVI    sh, $WRAM_SEGMENT
+MOVI    sl, $STACK_TOP
+
+; Working memory survives a reset, so clear the variables before anything can use them
+MOVI    r1, #0
+MOVI    r3, $LIB_FRAMES
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #0x0200
+BRSR    @lib_fill
+
+BRSR    @lib_video_init         ; Picture off, vertical sync interrupt on
+BRSR    @lib_sound_init
+BRSR    @demo_init
+
+; Show the picture
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_CONFIG
+MOVI    r1, #0x3878             ; Mode 1, full brightness, backgrounds 2 to 4 off
+STOR    (a), r1
+ORRI    sr, $SR_ENABLE_IRQS
+
+; The frames of setup are not frames the demo dropped
+BRSR    @lib_wait_frame
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_DROPPED
+MOVI    r1, #0
+STOR    (a), r1
+
+:main_loop
+BRSR    @lib_wait_frame
+BRSR    @demo_vblank            ; First: there are 38 lines (about 25,000 cycles) before the picture
+BRSR    @demo_update            ; Then everything that does not touch VRAM
+
+; Start on controller 1 ends the run
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PAD_HELD
+LOAD    r1, (a)
+ANDI    r1, $PAD_START
+BRAN|== @main_loop
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+CMPI    r1, $EARLIEST_EXIT
+BRAN|<< @main_loop
+; In the register dump: r1 = frames, r2 = frames dropped, r5 = 0 (no fault)
+MOVI    al, $LIB_DROPPED
+LOAD    r2, (a)
+MOVI    r5, #0
+BRAN    @lib_exit
+
+;;;;;;; The demo
+
+; Called once, with the picture off: VRAM and the sprite table can be written freely.
+:demo_init
+STOR -(s), lh
+STOR -(s), ll
+
+; Make a tile in working memory: a checkerboard of colour 1 and colour 0, which is transparent
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TILE_BUFFER
+MOVI    r2, #0                  ; Word 0 to 15: two words to a row
+:demo_tile_word
+MOVI    r1, #0x1111
+MOVR    r3, r2
+ANDI    r3, #1                  ; Right half of the row?
+SHFT[N] r3, LSL #3
+MOVR    r4, r2
+XORR    r4, r3                  ; Bit 3 of the word number is the bottom half
+ANDI    r4, #8
+MOVI|!= r1, #0x0000            ; The backdrop shows through
+STOR    (a), r1
+ADDI    al, #1
+ADDI    r2, #1
+CMPI    r2, #16
+BRAN|<< @demo_tile_word
+
+; Copy it to tile 1
+MOVI    r1, $TILE_BUFFER
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, #0x8010             ; $VRAM_TILES + 16
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+
+; Fill BG1's tilemap with it, palette 0
+MOVI    r1, #0x0001
+MOVI    r3, $VRAM_BG1_TILEMAP
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #1024
+BRSR    @lib_fill
+
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_BG1_TILEMAP_ADDR
+MOVI    r1, $VRAM_BG1_TILEMAP
+STOR    (a), r1
+MOVI    al, $PPU_BG1_TILE_ADDR
+MOVI    r1, $VRAM_TILES
+STOR    (a), r1
+; BG1 uses 16 colours from palette entry 16
+MOVI    al, $PPU_BG1_PALETTE_CONFIG
+MOVI    r1, #0x1002
+STOR    (a), r1
+MOVI    al, #0x6011             ; Entry 17: colour 1
+MOVI    r1, $BLUE
+STOR    (a), r1
+MOVI    al, $PPU_LINE_COMPARE
+MOVI    r1, $RASTER_LINE
+STOR    (a), r1
+MOVI    al, $PPU_INTERRUPT_CONTROL
+MOVI    r1, #0x0003             ; Vertical sync and line compare
+STOR    (a), r1
+
+; A note to say hello
+MOVI    r1, #0
+MOVI    r2, $INSTRUMENT_SINE
+MOVI    r3, $NOTE_A4
+BRSR    @lib_note_on
+
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Called at the start of vertical blanking: write VRAM, sprites, scroll and palette here.
+:demo_vblank
+; The backdrop is the empty part of the picture. The line interrupt changes it half way down.
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PALETTE_BASE
+MOVI    r1, $SKY_COLOUR
+STOR    (a), r1
+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCROLL_X
+LOAD    r1, (a)
+MOVI    al, $SCROLL_Y
+LOAD    r2, (a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_BG1_SCROLL_X
+STOR    (a), r1
+MOVI    al, $PPU_BG1_SCROLL_Y
+STOR    (a), r2
+RETS
+
+; Called after demo_vblank: move things and read the controllers.
+:demo_update
+STOR -(s), lh
+STOR -(s), ll
+
+; Scroll across, and up and down on a sine wave
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCROLL_X
+STOR    (a), r1
+BRSR    @lib_sine
+ADDI    r1, #128                ; Keep it positive
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCROLL_Y
+STOR    (a), r1
+
+; Release the hello note after 30 frames
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+CMPI    r1, #30
+BRAN|!= @demo_no_release
+MOVI    r1, #0
+BRSR    @lib_note_off
+:demo_no_release
+
+; A plays a C while it is held
+BRSR    @lib_read_pads
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PAD_HELD
+LOAD    r2, (a)                 ; Last frame's
+STOR    (a), r1
+MOVR    r3, r1
+ANDI    r3, $PAD_A
+ANDI    r2, $PAD_A
+CMPR    r3, r2
+BRAN|== @demo_update_done
+CMPI    r3, #0
+BRAN|== @demo_release
+MOVI    r1, #1
+MOVI    r2, $INSTRUMENT_SQUARE
+MOVI    r3, $NOTE_C5
+BRSR    @lib_note_on
+BRAN    @demo_update_done
+:demo_release
+MOVI    r1, #1
+BRSR    @lib_note_off
+:demo_update_done
+
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The line-compare interrupt: changes the picture part way down the screen. An interrupt handler
+; must save every register it uses, and end with RETE.
+:demo_line_irq
+STOR -(s), ah
+STOR -(s), al
+STOR -(s), r1
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PALETTE_BASE
+MOVI    r1, $GROUND_COLOUR
+STOR    (a), r1
+; Writing LINE acknowledges the interrupt. Write a different line for the next one to get several.
+MOVI    al, $PPU_LINE_COMPARE
+MOVI    r1, $RASTER_LINE
+STOR    (a), r1
+LOAD r1, (s)+
+LOAD al, (s)+
+LOAD ah, (s)+
+RETE
