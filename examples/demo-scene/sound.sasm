@@ -1,0 +1,430 @@
+; The sound chip's worst case, for the ray tracer scene. Made by a script: the data at the end.
+;
+;   - six voices, each running a sequence of eight instructions a tick, four of them notes on a
+;     different instrument, at 8 samples a tick (about 4000 ticks a second)
+;   - voice 5 as a modulator, moving the filter's pan, and both effect channels playing
+;   - everything through the low-pass filter with a low cutoff, so that the buzz is a dull one.
+;     The effect channels cannot be filtered, so theirs is a sine too low to hear
+;   - a second lamp shows the chip's overrun flag. Holding B shortens the tick to 7 samples,
+;     which is too short
+
+.EQU $AUDIO_SEGMENT             #0x0080
+.EQU $VIDEO_SEGMENT             #0x0060
+.EQU $WRAM_SEGMENT              #0x0000
+.EQU $SND_STATUS                #0x0001
+.EQU $SND_STATUSCLR             #0x0002
+.EQU $SND_SEQ_PERIOD            #0x0003
+.EQU $SND_FILTER_CONFIG         #0x0008
+.EQU $SND_FILTER_CUTOFF         #0x0009
+.EQU $SND_FILTER_RESONANCE      #0x000A
+.EQU $SND_FILTER_VOL_PAN        #0x000B
+.EQU $SND_VOICE_0               #0x0010      ; 16 words a voice
+.EQU $SND_SFX_0                 #0x0070      ; 16 words a channel
+.EQU $PAD_HELD_NOW              #0x0300      ; demo.sasm's $PAD_HELD
+.EQU $PAD_B                     #0x0040
+
+.EQU $CUTOFF                    #20          ; About 400 Hz
+.EQU $TICK                      #8
+.EQU $TICK_TOO_SHORT            #7
+
+.EQU $PERIOD                    #0x48C0      ; The tick now set
+.EQU $SOUND_LAMP_TILE           #0xABE0      ; Tile 190 of the font's set
+.EQU $SOUND_LAMP_CELL           #0xF03C      ; Row 1, column 28
+
+;;;;;;; Set-up, after lib_sound_init, while the screen is blank
+
+:stress_init
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r1, @stress_samples.l
+MOVI    r2, @stress_samples.u
+MOVI    r3, #0x8180
+MOVI    r4, $AUDIO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    r1, @stress_instruments.l
+MOVI    r2, @stress_instruments.u
+MOVI    r3, #0x8010
+MOVI    r4, $AUDIO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_memcpy
+MOVI    r1, @stress_sequences.l
+MOVI    r2, @stress_sequences.u
+MOVI    r3, #0x8200                 ; 64 words a voice
+MOVI    r4, $AUDIO_SEGMENT
+MOVI    r5, #384
+BRSR    @lib_memcpy
+MOVI    r1, #0x8888
+MOVI    r3, $SOUND_LAMP_TILE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #16
+BRSR    @lib_fill
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; Starting and stopping. Called when the scene changes, with the new scene in $SCENE
+
+:stress_scene
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PERIOD
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    al, #0x031B                 ; demo.sasm's $SCENE
+LOAD    r1, (a)
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SND_SEQ_PERIOD
+MOVI    r2, #0
+STOR    (a), r2
+CMPI    r1, #5
+BRAN|!= @stress_stop
+MOVI    al, $SND_FILTER_CONFIG
+STOR    (a), r2                     ; Low-pass
+MOVI    al, $SND_FILTER_RESONANCE
+STOR    (a), r2
+MOVI    al, $SND_FILTER_CUTOFF
+MOVI    r2, $CUTOFF
+STOR    (a), r2
+MOVI    al, $SND_FILTER_VOL_PAN
+MOVI    r2, #0xFF80
+STOR    (a), r2
+MOVI    al, $SND_VOICE_0
+MOVI    r3, #0x8200                 ; Its sequence
+MOVI    r4, #5                      ; The voices that are heard
+:stress_voice
+MOVI    r2, #0xC080
+STOR    (#1, a), r2                 ; Volume and pan
+STOR    (#7, a), r3                 ; Sequence
+MOVI    r2, #0xA000                 ; Sequenced and filtered
+STOR    (#0, a), r2
+ADDI    al, #16
+ADDI    r3, #64
+SUBI    r4, #1
+BRAN|!= @stress_voice
+MOVI    r2, #0xC080
+STOR    (#1, a), r2
+MOVI    r2, #0xC000                 ; To the filter's pan
+STOR    (#2, a), r2
+STOR    (#7, a), r3
+STOR    (#0, a), r2                 ; Sequenced, a modulator
+MOVI    al, $SND_STATUSCLR
+MOVI    r2, #0x0020
+STOR    (a), r2
+RETS
+:stress_stop
+MOVI    al, $SND_VOICE_0
+MOVI    r4, #6
+:stress_stop_voice
+STOR    (#1, a), r2                 ; r2 = 0: silent,
+STOR    (#0, a), r2                 ; unsequenced,
+STOR    (#2, a), r2                 ; not a modulator,
+STOR    (#6, a), r2                 ; and released
+ADDI    al, #16
+SUBI    r4, #1
+BRAN|!= @stress_stop_voice
+MOVI    r2, #0x4000
+MOVI    al, #0x0075
+STOR    (a), r2
+MOVI    al, #0x0085
+STOR    (a), r2
+RETS
+
+;;;;;;; Each frame of the scene, in vertical blanking. Uses r1, r2 and a.
+
+:stress_frame
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $PAD_HELD_NOW
+LOAD    r1, (a)
+MOVI    r2, $TICK
+ANDI    r1, $PAD_B
+CMPI    r1, #0
+MOVI|!= r2, $TICK_TOO_SHORT
+MOVI    al, $PERIOD
+LOAD    r1, (a)
+CMPR    r1, r2
+BRAN|== @stress_ticking             ; A write would restart the tick
+STOR    (a), r2
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SND_SEQ_PERIOD
+STOR    (a), r2
+:stress_ticking
+; An effect does not loop: start each again when it ends
+MOVI    ah, $AUDIO_SEGMENT
+MOVI    al, $SND_SFX_0
+:stress_effect
+LOAD    r1, (#6, a)
+ANDI    r1, #0x8000
+CMPI    r1, #0
+BRAN|!= @stress_effect_next
+MOVI    r1, #0x0200                 ; lib.sasm's sine
+STOR    (#0, a), r1
+MOVI    r1, #0x0100
+STOR    (#1, a), r1
+MOVI    r1, #0
+STOR    (#2, a), r1
+MOVI    r1, #0x1000                 ; A sixteenth speed: 8 Hz
+STOR    (#3, a), r1
+MOVI    r1, #0x0180                 ; Volume 1: it is there to be read, not heard
+STOR    (#4, a), r1
+MOVI    r1, #0x8000
+STOR    (#5, a), r1
+:stress_effect_next
+ADDI    al, #16
+CMPI    al, #0x0090
+BRAN|CS @stress_effect
+
+; The overrun lamp: red if a tick's work was not finished by the next
+MOVI    al, $SND_STATUS
+LOAD    r1, (a)
+MOVI    al, $SND_STATUSCLR
+MOVI    r2, #0x0020
+STOR    (a), r2
+ANDI    r1, #0x0020
+MOVI    r2, #0x0140
+CMPI    r1, #0
+MOVI|!= r2, #0x7C00
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x6008
+STOR    (a), r2
+MOVI    al, $SOUND_LAMP_CELL
+MOVI    r1, #0x10BE                 ; Tile 190, palette selection 4
+STOR    (a), r1
+RETS
+
+;;;;;;; Data
+
+:stress_samples
+.DQ #0x0084888C
+.DQ #0x9094989C
+.DQ #0xA0A4A8AC
+.DQ #0xB0B4B8BC
+.DQ #0xC0C4C8CC
+.DQ #0xD0D4D8DC
+.DQ #0xE0E4E8EC
+.DQ #0xF0F4F8FC
+.DQ #0x0004080C
+.DQ #0x1014181C
+.DQ #0x2024282C
+.DQ #0x3034383C
+.DQ #0x4044484C
+.DQ #0x5054585C
+.DQ #0x6064686C
+.DQ #0x7074787C
+.DQ #0x60606060
+.DQ #0x60606060
+.DQ #0x60606060
+.DQ #0x60606060
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+.DQ #0xE0E0E0E0
+:stress_instruments
+.DQ #0x03000040
+.DQ #0x00000080
+.DQ #0x8008BE18
+.DQ #0x80000000
+.DQ #0x03400040
+.DQ #0x00000080
+.DQ #0x8008BE18
+.DQ #0x80000000
+:stress_sequences
+.DQ #0x60000018
+.DQ #0x6001001B
+.DQ #0x6002001F
+.DQ #0x60030024
+.DQ #0x60000014
+.DQ #0x60010018
+.DQ #0x6002001B
+.DQ #0x60030020
+.DQ #0x60000011
+.DQ #0x60010014
+.DQ #0x60020018
+.DQ #0x6003001D
+.DQ #0x60000013
+.DQ #0x60010017
+.DQ #0x6002001A
+.DQ #0x6003001F
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x6001001B
+.DQ #0x6002001F
+.DQ #0x60030024
+.DQ #0x60000018
+.DQ #0x60010018
+.DQ #0x6002001B
+.DQ #0x60030020
+.DQ #0x60000014
+.DQ #0x60010014
+.DQ #0x60020018
+.DQ #0x6003001D
+.DQ #0x60000011
+.DQ #0x60010017
+.DQ #0x6002001A
+.DQ #0x6003001F
+.DQ #0x60000013
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x6002001F
+.DQ #0x60030024
+.DQ #0x60000018
+.DQ #0x6001001B
+.DQ #0x6002001B
+.DQ #0x60030020
+.DQ #0x60000014
+.DQ #0x60010018
+.DQ #0x60020018
+.DQ #0x6003001D
+.DQ #0x60000011
+.DQ #0x60010014
+.DQ #0x6002001A
+.DQ #0x6003001F
+.DQ #0x60000013
+.DQ #0x60010017
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x60030030
+.DQ #0x60000024
+.DQ #0x60010027
+.DQ #0x6002002B
+.DQ #0x6003002C
+.DQ #0x60000020
+.DQ #0x60010024
+.DQ #0x60020027
+.DQ #0x60030029
+.DQ #0x6000001D
+.DQ #0x60010020
+.DQ #0x60020024
+.DQ #0x6003002B
+.DQ #0x6000001F
+.DQ #0x60010023
+.DQ #0x60020026
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x60000024
+.DQ #0x60010027
+.DQ #0x6002002B
+.DQ #0x60030030
+.DQ #0x60000020
+.DQ #0x60010024
+.DQ #0x60020027
+.DQ #0x6003002C
+.DQ #0x6000001D
+.DQ #0x60010020
+.DQ #0x60020024
+.DQ #0x60030029
+.DQ #0x6000001F
+.DQ #0x60010023
+.DQ #0x60020026
+.DQ #0x6003002B
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x60010027
+.DQ #0x6002002B
+.DQ #0x60030030
+.DQ #0x60000024
+.DQ #0x60010024
+.DQ #0x60020027
+.DQ #0x6003002C
+.DQ #0x60000020
+.DQ #0x60010020
+.DQ #0x60020024
+.DQ #0x60030029
+.DQ #0x6000001D
+.DQ #0x60010023
+.DQ #0x60020026
+.DQ #0x6003002B
+.DQ #0x6000001F
+.DQ #0xBFDF0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000

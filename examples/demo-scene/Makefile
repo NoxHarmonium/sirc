@@ -1,13 +1,17 @@
-# A harness for writing a demo: demo.sasm is the program and lib.sasm the general routines.
+# A harness for writing a demo: demo.sasm is the program, lib.sasm the general routines,
+# font.sasm the letters and sunrise.sasm, night.sasm and
+# ray.sasm the fourth, fifth and sixth scenes. sound.sasm loads the sound chip in the sixth,
+# and ocean.sasm is the seventh.
 #
 #   make play    in a window with sound (Enter is Start, which quits)
 #   make check   a short run with no window, which fails if the program faults
+#   make bench   how fast the simulator runs the ray tracer, in frames a second
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o
+EXTRA_OBJECTS=lib.o font.o sunrise.o night.o ray.o sound.o ocean.o
 include ../common/sircle.mk
 
-RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma --register-dump-file ./demo-scene.register-dump
+RUN_ARGS=$(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --register-dump-file ./demo-scene.register-dump
 
 all: demo-scene.bin rom.bin
 
@@ -15,10 +19,20 @@ all: demo-scene.bin rom.bin
 demo-scene.o: demo.sasm
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file demo.sasm --output-file $@
 
-# No window. start.input holds Start, so the program leaves at its earliest exit; --frames stops it
-# if it never gets there.
+# No window. start.input presses A, to run both scenes, and then holds Start to leave; --frames stops
+# the run if the program never gets there.
 run: demo-scene.bin rom.bin
 	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script start.input --frames 300
+
+# No window, release build. bench.input goes straight to the ray tracer, where the processor never
+# waits and the video chip has the most to do; a real console draws 60.1 frames a second.
+BENCH_FRAMES=2000
+BENCH_BIN=../../sirc-vm/target/release/sirc_vm
+
+bench: demo-scene.bin rom.bin
+	cargo build --release ${CARGO_ARGS} --bin sirc_vm
+	@{ /usr/bin/time -p $(BENCH_BIN) $(SIRCLE_RUN_ARGS) --enable-audio --optional-coprocessors dma,math --headless-video --input-script bench.input --frames $(BENCH_FRAMES) >/dev/null; } 2>&1 \
+		| awk '/^real/ { printf "demo-scene: $(BENCH_FRAMES) frames in %.1f s, %.1f frames a second\n", $$2, $(BENCH_FRAMES) / $$2; found = 1 } END { exit !found }'
 
 play: demo-scene.bin rom.bin
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --enable-video --play-audio
@@ -27,6 +41,6 @@ check: run
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene: faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o boot.o rom.o rom.bin rom.bin.dbg demo-scene.register-dump
 
-.PHONY: all run play check clean
+.PHONY: all run play check bench clean

@@ -245,17 +245,101 @@
 
 ;;;;;;; The demo's own constants
 
-; Your variables, from $USER_RAM
-.EQU $SCROLL_X                  #0x0300
-.EQU $SCROLL_Y                  #0x0301
-.EQU $PAD_HELD                  #0x0302
-.EQU $TILE_BUFFER               #0x0310      ; 16 words
+; Mode 2 (isometric): background 1 (the tower) over background 2 (the terrain). The status layer (background 3) holds the text.
+.EQU $DEMO_CONFIG               #0x0601      ; The towers: all three backgrounds, no sprites
 
-.EQU $RASTER_LINE               #112
-.EQU $SKY_COLOUR                #0x0008
-.EQU $GROUND_COLOUR             #0x1000
+; Video memory
+.EQU $TERRAIN_TILES             #0x8000      ; Tile n is solid colour n, for n = 1 to 15
+.EQU $TOWER_TILES               #0x9000      ; Tile 1 has a dark left face and a light right one
+.EQU $TOWER_TILE_1              #0x9040
+.EQU $TOWER_MAP_CELL            #0xE108      ; Cell (8, 8) of background 1's map
+.EQU $TOWER_PLANE_Y             #128         ; Where that cell's diamond starts in the plane
+.EQU $TOWER_HIDE_Y              #256         ; A row of the plane with nothing on it
+
+; Variables, from $USER_RAM
+.EQU $PAD_HELD                  #0x0300
+; 0x0302 is free
+.EQU $NEXT_PAL                  #0x0301      ; The B2PAL the next line interrupt writes
+.EQU $LINE_NOW                  #0x0303      ; The line the next interrupt is for
+.EQU $WAVE                      #0x0304      ; The ripple's phase at line 0
+.EQU $TOWER_TOP                 #0x0305      ; The tower on screen now: its first line,
+.EQU $TOWER_HEIGHT              #0x0306      ; and the height of its walls
+.EQU $NEW_TOP                   #0x0307      ; The same for the next frame
+.EQU $NEW_HEIGHT                #0x0308
+.EQU $NEW_X                     #0x0309      ; Screen column of the tower's middle
+.EQU $NEW_COLOUR                #0x030A      ; 0 to 7
+.EQU $NEW_BOTTOM                #0x030B
+.EQU $CELL_X                    #0x0310      ; Scratch for the noise
+.EQU $CELL_Y                    #0x0311
+.EQU $NOISE_CX                  #0x0312
+.EQU $NOISE_CY                  #0x0313
+.EQU $NOISE_FX                  #0x0314
+.EQU $NOISE_FY                  #0x0315
+.EQU $NOISE_MASK                #0x0316
+.EQU $NOISE_BASE                #0x0317
+.EQU $NOISE_TOP                 #0x0318
+.EQU $NOISE_SUM                 #0x0319
+.EQU $LATTICE_COARSE            #0x0340      ; 64 words each, 8 to a row
+.EQU $LATTICE_FINE              #0x0380
+.EQU $TILE_BUFFER               #0x0400      ; 64 words
+.EQU $WAVE_TABLE                #0x0500      ; 256 values of B2PAL along a sine wave
+
 ; Start ends the program, but not before this frame: `make check` holds Start from the beginning
 .EQU $EARLIEST_EXIT             #30
+
+; Scenes. A or ten seconds moves to the next one
+.EQU $SCENE                     #0x031B      ; 0 is the towers, 1 the swarm
+.EQU $SCENE_END                 #0x031C      ; The frame the scene ends on
+.EQU $CENTRE_LEFT               #0x031D      ; The swarm's centre, less 8 across
+.EQU $CENTRE_TOP                #0x031E      ; and less 40 down
+.EQU $SCENE_FRAMES              #600
+.EQU $SWARM_CONFIG              #0x0001      ; Terrain, clouds, text and sprites
+; Both are at brightness 0: demo_vblank adds the fade's level (0 to 15) in bits 3 to 6
+.EQU $DUSK_PALETTE              #0x6302      ; The swarm's terrain: its own shades, from entry 0x60
+.EQU $CLOUD_MAP                 #0xF800      ; Background 1's map in the swarm scene
+.EQU $CLOUD_TILES               #0x9080      ; Tile 2 is solid cloud, tile 3 a dithered edge
+.EQU $CLOUD2_TILES              #0x9B60      ; The same two at 2 bits a pixel, 32 words each
+.EQU $TITLE_TILES_2BIT          #0xA010      ; Tile 2 on, 8 words each: tile 1 would be half of the
+                                              ; other scenes' empty 16-word tile
+.EQU $SCENE_START               #0x0320      ; The frame the scene began on
+.EQU $MAP_KIND                  #0x0321      ; What demo_make_map is making: 0 terrain, 1 clouds
+.EQU $TITLE_LENGTH              #0x0322      ; Letters in the title, spaces included
+.EQU $TITLE_COLUMN              #0x0323      ; Its first column of the status layer
+.EQU $LETTER                    #0x0324      ; Counts through them
+.EQU $TITLE_STRING              #0x0325
+.EQU $SPHERES                   #0x0326      ; Spheres in this scene: 128, or 64 with as many shadows
+.EQU $RAY_EXTRA_FRAMES          #1200
+.EQU $SHADOW_DROP               #56          ; How far below the ball's centre the ground is
+.EQU $SHADOW_SPRITE             #0x3800      ; Sprite palette 7, whose colour 15 can be a shadow; layer S1,
+                                              ; so it falls on the clouds as well as the ground
+.EQU $STRIPS                    #0x2000      ; 128 words a letter: its two columns, 32 rows each
+
+; The text: each letter of the title has 2x3 tiles of its own on the status layer, so that it can
+; be redrawn higher or lower every frame
+.EQU $TITLE_SHOWN               #0x031F      ; The scene whose title is in the tilemap
+.EQU $FONT_TILES                #0xA000      ; Tile 0 is empty; letter n of the title has 6n+1 to 6n+6
+.EQU $TITLE_TILES_A             #0xA010
+.EQU $TITLE_ROW                 #0xF020      ; Rows 1 to 3 of the status layer's tilemap
+.EQU $TEXT_PALETTE              #0xC002      ; Four palettes of 16 from entry 0xC0
+.EQU $TEXT_ENTRY                #0x2000      ; The priority bit: in front of everything
+
+; The swarm: 128 spheres, one sprite each
+.EQU $TWICE_FRAMES              #0x031A
+.EQU $SPHERE_TILES              #0xC000      ; Tile k is a sphere 2k+2 pixels across, 16x16
+.EQU $SPHERE_TILE_SIZE          #0x0E00      ; Sprites are 16x16 on all three layers
+.EQU $SPRITE_SHADOW             #0x0600      ; 256 words, copied to the chip in vertical blanking
+.EQU $ANGLE                     #0x0700      ; 128 words each. Angle round the middle, 8.8
+.EQU $SPEED                     #0x0780      ; Added to the angle each frame
+.EQU $RADIUS_ROW                #0x0800      ; Address of the sphere's row of $CIRCLES
+.EQU $HEIGHT                    #0x0880      ; Height above or below the middle
+.EQU $BOB                       #0x0900      ; Phase of its bobbing
+.EQU $WORD_0                    #0x0980      ; The sprite, before sorting
+.EQU $WORD_1                    #0x0A00
+.EQU $DEPTH                     #0x0A80      ; 0 (farthest) to 7
+.EQU $COUNT                     #0x0B00      ; 8 words: sprite table words used at each depth
+.EQU $PLACE                     #0x0B08      ; 8 words: where the next one of each depth goes
+.EQU $CIRCLES                   #0x1000      ; 16 rows of 256: row r is a sine wave of height 4r
+.EQU $BOB_ROW                   #0x1300
 
 ;;;;;;; Vector table
 
@@ -293,12 +377,13 @@ BRSR    @lib_fill
 
 BRSR    @lib_video_init         ; Picture off, vertical sync interrupt on
 BRSR    @lib_sound_init
+BRSR    @stress_init
 BRSR    @demo_init
 
 ; Show the picture
 MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_CONFIG
-MOVI    r1, #0x3878             ; Mode 1, full brightness, backgrounds 2 to 4 off
+MOVI    r1, $DEMO_CONFIG
 STOR    (a), r1
 ORRI    sr, $SR_ENABLE_IRQS
 
@@ -310,7 +395,7 @@ MOVI    r1, #0
 STOR    (a), r1
 
 :main_loop
-BRSR    @lib_wait_frame
+BRSR    @ray_next_frame         ; Waits, except in the ray tracer
 BRSR    @demo_vblank            ; First: there are 38 lines (about 25,000 cycles) before the picture
 BRSR    @demo_update            ; Then everything that does not touch VRAM
 
@@ -331,165 +416,2039 @@ MOVI    r5, #0
 BRAN    @lib_exit
 
 ;;;;;;; The demo
+;
+; Two scenes on an isometric height map, taking turns every ten seconds (A skips on, Start quits):
+;   - towers: the map ripples, and one tower at a time rises from it in a random place
+;   - swarm: a ball of spheres wanders about over the map at dusk, with clouds drifting through it
+;   - shadows: the same with half the spheres, and the other sprites are their shadows on the ground
+;   - sunrise: in Mode 3, the sun comes up over a sea and beach (sunrise.sasm)
+;   - night: in Mode 1, rain falls on a city with two skylines (night.sasm)
+;   - ocean: down from the surface to the sea floor, with schools of fish (ocean.sasm)
+;   - raytracer: the processor and the video chip as busy as they get (ray.sasm)
+; The titles bounce, and each scene fades in and out
+;   Terrain (background 2): value noise picks one of 15 solid tiles for each map cell. The line
+;     interrupt moves the layer's palette offset along a sine wave, which ripples the shades.
+;   Swarm (sprites): 128 spheres circling inside a sphere-shaped volume. There is no
+;     scaling hardware: eight sizes are drawn at the start, and depth picks the tile. The near half
+;     is on sprite layer 1 and the far half on layer 2.
+;   Tower (background 1): one diamond tile. The line interrupt picks which of its rows each line
+;     shows: rows 0 to 7, then row 8 repeated to make the walls, then rows 8 to 15.
 
 ; Called once, with the picture off: VRAM and the sprite table can be written freely.
 :demo_init
 STOR -(s), lh
 STOR -(s), ll
-
-; Make a tile in working memory: a checkerboard of colour 1 and colour 0, which is transparent
+BRSR    @demo_make_terrain_tiles
+BRSR    @demo_make_tower_tile
 MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $TILE_BUFFER
-MOVI    r2, #0                  ; Word 0 to 15: two words to a row
-:demo_tile_word
-MOVI    r1, #0x1111
-MOVR    r3, r2
-ANDI    r3, #1                  ; Right half of the row?
-SHFT[N] r3, LSL #3
-MOVR    r4, r2
-XORR    r4, r3                  ; Bit 3 of the word number is the bottom half
-ANDI    r4, #8
-MOVI|!= r1, #0x0000            ; The backdrop shows through
+MOVI    al, $MAP_KIND
+MOVI    r1, #0
 STOR    (a), r1
-ADDI    al, #1
-ADDI    r2, #1
-CMPI    r2, #16
-BRAN|<< @demo_tile_word
+BRSR    @demo_make_map
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $MAP_KIND
+MOVI    r1, #1
+STOR    (a), r1
+BRSR    @demo_make_map
+BRSR    @demo_make_clouds
+BRSR    @demo_make_wave
+BRSR    @demo_make_spheres
+BRSR    @demo_make_circles
+BRSR    @demo_make_swarm
+BRSR    @demo_make_text
+BRSR    @sunrise_init
+BRSR    @night_init
+BRSR    @ray_init
+BRSR    @ocean_init
 
-; Copy it to tile 1
-MOVI    r1, $TILE_BUFFER
-MOVI    r2, $WRAM_SEGMENT
-MOVI    r3, #0x8010             ; $VRAM_TILES + 16
+; The 24 shades of the terrain, from palette entry 16
+MOVI    r1, @demo_gradient.l
+MOVI    r2, @demo_gradient.u
+MOVI    r3, #0x6010
 MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #16
+MOVI    r5, #24
 BRSR    @lib_memcpy
 
-; Fill BG1's tilemap with it, palette 0
-MOVI    r1, #0x0001
-MOVI    r3, $VRAM_BG1_TILEMAP
-MOVI    r4, $VIDEO_SEGMENT
-MOVI    r5, #1024
-BRSR    @lib_fill
-
 MOVI    ah, $VIDEO_SEGMENT
-MOVI    al, $PPU_BG1_TILEMAP_ADDR
+MOVI    al, #0
 MOVI    r1, $VRAM_BG1_TILEMAP
+STOR    ($PPU_BG1_TILEMAP_ADDR, a), r1
+MOVI    r1, $VRAM_BG2_TILEMAP
+STOR    ($PPU_BG2_TILEMAP_ADDR, a), r1
+MOVI    r1, $TOWER_TILES
+STOR    ($PPU_BG1_TILE_ADDR, a), r1
+MOVI    r1, $TERRAIN_TILES
+STOR    ($PPU_BG2_TILE_ADDR, a), r1
+MOVI    r1, #0x4002             ; The tower: 16 colours from entry 64
+STOR    ($PPU_BG1_PALETTE_CONFIG, a), r1
+MOVI    r1, #0x0F02             ; The terrain: from entry 15, so tile value 1 is entry 16
+STOR    ($PPU_BG2_PALETTE_CONFIG, a), r1
+MOVI    r1, $TOWER_HIDE_Y
+STOR    ($PPU_BG1_SCROLL_Y, a), r1
+
+BRSR    @demo_new_tower
+BRSR    @demo_update_tower
+BRSR    @demo_update_swarm
+MOVI    al, $SCENE
+MOVI    r1, #0
 STOR    (a), r1
-MOVI    al, $PPU_BG1_TILE_ADDR
-MOVI    r1, $VRAM_TILES
-STOR    (a), r1
-; BG1 uses 16 colours from palette entry 16
-MOVI    al, $PPU_BG1_PALETTE_CONFIG
-MOVI    r1, #0x1002
-STOR    (a), r1
-MOVI    al, #0x6011             ; Entry 17: colour 1
-MOVI    r1, $BLUE
-STOR    (a), r1
-MOVI    al, $PPU_LINE_COMPARE
-MOVI    r1, $RASTER_LINE
-STOR    (a), r1
+BRSR    @demo_time_scene
+BRSR    @demo_prepare_title
+BRSR    @demo_vblank            ; Sets up the first line interrupt
+MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_INTERRUPT_CONTROL
 MOVI    r1, #0x0003             ; Vertical sync and line compare
 STOR    (a), r1
-
-; A note to say hello
-MOVI    r1, #0
-MOVI    r2, $INSTRUMENT_SINE
-MOVI    r3, $NOTE_A4
-BRSR    @lib_note_on
-
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
 ; Called at the start of vertical blanking: write VRAM, sprites, scroll and palette here.
 :demo_vblank
-; The backdrop is the empty part of the picture. The line interrupt changes it half way down.
-MOVI    ah, $VIDEO_SEGMENT
-MOVI    al, $PALETTE_BASE
-MOVI    r1, $SKY_COLOUR
+STOR -(s), lh
+STOR -(s), ll
+
+; The sprite table that demo_update prepared
+MOVI    r1, $SPRITE_SHADOW
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $SPRITE_TABLE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #256
+BRSR    @lib_memcpy
+
+BRSR    @demo_text_vblank
+
+; The tower that demo_update prepared
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NEW_TOP
+LOAD    r1, (a)
+MOVI    al, $TOWER_TOP
+STOR    (a), r1
+MOVI    al, $NEW_HEIGHT
+LOAD    r1, (a)
+MOVI    al, $TOWER_HEIGHT
+STOR    (a), r1
+MOVI    al, $NEW_X
+LOAD    r3, (a)
+MOVI    al, $NEW_COLOUR
+LOAD    r4, (a)
+MOVI    al, $LIB_FRAMES
+LOAD    r5, (a)
+
+; The wave moves two steps a frame
+MOVR    r1, r5
+SHFT[N] r1, LSL #1
+MOVI    al, $WAVE
 STOR    (a), r1
 
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $SCROLL_X
-LOAD    r1, (a)
-MOVI    al, $SCROLL_Y
-LOAD    r2, (a)
+; The first interrupt is on line 1
+MOVI    al, $LINE_NOW
+MOVI    r2, #1
+STOR    (a), r2
+ADDI    r1, #4
+ANDI    r1, #0x00FF
+MOVI    al, $WAVE_TABLE
+LOAD    r1, (r1, a)
+MOVI    al, $NEXT_PAL
+STOR    (a), r1
+
+; The tower's colours: two words for each of the 8
+SHFT[N] r4, LSL #1
+MOVI    ah, @demo_tower_colours.u
+MOVI    al, @demo_tower_colours.l
+LOAD    r1, (r4, a)
+ADDI    r4, #1
+LOAD    r2, (r4, a)
 MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x6041
+STOR    (a), r1
+ADDI    al, #1
+STOR    (a), r2
+
+MOVI    al, #0
+MOVI    r1, #255                ; Line 1 shows nothing of the tower ($TOWER_HIDE_Y - 1)
+STOR    ($PPU_BG1_SCROLL_Y, a), r1
+MOVI    r1, #0
+SUBR    r1, r3                  ; SCRX = -x puts the tower's middle on column x
+STOR    ($PPU_BG1_SCROLL_X, a), r1
+MOVR    r1, r5
+SHFT[N] r1, LSR #1
+STOR    ($PPU_BG2_SCROLL_X, a), r1
+MOVI    r1, #1
+STOR    ($PPU_LINE_COMPARE, a), r1
+
+; The fade: brightness rises for the first half second of a scene and falls for the last
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVR    r3, r1
+MOVI    al, $SCENE_START
+LOAD    r2, (a)
+SUBR    r1, r2
+SHFT[N] r1, LSR #1              ; Half the frames since the start
+MOVI    al, $SCENE_END
+LOAD    r2, (a)
+SUBR    r2, r3
+MOVR    r4, r2
+ANDI    r4, #0x8000
+CMPI    r4, #0
+MOVI|!= r2, #0                  ; The end has passed
+SHFT[N] r2, LSR #1              ; Half the frames left
+CMPR    r2, r1
+BRAN|CS @demo_fade_out
+MOVR    r2, r1
+:demo_fade_out
+CMPI    r2, #15
+BRAN|CS @demo_fade_level
+MOVI    r2, #15
+:demo_fade_level
+SHFT[N] r2, LSL #3              ; r2 = the brightness bits
+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r4, (a)
+CMPI    r4, #6
+BRAN|!= @demo_vblank_not_ocean
+BRSR    @ocean_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_not_ocean
+CMPI    r4, #5
+BRAN|!= @demo_vblank_not_ray
+BRSR    @ray_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_not_ray
+CMPI    r4, #4
+BRAN|!= @demo_vblank_not_night
+BRSR    @night_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_not_night
+CMPI    r4, #3
+BRAN|!= @demo_vblank_isometric
+BRSR    @sunrise_vblank
+BRAN    @demo_vblank_done
+:demo_vblank_isometric
+; Registers that the sunrise and the night change and the other scenes share
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x6000             ; The backdrop, black
+MOVI    r1, #0
+STOR    (a), r1
+MOVI    al, $PPU_SPRITE_TILE_ADDR
+MOVI    r1, $SPHERE_TILES
+STOR    (a), r1
+MOVI    al, #0
+MOVI    r1, $SPHERE_TILE_SIZE
+STOR    ($PPU_TILE_SIZE, a), r1
+MOVI    r1, $TOWER_TILES
+STOR    ($PPU_BG1_TILE_ADDR, a), r1
+MOVI    r1, $VRAM_BG2_TILEMAP
+STOR    ($PPU_BG2_TILEMAP_ADDR, a), r1
+MOVI    r1, $TERRAIN_TILES
+STOR    ($PPU_BG2_TILE_ADDR, a), r1
+MOVI    r1, #0x4002
+STOR    ($PPU_BG1_PALETTE_CONFIG, a), r1
+MOVI    r1, $VRAM_BG3_TILEMAP
+STOR    ($PPU_BG3_TILEMAP_ADDR, a), r1
+MOVI    r1, $FONT_TILES
+STOR    ($PPU_BG3_TILE_ADDR, a), r1
+MOVI    r1, $TEXT_PALETTE
+STOR    ($PPU_BG3_PALETTE_CONFIG, a), r1
+MOVI    r1, #0
+STOR    ($PPU_BG2_SCROLL_Y, a), r1
+MOVI    ah, $WRAM_SEGMENT
+; What differs between the scenes
+MOVI    al, $SCENE
+LOAD    r4, (a)
+MOVI    al, $LIB_FRAMES
+LOAD    r5, (a)
+MOVI    ah, $VIDEO_SEGMENT
+CMPI    r4, #0
+BRAN|!= @demo_vblank_swarm
+MOVI    r1, $DEMO_CONFIG
+ORRR    r1, r2
+MOVI    al, $PPU_CONFIG
+STOR    (a), r1
+MOVI    r1, $VRAM_BG1_TILEMAP
+MOVI    al, $PPU_BG1_TILEMAP_ADDR
+STOR    (a), r1
+MOVI    r1, #0x0003             ; Vertical sync and line compare
+MOVI    al, $PPU_INTERRUPT_CONTROL
+STOR    (a), r1
+BRAN    @demo_vblank_done
+:demo_vblank_swarm
+MOVI    r1, $SWARM_CONFIG
+ORRR    r1, r2
+CMPI    r4, #2
+BRAN|!= @demo_vblank_no_shadows
+ORRI    r1, #0x0080             ; SHD: colour 15 of sprite palette 7 darkens
+:demo_vblank_no_shadows
+MOVI    al, $PPU_CONFIG
+STOR    (a), r1
+; The swarm has 2-bit tiles on the clouds' isometric layer and on the status layer
+CMPI    r4, #1
+BRAN|!= @demo_vblank_four_bit
+MOVI    r1, $CLOUD2_TILES
+MOVI    al, $PPU_BG1_TILE_ADDR
+STOR    (a), r1
+MOVI    r1, #0x4204             ; 4 colours, so values 1 and 2 are entries 0x43 and 0x44
+MOVI    al, $PPU_BG1_PALETTE_CONFIG
+STOR    (a), r1
+MOVI    r1, #0xC006             ; The title's colours, with 2-bit tiles
+MOVI    al, $PPU_BG3_PALETTE_CONFIG
+STOR    (a), r1
+:demo_vblank_four_bit
+MOVI    r1, #0x0001             ; Vertical sync only
+MOVI    al, $PPU_INTERRUPT_CONTROL
+STOR    (a), r1
+MOVI    r1, $DUSK_PALETTE
+MOVI    al, $PPU_BG2_PALETTE_CONFIG
+STOR    (a), r1
+; The clouds drift across and slowly up
+MOVI    r1, $CLOUD_MAP
+MOVI    al, $PPU_BG1_TILEMAP_ADDR
+STOR    (a), r1
+MOVR    r1, r5
 MOVI    al, $PPU_BG1_SCROLL_X
 STOR    (a), r1
+SHFT[N] r1, LSR #2
 MOVI    al, $PPU_BG1_SCROLL_Y
-STOR    (a), r2
+STOR    (a), r1
+:demo_vblank_done
+LOAD ll, (s)+
+LOAD lh, (s)+
 RETS
 
 ; Called after demo_vblank: move things and read the controllers.
 :demo_update
 STOR -(s), lh
 STOR -(s), ll
-
-; Scroll across, and up and down on a sine wave
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $LIB_FRAMES
-LOAD    r1, (a)
-MOVI    al, $SCROLL_X
-STOR    (a), r1
-BRSR    @lib_sine
-ADDI    r1, #128                ; Keep it positive
-MOVI    ah, $WRAM_SEGMENT
-MOVI    al, $SCROLL_Y
-STOR    (a), r1
-
-; Release the hello note after 30 frames
-MOVI    al, $LIB_FRAMES
-LOAD    r1, (a)
-CMPI    r1, #30
-BRAN|!= @demo_no_release
-MOVI    r1, #0
-BRSR    @lib_note_off
-:demo_no_release
-
-; A plays a C while it is held
 BRSR    @lib_read_pads
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $PAD_HELD
-LOAD    r2, (a)                 ; Last frame's
+LOAD    r2, (a)                 ; Last time's
 STOR    (a), r1
-MOVR    r3, r1
-ANDI    r3, $PAD_A
+ANDI    r1, $PAD_A
 ANDI    r2, $PAD_A
-CMPR    r3, r2
-BRAN|== @demo_update_done
+XORR    r2, r1
+ANDR    r2, r1                  ; A, newly pressed
+BRAN|== @demo_no_skip
+; Bring the end forward to half a second from now, if it is further off than that
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+ADDI    r1, #32
+MOVI    al, $SCENE_END
+LOAD    r2, (a)
+MOVR    r3, r1
+SUBR    r3, r2
+ANDI    r3, #0x8000
 CMPI    r3, #0
-BRAN|== @demo_release
-MOVI    r1, #1
-MOVI    r2, $INSTRUMENT_SQUARE
-MOVI    r3, $NOTE_C5
-BRSR    @lib_note_on
+BRAN|== @demo_no_skip
+STOR    (a), r1
+:demo_no_skip
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_END
+LOAD    r2, (a)
+SUBR    r1, r2                  ; Still negative before the end, even when the count wraps
+ANDI    r1, #0x8000
+CMPI    r1, #0
+BRAN|!= @demo_scene_run
+MOVI    al, $SCENE              ; The screen is black: change over
+LOAD    r1, (a)
+ADDI    r1, #1
+CMPI    r1, #7
+MOVI|== r1, #0
+STOR    (a), r1
+BRSR    @demo_time_scene
+BRSR    @demo_prepare_title
+:demo_scene_run
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #6
+BRAN|!= @demo_scene_not_ocean
+BRSR    @ocean_update
 BRAN    @demo_update_done
-:demo_release
-MOVI    r1, #1
-BRSR    @lib_note_off
+:demo_scene_not_ocean
+CMPI    r1, #5
+BRAN|== @demo_scene_swarm       ; The ray tracer's sprites are the swarm
+CMPI    r1, #4
+BRAN|== @demo_update_done       ; The night is all done in vertical blanking
+CMPI    r1, #3
+BRAN|!= @demo_scene_iso
+BRSR    @sunrise_update
+BRAN    @demo_update_done
+:demo_scene_iso
+CMPI    r1, #0
+BRAN|!= @demo_scene_swarm
+BRSR    @demo_update_tower
+BRAN    @demo_update_done
+:demo_scene_swarm
+BRSR    @demo_update_swarm
 :demo_update_done
-
 LOAD ll, (s)+
 LOAD lh, (s)+
 RETS
 
-; The line-compare interrupt: changes the picture part way down the screen. An interrupt handler
-; must save every register it uses, and end with RETE.
+; The scene that starts now ends in $SCENE_FRAMES. Uses r1 and a; leaves ah on working memory.
+:demo_time_scene
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVI    al, $SCENE_START
+STOR    (a), r1
+ADDI    r1, $SCENE_FRAMES
+MOVI    al, $SCENE
+LOAD    r2, (a)
+CMPI    r2, #5
+BRAN|!= @demo_time_usual
+ADDI    r1, $RAY_EXTRA_FRAMES   ; The ray tracer takes its time
+:demo_time_usual
+MOVI    al, $SCENE_END
+STOR    (a), r1
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #2
+BRAN|== @demo_time_half
+MOVI    r1, $SPRITE_COUNT
+BRAN    @demo_time_spheres
+:demo_time_half
+MOVI    r1, #64
+:demo_time_spheres
+MOVI    al, $SPHERES
+STOR    (a), r1
+RETS
+
+; A tower lasts 128 frames: it grows for 24, stands, and sinks for 24. Then another starts.
+:demo_update_tower
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+ANDI    r1, #0x007F
+BRAN|!= @demo_tower_same
+BRSR    @demo_new_tower
+:demo_tower_same
+; height = min(age, 127 - age, 24)
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+ANDI    r1, #0x007F
+MOVI    r2, #127
+SUBR    r2, r1
+CMPR    r2, r1
+BRAN|<< @demo_tower_sinking
+MOVR    r2, r1
+:demo_tower_sinking
+CMPI    r2, #24
+BRAN|<< @demo_tower_height
+MOVI    r2, #24
+:demo_tower_height
+MOVI    al, $NEW_HEIGHT
+STOR    (a), r2
+; It stands on its bottom line: top = bottom - 15 - height
+MOVI    al, $NEW_BOTTOM
+LOAD    r1, (a)
+SUBI    r1, #15
+SUBR    r1, r2
+MOVI    al, $NEW_TOP
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; A random column (24 to 231), bottom line (80 to 207) and colour
+:demo_new_tower
+STOR -(s), lh
+STOR -(s), ll
+BRSR    @lib_random
+MOVR    r3, r1
+ANDI    r3, #0x00FF
+CMPI    r3, #24
+BRAN|<< @demo_x_low
+CMPI    r3, #232
+BRAN|<< @demo_x_done
+SUBI    r3, #48
+BRAN    @demo_x_done
+:demo_x_low
+ADDI    r3, #48
+:demo_x_done
+SHFT[N] r1, LSR #8
+ANDI    r1, #0x007F
+ADDI    r1, #80
+MOVI    al, $NEW_BOTTOM
+STOR    (a), r1
+MOVI    al, $NEW_X
+STOR    (a), r3
+BRSR    @lib_random
+ANDI    r1, #7
+MOVI    al, $NEW_COLOUR
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Tiles 1 to 15 of the terrain: 64 words of the same value, so their layout does not matter
+:demo_make_terrain_tiles
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x8040             ; $TERRAIN_TILES + 64
+MOVI    r1, #0x1111
+:demo_terrain_tile
+MOVI    r2, #64
+:demo_terrain_word
+STOR    (a), r1
+ADDI    al, #1
+SUBI    r2, #1
+BRAN|!= @demo_terrain_word
+ADDI    r1, #0x1111
+CMPI    r1, #0x1110             ; Wrapped round after 0xFFFF
+BRAN|!= @demo_terrain_tile
+RETS
+
+; The tower's tile in Mode 2's "staircase" layout (SIRCADA manual, 7.4). Word w = 16k + a holds the
+; texels (a, b), (a, b-1), (a+1, b-1), (a+1, b-2), where b = a - 4k, all modulo 16. A texel with
+; u < v is left of the diamond's middle: colour 1, otherwise 2.
+:demo_make_tower_tile
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TILE_BUFFER
+MOVI    r7, #0                  ; w
+:demo_tower_word
+MOVR    r1, r7
+ANDI    r1, #15                 ; u = a
+MOVR    r2, r7
+SHFT[N] r2, LSR #4
+SHFT[N] r2, LSL #2              ; 4k
+MOVR    r3, r1
+SUBR    r3, r2
+ANDI    r3, #15                 ; v = b
+MOVI    r4, #0                  ; The word
+MOVI    r5, #0                  ; Nibble
+:demo_tower_nibble
+SHFT[N] r4, LSL #4
+MOVI    r6, #2
+CMPR    r1, r3
+MOVI|<< r6, #1                  ; The last thing to set flags before the next CMPR
+ORRR    r4, r6
+; Down the staircase: v, u, v
+ADDI    r5, #1
+CMPI    r5, #4
+BRAN|== @demo_tower_stored
+CMPI    r5, #2
+BRAN|== @demo_tower_across
+SUBI    r3, #1
+ANDI    r3, #15
+BRAN    @demo_tower_nibble
+:demo_tower_across
+ADDI    r1, #1
+ANDI    r1, #15
+BRAN    @demo_tower_nibble
+:demo_tower_stored
+STOR    (a), r4
+ADDI    al, #1
+ADDI    r7, #1
+CMPI    r7, #64
+BRAN|<< @demo_tower_word
+
+MOVI    r1, $TILE_BUFFER
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r3, $TOWER_TILE_1
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $TOWER_MAP_CELL
+MOVI    r1, #1
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The terrain: two octaves of value noise, which wraps with the 32x32 map
+:demo_make_map
+STOR -(s), lh
+STOR -(s), ll
+; Random values at the corners of both grids
+MOVI    r7, #0
+:demo_lattice
+BRSR    @lib_random
+ANDI    r1, #0x00FF
+MOVI    al, $LATTICE_COARSE
+STOR    (r7, a), r1
+ADDI    r7, #1
+CMPI    r7, #128                ; Runs on into $LATTICE_FINE
+BRAN|<< @demo_lattice
+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_Y
+MOVI    r1, #0
+STOR    (a), r1
+:demo_map_row
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_X
+MOVI    r1, #0
+STOR    (a), r1
+:demo_map_cell
+; Coarse: a corner every 8 cells, 4 to a side
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_X
+LOAD    r1, (a)
+MOVI    al, $CELL_Y
+LOAD    r2, (a)
+MOVR    r3, r1
+ANDI    r3, #7
+MOVI    al, $NOISE_FX
+STOR    (a), r3
+MOVR    r3, r2
+ANDI    r3, #7
+MOVI    al, $NOISE_FY
+STOR    (a), r3
+SHFT[N] r1, LSR #3
+SHFT[N] r2, LSR #3
+MOVI    r3, #3
+MOVI    r4, $LATTICE_COARSE
+BRSR    @demo_noise
+MOVI    al, $NOISE_SUM
+STOR    (a), r1
+; Fine: a corner every 4 cells, 8 to a side
+MOVI    al, $CELL_X
+LOAD    r1, (a)
+MOVI    al, $CELL_Y
+LOAD    r2, (a)
+MOVR    r3, r1
+ANDI    r3, #3
+SHFT[N] r3, LSL #1
+MOVI    al, $NOISE_FX
+STOR    (a), r3
+MOVR    r3, r2
+ANDI    r3, #3
+SHFT[N] r3, LSL #1
+MOVI    al, $NOISE_FY
+STOR    (a), r3
+SHFT[N] r1, LSR #2
+SHFT[N] r2, LSR #2
+MOVI    r3, #7
+MOVI    r4, $LATTICE_FINE
+BRSR    @demo_noise
+; Average the two
+MOVI    al, $NOISE_SUM
+LOAD    r2, (a)
+ADDR    r1, r2
+SHFT[N] r1, LSR #1
+MOVI    al, $MAP_KIND
+LOAD    r2, (a)
+CMPI    r2, #0
+BRAN|== @demo_height
+; Clouds: solid (tile 2) where the noise is high, a softer edge (tile 3) round that, else nothing
+MOVI    r3, #0
+CMPI    r1, #132
+MOVI|>= r3, #3
+CMPI    r1, #150
+MOVI|>= r3, #2
+MOVR    r1, r3
+MOVI    r4, $CLOUD_MAP
+BRAN    @demo_map_store
+:demo_height
+; Terrain: stretch the middle of the range over tiles 1 to 15
+MOVI    r4, $VRAM_BG2_TILEMAP
+CMPI    r1, #64
+MOVI|<< r1, #64
+SUBI    r1, #64
+SHFT[N] r1, LSR #3
+CMPI    r1, #15
+BRAN|<< @demo_height_ok
+MOVI    r1, #14
+:demo_height_ok
+ADDI    r1, #1
+:demo_map_store
+; Store it at row * 32 + column
+MOVI    al, $CELL_Y
+LOAD    r2, (a)
+SHFT[N] r2, LSL #5
+MOVI    al, $CELL_X
+LOAD    r3, (a)
+ADDR    r2, r3
+ADDR    r2, r4
+MOVI    ah, $VIDEO_SEGMENT
+MOVR    al, r2
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CELL_X
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+CMPI    r1, #32
+BRAN|<< @demo_map_cell
+MOVI    al, $CELL_Y
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+CMPI    r1, #32
+BRAN|<< @demo_map_row
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; One octave at one cell. In: r1, r2 = the grid square, r3 = grid size - 1, r4 = the grid's values,
+; and $NOISE_FX, $NOISE_FY = how far across the square, in eighths. Out: r1 = 0 to 255.
+:demo_noise
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CX
+STOR    (a), r1
+MOVI    al, $NOISE_CY
+STOR    (a), r2
+MOVI    al, $NOISE_MASK
+STOR    (a), r3
+MOVI    al, $NOISE_BASE
+STOR    (a), r4
+BRSR    @demo_noise_edge        ; Along the top of the square
+MOVI    al, $NOISE_TOP
+STOR    (a), r1
+MOVI    al, $NOISE_CY
+LOAD    r2, (a)
+ADDI    r2, #1
+STOR    (a), r2
+BRSR    @demo_noise_edge        ; Along the bottom
+MOVR    r2, r1
+MOVI    al, $NOISE_TOP
+LOAD    r1, (a)
+MOVI    al, $NOISE_FY
+LOAD    r3, (a)
+BRSR    @demo_lerp
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The value at $NOISE_FX along the edge between two corners of row $NOISE_CY
+:demo_noise_edge
+STOR -(s), lh
+STOR -(s), ll
+MOVI    al, $NOISE_MASK
+LOAD    r3, (a)
+MOVI    al, $NOISE_CY
+LOAD    r4, (a)
+ANDR    r4, r3
+SHFT[N] r4, LSL #3
+MOVI    al, $NOISE_BASE
+LOAD    r5, (a)
+ADDR    r4, r5                  ; The row of corners
+MOVI    al, $NOISE_CX
+LOAD    r5, (a)
+MOVR    r6, r5
+ADDI    r6, #1
+ANDR    r5, r3
+ANDR    r6, r3
+ADDR    r5, r4
+ADDR    r6, r4
+MOVR    al, r5
+LOAD    r1, (a)
+MOVR    al, r6
+LOAD    r2, (a)
+MOVI    al, $NOISE_FX
+LOAD    r3, (a)
+BRSR    @demo_lerp
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; r1 + (r2 - r1) * r3 / 8, for r3 from 0 to 7, with no multiply
+:demo_lerp
+SUBR    r2, r1
+SHFT[N] r1, LSL #3
+CMPI    r3, #0
+BRAN|== @demo_lerp_done
+:demo_lerp_step
+ADDR    r1, r2
+SUBI    r3, #1
+BRAN|!= @demo_lerp_step
+:demo_lerp_done
+SHFT[N] r1, LSR #3
+RETS
+
+; B2PAL for each step of the wave: the palette offset runs from 15 to 22 and back
+:demo_make_wave
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r7, #0
+:demo_wave_step
+MOVR    r1, r7
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #5              ; 0 to 7
+ADDI    r1, #15
+SHFT[N] r1, LSL #8
+ORRI    r1, $PALETTE_16_COLOURS
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $WAVE_TABLE
+STOR    (r7, a), r1
+ADDI    r7, #1
+CMPI    r7, #256
+BRAN|<< @demo_wave_step
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The line-compare interrupt, on every line of the picture.
+;
+; The two writes have different deadlines (SIRCADA manual, "When a Register Write Takes Effect"):
+;   - The palette offset is read at every fetch, so it must be written before the line's first pixel,
+;     about 110 cycles after the line starts. It goes first, with a value worked out a line ago.
+;   - The scroll is sampled once a line, 114 cycles in. Written at the end of the handler, well past
+;     that, it applies to the next line, so the handler works out the row for the next line.
 :demo_line_irq
 STOR -(s), ah
 STOR -(s), al
 STOR -(s), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #3
+BRAN|>= @demo_irq_other         ; The same cost to the towers as one comparison
+MOVI    al, $NEXT_PAL
+LOAD    r1, (a)
 MOVI    ah, $VIDEO_SEGMENT
-MOVI    al, $PALETTE_BASE
-MOVI    r1, $GROUND_COLOUR
+MOVI    al, $PPU_BG2_PALETTE_CONFIG
 STOR    (a), r1
-; Writing LINE acknowledges the interrupt. Write a different line for the next one to get several.
+STOR -(s), r2
+; Ask for the next line's interrupt, which also acknowledges this one. r1 = that line.
+STOR -(s), r3
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LINE_NOW
+LOAD    r1, (a)
+ADDI    r1, #1
+CMPI    r1, $SCREEN_HEIGHT
+MOVI|== r1, #1
+STOR    (a), r1
+MOVI    ah, $VIDEO_SEGMENT
 MOVI    al, $PPU_LINE_COMPARE
-MOVI    r1, $RASTER_LINE
 STOR    (a), r1
+
+; The terrain's palette offset for line r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $WAVE
+LOAD    r2, (a)
+MOVR    r3, r1
+SHFT[N] r3, LSL #2
+ADDR    r2, r3
+ANDI    r2, #0x00FF
+MOVI    al, $WAVE_TABLE
+LOAD    r2, (r2, a)
+MOVI    al, $NEXT_PAL
+STOR    (a), r2
+
+; The tower's row for line r1. Lines above the top wrap round to large numbers.
+MOVI    al, $TOWER_TOP
+LOAD    r2, (a)
+MOVR    r3, r1
+SUBR    r3, r2                  ; r3 = lines into the tower
+; Most lines miss the tower, so that is found out first: the handler has one line to run in
+MOVI    al, $TOWER_HEIGHT
+LOAD    r2, (a)
+ADDI    r2, #16
+CMPR    r3, r2
+BRAN|CS @demo_irq_inside
+MOVI    r2, $TOWER_HIDE_Y
+BRAN    @demo_irq_scroll
+:demo_irq_inside
+CMPI    r3, #8
+BRAN|CS @demo_irq_row           ; The top half of the diamond
+SUBI    r2, #8
+CMPR    r3, r2
+BRAN|CS @demo_irq_wall
+SUBR    r3, r2                  ; The bottom half: rows 8 to 15
+ADDI    r3, #8
+BRAN    @demo_irq_row
+:demo_irq_wall
+MOVI    r3, #8
+:demo_irq_row
+MOVI    r2, $TOWER_PLANE_Y
+ADDR    r2, r3
+:demo_irq_scroll
+SUBR    r2, r1                  ; SCRY = the plane row wanted - the line
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $PPU_BG1_SCROLL_Y
+STOR    (a), r2
+
+LOAD r3, (s)+
+LOAD r2, (s)+
 LOAD r1, (s)+
 LOAD al, (s)+
 LOAD ah, (s)+
 RETE
+
+; The line interrupt for the scenes from the sunrise on. r1 = the scene
+:demo_irq_other
+CMPI    r1, #5
+BRAN|== @ray_line_irq
+CMPI    r1, #6
+BRAN|== @ocean_line_irq
+BRAN    @sunrise_line_irq
+
+;;;;;;; The swarm
+
+; Eight 16x16 tiles, each a shaded sphere 2 to 16 pixels across, their palettes and the registers
+:demo_make_spheres
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CX           ; Scratch from here: the diameter
+MOVI    r1, #2
+STOR    (a), r1
+MOVI    al, $NOISE_CY           ; and the tile's address
+MOVI    r1, $SPHERE_TILES
+STOR    (a), r1
+:demo_sphere_tile
+MOVI    r7, #0                  ; Word of the tile
+:demo_sphere_word
+; Word w is in quadrant w/16, row (w/2) mod 8, and holds columns 4(w mod 2) to 4(w mod 2)+3
+MOVR    r1, r7
+ANDI    r1, #1
+SHFT[N] r1, LSL #2              ; First column
+MOVR    r2, r7
+SHFT[N] r2, LSR #1
+ANDI    r2, #7                  ; Row
+MOVR    r3, r7
+ANDI    r3, #16
+CMPI    r3, #0
+BRAN|== @demo_sphere_left
+ADDI    r1, #8
+:demo_sphere_left
+MOVR    r3, r7
+ANDI    r3, #32
+CMPI    r3, #0
+BRAN|== @demo_sphere_top
+ADDI    r2, #8
+:demo_sphere_top
+; From here on, distances are in half pixels from the tile's middle
+SHFT[N] r1, LSL #1
+SUBI    r1, #15                 ; x
+SHFT[N] r2, LSL #1
+SUBI    r2, #15                 ; y
+MOVI    r6, #0                  ; The word
+MOVI    r5, #4                  ; Pixels to go
+:demo_sphere_pixel
+SHFT[N] r6, LSL #4
+BRSR    @demo_sphere_shade
+ORRR    r6, r3
+ADDI    r1, #2
+SUBI    r5, #1
+BRAN|!= @demo_sphere_pixel
+MOVI    al, $TILE_BUFFER
+STOR    (r7, a), r6
+ADDI    r7, #1
+CMPI    r7, #64
+BRAN|<< @demo_sphere_word
+
+MOVI    al, $NOISE_CY
+LOAD    r3, (a)
+MOVI    r1, $TILE_BUFFER
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CY
+LOAD    r1, (a)
+ADDI    r1, #64
+STOR    (a), r1
+MOVI    al, $NOISE_CX
+LOAD    r1, (a)
+ADDI    r1, #2
+STOR    (a), r1
+CMPI    r1, #18
+BRAN|<< @demo_sphere_tile
+
+BRSR    @demo_make_shadows
+MOVI    r1, @demo_sphere_palettes.l
+MOVI    r2, @demo_sphere_palettes.u
+MOVI    r3, $SPRITE_PALETTE_BASE
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+MOVI    r1, $SPHERE_TILE_SIZE
+STOR    ($PPU_TILE_SIZE, a), r1
+MOVI    r1, $SPHERE_TILES
+STOR    ($PPU_SPRITE_TILE_ADDR, a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Tiles 8 to 15: the shadow of each sphere, as wide as it is and half as tall, all in colour 15
+:demo_make_shadows
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CX           ; The diameter again
+MOVI    r1, #2
+STOR    (a), r1
+MOVI    al, $NOISE_CY
+MOVI    r1, $SPHERE_TILES
+ADDI    r1, #512
+STOR    (a), r1
+:demo_shadow_tile
+MOVI    r7, #0
+:demo_shadow_word
+MOVR    r1, r7                  ; The same layout as the spheres
+ANDI    r1, #1
+SHFT[N] r1, LSL #2
+MOVR    r2, r7
+SHFT[N] r2, LSR #1
+ANDI    r2, #7
+MOVR    r3, r7
+ANDI    r3, #16
+CMPI    r3, #0
+BRAN|== @demo_shadow_left
+ADDI    r1, #8
+:demo_shadow_left
+MOVR    r3, r7
+ANDI    r3, #32
+CMPI    r3, #0
+BRAN|== @demo_shadow_top
+ADDI    r2, #8
+:demo_shadow_top
+SHFT[N] r1, LSL #1
+SUBI    r1, #15
+SHFT[N] r2, LSL #2              ; Twice the height counts, which flattens the circle
+SUBI    r2, #30
+MOVI    r6, #0
+MOVI    r5, #4
+:demo_shadow_pixel
+SHFT[N] r6, LSL #4
+STOR -(s), r5
+STOR -(s), r6
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CX
+LOAD    r5, (a)
+MOVR    r3, r1
+MOVR    r4, r2
+BRSR    @demo_distance
+MOVR    r6, r3
+MOVR    r3, r5
+MOVR    r4, r5
+BRSR    @demo_distance
+SHFT[N] r3, LSR #1              ; The diameter squared, in half pixels: the radius squared
+ADDR    r3, r5                  ; A little over, so the smallest is not empty
+MOVR    r4, r3
+MOVR    r3, r6
+LOAD r6, (s)+
+LOAD r5, (s)+
+CMPR    r4, r3
+BRAN|<< @demo_shadow_outside
+ORRI    r6, #15
+:demo_shadow_outside
+ADDI    r1, #2
+SUBI    r5, #1
+BRAN|!= @demo_shadow_pixel
+MOVI    al, $TILE_BUFFER
+STOR    (r7, a), r6
+ADDI    r7, #1
+CMPI    r7, #64
+BRAN|<< @demo_shadow_word
+
+MOVI    al, $NOISE_CY
+LOAD    r3, (a)
+MOVI    r1, $TILE_BUFFER
+MOVI    r2, $WRAM_SEGMENT
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $NOISE_CY
+LOAD    r1, (a)
+ADDI    r1, #64
+STOR    (a), r1
+MOVI    al, $NOISE_CX
+LOAD    r1, (a)
+ADDI    r1, #2
+STOR    (a), r1
+CMPI    r1, #18
+BRAN|<< @demo_shadow_tile
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; The colour of the pixel at (r1, r2) on the sphere of diameter $NOISE_CX, into r3. Uses r4, a.
+; 0 is outside the sphere; 1 to 4 get lighter towards a highlight up and to the left.
+:demo_sphere_shade
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r5
+STOR -(s), r6
+MOVI    al, $NOISE_CX
+LOAD    r5, (a)                 ; The diameter, which is the radius in half pixels
+MOVR    r3, r1
+MOVR    r4, r2
+BRSR    @demo_distance          ; r3 = distance squared from the middle
+MOVR    r6, r3
+MOVR    r3, r5
+MOVR    r4, r5
+BRSR    @demo_distance          ; r3 = 2 radius squared
+SHFT[N] r3, LSR #1              ; radius squared
+MOVI    r4, #0
+CMPR    r3, r6
+BRAN|<< @demo_shade_done        ; Outside
+MOVR    r6, r3                  ; r6 = radius squared
+SHFT[N] r5, LSR #1
+MOVR    r3, r1
+ADDR    r3, r5                  ; Distance from the highlight
+MOVR    r4, r2
+ADDR    r4, r5
+BRSR    @demo_distance
+MOVI    r4, #1
+MOVR    r5, r6
+SHFT[N] r5, LSL #1
+CMPR    r5, r3
+BRAN|<< @demo_shade_done
+MOVI    r4, #2
+CMPR    r6, r3
+BRAN|<< @demo_shade_done
+MOVI    r4, #3
+SHFT[N] r6, LSR #2
+CMPR    r6, r3
+BRAN|<< @demo_shade_done
+MOVI    r4, #4
+:demo_shade_done
+MOVR    r3, r4
+LOAD r6, (s)+
+LOAD r5, (s)+
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; r3 = r3 squared + r4 squared, for r3 and r4 from -31 to 31. Uses r4 and a.
+:demo_distance
+STOR -(s), r1
+MOVI    ah, @demo_squares.u
+MOVI    al, @demo_squares.l
+CMPI    r3, #32
+BRAN|CS @demo_distance_x
+MOVI    r1, #0
+SUBR    r1, r3
+MOVR    r3, r1
+:demo_distance_x
+LOAD    r3, (r3, a)
+CMPI    r4, #32
+BRAN|CS @demo_distance_y
+MOVI    r1, #0
+SUBR    r1, r4
+MOVR    r4, r1
+:demo_distance_y
+LOAD    r4, (r4, a)
+ADDR    r3, r4
+MOVI    ah, $WRAM_SEGMENT
+LOAD r1, (s)+
+RETS
+
+; Row r of $CIRCLES is 4r * sine, built by adding: there is no multiply
+:demo_make_circles
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r7, #0                  ; Angle
+:demo_circle_angle
+MOVR    r1, r7
+BRSR    @lib_sine
+ADDI    r1, #128                ; 1 to 255
+SHFT[N] r1, LSL #2              ; The step from one row to the next
+MOVI    r2, #0                  ; 4r * (sine + 128)
+MOVI    r3, #0                  ; 4r
+MOVI    r4, $CIRCLES
+ADDR    r4, r7
+MOVI    ah, $WRAM_SEGMENT
+:demo_circle_row
+MOVR    r5, r2
+SHFT[N] r5, LSR #7
+SUBR    r5, r3                  ; 4r * sine / 128
+MOVR    al, r4
+STOR    (a), r5
+ADDR    r2, r1
+ADDI    r3, #4
+ADDI    r4, #256
+CMPI    r3, #64
+BRAN|<< @demo_circle_row
+ADDI    r7, #1
+CMPI    r7, #256
+BRAN|<< @demo_circle_angle
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Gives each sphere a random place in a ball of radius 48, and a speed one way or the other
+:demo_make_swarm
+STOR -(s), lh
+STOR -(s), ll
+MOVI    r1, #0
+MOVI    r3, $COUNT
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #8
+BRSR    @lib_fill
+MOVI    r7, #0
+:demo_swarm_next
+; Radius 0 to 12 and height -12 to 12, in steps of 4 pixels. The larger of two radii, because a
+; wider ring has more room in it. Try again if the point is outside the ball.
+BRSR    @lib_random
+MOVR    r5, r1
+ANDI    r5, #15
+CMPI    r5, #13
+BRAN|>= @demo_swarm_next
+SHFT[N] r1, LSR #4
+MOVR    r6, r1
+ANDI    r6, #15
+CMPI    r6, #13
+BRAN|>= @demo_swarm_next
+CMPR    r5, r6
+BRAN|<< @demo_swarm_larger
+MOVR    r6, r5
+:demo_swarm_larger
+BRSR    @lib_random
+ANDI    r1, #31
+CMPI    r1, #25
+BRAN|>= @demo_swarm_next
+SUBI    r1, #12                 ; r1 = height, r6 = radius
+MOVR    r5, r1
+MOVR    r3, r6
+MOVR    r4, r1
+BRSR    @demo_distance
+CMPI    r3, #145
+BRAN|<< @demo_swarm_inside
+BRAN    @demo_swarm_next
+:demo_swarm_inside
+MOVI    ah, $WRAM_SEGMENT
+SHFT[N] r6, LSL #8
+ADDI    r6, $CIRCLES
+MOVI    al, $RADIUS_ROW
+STOR    (r7, a), r6
+SHFT[N] r5, LSL #2
+MOVI    al, $HEIGHT
+STOR    (r7, a), r5
+BRSR    @lib_random
+MOVI    al, $ANGLE
+STOR    (r7, a), r1
+BRSR    @lib_random
+MOVI    al, $BOB
+STOR    (r7, a), r1
+; Speed: half a step to two and a half steps of 256 a frame
+BRSR    @lib_random
+MOVR    r2, r1
+ANDI    r1, #0x01FF
+ADDI    r1, #0x0080
+ANDI    r2, #0x8000
+CMPI    r2, #0
+BRAN|== @demo_swarm_forward
+MOVI    r2, #0
+SUBR    r2, r1
+MOVR    r1, r2
+:demo_swarm_forward
+MOVI    al, $SPEED
+STOR    (r7, a), r1
+ADDI    r7, #1
+CMPI    r7, $SPRITE_COUNT
+BRAN|<< @demo_swarm_next
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Moves every sphere and builds the sprite table, nearest first: earlier sprites are drawn in front,
+; and if a line has more than 32 it is the far ones that go missing
+:demo_update_swarm
+STOR -(s), lh
+STOR -(s), ll
+; The centre wanders: across on one sine wave, down on a faster one
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #1
+ADDI    r1, #56                 ; 64 to 183 + 8 is the centre
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CENTRE_LEFT
+STOR    (a), r1
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+MOVR    r2, r1
+SHFT[N] r2, LSR #1
+ADDR    r1, r2
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #2
+ADDI    r1, #40                 ; The centre is 80 to 143, less 40
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $CENTRE_TOP
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+SHFT[N] r1, LSL #1
+MOVI    al, $TWICE_FRAMES
+STOR    (a), r1
+MOVI    r7, #0
+:demo_move
+MOVI    al, $ANGLE
+LOAD    r1, (r7, a)
+MOVI    al, $SPEED
+LOAD    r2, (r7, a)
+ADDR    r1, r2
+MOVI    al, $ANGLE
+STOR    (r7, a), r1
+SHFT[N] r1, LSR #8
+MOVI    al, $RADIUS_ROW
+LOAD    r3, (r7, a)
+MOVR    r4, r3
+ORRR    r4, r1
+MOVR    al, r4
+LOAD    r5, (a)                 ; r5 = x
+ADDI    r1, #64
+ANDI    r1, #0x00FF
+ORRR    r3, r1
+MOVR    al, r3
+LOAD    r6, (a)                 ; r6 = z, towards the viewer
+MOVI    al, $BOB
+LOAD    r1, (r7, a)
+MOVI    al, $TWICE_FRAMES
+LOAD    r2, (a)
+ADDR    r1, r2
+ANDI    r1, #0x00FF
+ORRI    r1, $BOB_ROW
+MOVR    al, r1
+LOAD    r2, (a)
+MOVI    al, $HEIGHT
+LOAD    r1, (r7, a)
+ADDR    r2, r1                  ; r2 = height, bobbing
+; Depth 0 to 7 from z
+MOVR    r1, r6
+ADDI    r1, #64
+SHFT[N] r1, LSR #4
+; Seen from a little above: nearer is lower on the screen, by z / 2
+MOVR    r3, r6
+ADDI    r3, #64
+SHFT[N] r3, LSR #1
+ADDR    r2, r3
+MOVI    al, $CENTRE_TOP
+LOAD    r3, (a)
+ADDR    r2, r3                  ; The sprite's top: centre - 8, less the 32 in (z + 64) / 2
+SHFT[N] r2, LSL #8
+ORRR    r2, r1                  ; Tile = depth
+MOVI    al, $WORD_1
+STOR    (r7, a), r2
+MOVI    al, $CENTRE_LEFT
+LOAD    r3, (a)
+ADDR    r5, r3                  ; Left edge
+ANDI    r5, #0x01FF
+MOVI    al, $SPHERES
+LOAD    r3, (a)
+CMPI    r3, $SPRITE_COUNT
+BRAN|== @demo_move_no_shadow
+; Its shadow: the same column and depth, on the ground, in the table's second half
+MOVR    r2, r6
+ADDI    r2, #64
+SHFT[N] r2, LSR #1
+MOVI    al, $CENTRE_TOP
+LOAD    r3, (a)
+ADDR    r2, r3
+ADDI    r2, $SHADOW_DROP
+SHFT[N] r2, LSL #8
+ORRR    r2, r1
+ADDI    r2, #8                  ; Tile = 8 + depth
+MOVR    r3, r7
+SHFT[N] r3, LSL #1
+ADDI    r3, $SPRITE_SHADOW
+ADDI    r3, #128
+MOVR    al, r3
+STOR    (#1, a), r2
+MOVR    r2, r5
+ORRI    r2, $SHADOW_SPRITE
+STOR    (a), r2
+:demo_move_no_shadow
+MOVR    r2, r1
+SHFT[N] r2, LSR #1
+SHFT[N] r2, LSL #11             ; Farther ones have darker palettes
+ORRR    r5, r2
+CMPI    r1, #4
+BRAN|<< @demo_move_behind
+BRAN    @demo_move_layered
+:demo_move_behind
+ORRI    r5, $SPRITE_LAYER_S2
+:demo_move_layered
+MOVI    al, $WORD_0
+STOR    (r7, a), r5
+MOVI    al, $DEPTH
+STOR    (r7, a), r1
+MOVI    al, $COUNT
+LOAD    r2, (r1, a)
+ADDI    r2, #2
+STOR    (r1, a), r2
+ADDI    r7, #1
+MOVI    al, $SPHERES
+LOAD    r3, (a)
+CMPR    r7, r3
+BRAN|<< @demo_move
+
+; Where each depth starts in the table, nearest first. The counts are cleared for next time.
+MOVI    r2, #0                  ; Words so far
+MOVI    r7, #7
+MOVI    r4, #0
+:demo_place
+MOVI    al, $COUNT
+LOAD    r3, (r7, a)
+STOR    (r7, a), r4
+MOVI    al, $PLACE
+STOR    (r7, a), r2
+ADDR    r2, r3
+SUBI    r7, #1
+CMPI    r7, #8                  ; Past 0, r7 is 0xFFFF
+BRAN|CS @demo_place             ; CS is unsigned lower; << is signed
+
+MOVI    r7, #0
+:demo_sort
+MOVI    al, $DEPTH
+LOAD    r1, (r7, a)
+MOVI    al, $PLACE
+LOAD    r2, (r1, a)
+MOVR    r3, r2
+ADDI    r3, #2
+STOR    (r1, a), r3
+ADDI    r2, $SPRITE_SHADOW
+MOVI    al, $WORD_0
+LOAD    r3, (r7, a)
+MOVI    al, $WORD_1
+LOAD    r4, (r7, a)
+MOVR    al, r2
+STOR    (a), r3
+STOR    (#1, a), r4
+ADDI    r7, #1
+MOVI    al, $SPHERES
+LOAD    r3, (a)
+CMPR    r7, r3
+BRAN|<< @demo_sort
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; The clouds
+
+; Tiles 2 and 3 of background 1, and the swarm scene's colours
+:demo_make_clouds
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, $CLOUD_TILES
+MOVI    r1, #0x3333             ; Colour 3, entry 0x43
+MOVI    r2, #64
+:demo_cloud_solid
+STOR    (a), r1
+ADDI    al, #1
+SUBI    r2, #1
+BRAN|!= @demo_cloud_solid
+MOVI    r1, #0x4444             ; Colour 4, the softer edge
+MOVI    r2, #64
+:demo_cloud_edge
+STOR    (a), r1
+ADDI    al, #1
+SUBI    r2, #1
+BRAN|!= @demo_cloud_edge
+; The swarm's own copies, 2 bits a pixel and with some texture
+MOVI    r1, @demo_cloud2.l
+MOVI    r2, @demo_cloud2.u
+MOVI    r3, #0x9BA0             ; Tiles 2 and 3 from $CLOUD2_TILES
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #64
+BRSR    @lib_memcpy
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0x6043
+MOVI    r1, #0x6B5F             ; Pale lavender
+STOR    (a), r1
+MOVI    al, #0x6044
+MOVI    r1, #0x5E17             ; A dimmer pink
+STOR    (a), r1
+MOVI    r1, @demo_dusk.l
+MOVI    r2, @demo_dusk.u
+MOVI    r3, #0x6060
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #24
+BRSR    @lib_memcpy
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; The text
+
+; The status layer's registers and colours
+:demo_make_text
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $VIDEO_SEGMENT
+MOVI    al, #0
+MOVI    r1, $VRAM_BG3_TILEMAP
+STOR    ($PPU_BG3_TILEMAP_ADDR, a), r1
+MOVI    r1, $FONT_TILES
+STOR    ($PPU_BG3_TILE_ADDR, a), r1
+MOVI    r1, $TEXT_PALETTE
+STOR    ($PPU_BG3_PALETTE_CONFIG, a), r1
+; The dark edge, colour 2 of all four palettes
+MOVI    r1, #0x2402
+MOVI    al, #0x60C2
+STOR    (a), r1
+MOVI    al, #0x60D2
+STOR    (a), r1
+MOVI    al, #0x60E2
+STOR    (a), r1
+MOVI    al, #0x60F2
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Builds the title of $SCENE in working memory, ready to be drawn at any height: for each letter two
+; columns of 32 rows (2 words a row), with the letter in the middle 16
+:demo_prepare_title
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TITLE_SHOWN
+MOVI    r1, #0xFFFF             ; demo_vblank must lay out the tilemap again
+STOR    (a), r1
+BRSR    @stress_scene           ; The ray tracer has the sound chip's worst case
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #5
+BRAN|!= @demo_prepare_not_ray
+BRSR    @ray_reset
+MOVI    r2, @demo_title_ray.l
+BRAN    @demo_prepare_string
+:demo_prepare_not_ray
+MOVI    r2, @demo_title_ocean.l
+CMPI    r1, #6
+BRAN|== @demo_prepare_string
+MOVI    r2, @demo_title_night.l
+CMPI    r1, #4
+BRAN|== @demo_prepare_string
+CMPI    r1, #3
+BRAN|!= @demo_prepare_not_sunrise
+BRSR    @sunrise_begin
+MOVI    ah, $WRAM_SEGMENT
+MOVI    r2, @demo_title_sunrise.l
+BRAN    @demo_prepare_string
+:demo_prepare_not_sunrise
+MOVI    r2, @demo_title_towers.l
+CMPI    r1, #0
+BRAN|== @demo_prepare_string
+MOVI    r2, @demo_title_swarm.l
+CMPI    r1, #1
+BRAN|== @demo_prepare_string
+MOVI    r2, @demo_title_shadows.l
+:demo_prepare_string
+MOVI    al, $TITLE_STRING
+STOR    (a), r2
+MOVI    al, $LETTER
+MOVI    r1, #0
+STOR    (a), r1
+:demo_prepare_next
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TITLE_STRING
+LOAD    r2, (a)
+MOVI    al, $LETTER
+LOAD    r3, (a)
+ADDR    r2, r3
+MOVI    ah, $CARTRIDGE_SEGMENT
+MOVR    al, r2
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|== @demo_prepare_done
+STOR -(s), r1
+; Clear the letter's 128 words
+MOVR    r4, r3
+SHFT[N] r4, LSL #7
+ADDI    r4, $STRIPS
+STOR -(s), r4
+MOVI    r1, #0
+MOVR    r3, r4
+MOVI    r4, $WRAM_SEGMENT
+MOVI    r5, #128
+BRSR    @lib_fill
+LOAD r4, (s)+                   ; The letter's strips
+LOAD r1, (s)+                   ; The character
+CMPI    r1, #0x20
+BRAN|== @demo_prepare_step
+; The font has 64 words a letter: top left, top right, bottom left, bottom right
+SUBI    r1, #0x41               ; 'A'
+SHFT[N] r1, LSL #6
+MOVI    r5, @demo_font.l
+ADDR    r1, r5
+MOVI    r2, @demo_font.u
+MOVR    r3, r4
+ADDI    r3, #16                 ; Top left: rows 8 to 15 of the left column
+MOVI    r4, #0
+BRSR    @demo_copy_quarter
+ADDI    r1, #16                 ; Top right: the same rows of the right column
+ADDI    r3, #64
+BRSR    @demo_copy_quarter
+ADDI    r1, #16                 ; Bottom left: the left column, 8 rows down
+SUBI    r3, #48
+BRSR    @demo_copy_quarter
+ADDI    r1, #16                 ; Bottom right
+ADDI    r3, #64
+BRSR    @demo_copy_quarter
+:demo_prepare_step
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LETTER
+LOAD    r1, (a)
+ADDI    r1, #1
+STOR    (a), r1
+BRAN    @demo_prepare_next
+:demo_prepare_done
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TITLE_LENGTH
+STOR    (a), r3
+MOVI    al, $SCENE
+LOAD    r1, (a)
+CMPI    r1, #1
+BRAN|!= @demo_prepare_centre
+BRSR    @demo_pack_strips
+:demo_prepare_centre
+; Centred: the title is 2 cells a letter in a screen 32 wide
+MOVI    r1, #16
+SUBR    r1, r3
+MOVI    al, $TITLE_COLUMN
+STOR    (a), r1
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; Repacks the strips at 2 bits a pixel, in place: a letter becomes two columns of 32 words, one a
+; row. The font uses only the values 0 to 2. Keeps r3, the title's length.
+:demo_pack_strips
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r3
+MOVR    r7, r3
+SHFT[N] r7, LSL #1              ; Columns
+MOVI    r6, $STRIPS             ; Where the column is read
+:demo_pack_column
+MOVI    r5, #0                  ; Row
+:demo_pack_row
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r6
+ADDR    al, r5
+ADDR    al, r5
+LOAD    r1, (a)
+BRSR    @demo_pack_word
+MOVR    r4, r2
+SHFT[N] r4, LSL #8
+ADDI    al, #1
+LOAD    r1, (a)
+BRSR    @demo_pack_word
+ORRR    r4, r2
+; Written to the same letter, the second column after the first's 32 words
+MOVR    r1, r6
+ANDI    r1, #0xFF80             ; The letter
+MOVR    r2, r6
+ANDI    r2, #0x0040
+SHFT[N] r2, LSR #1
+ADDR    r1, r2
+ADDR    r1, r5
+MOVR    al, r1
+STOR    (a), r4
+ADDI    r5, #1
+CMPI    r5, #32
+BRAN|CS @demo_pack_row
+ADDI    r6, #64
+SUBI    r7, #1
+BRAN|!= @demo_pack_column
+LOAD r3, (s)+
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+; r2 = the low two bits of each of r1's four pixels, in 8 bits. Uses r3.
+:demo_pack_word
+MOVR    r2, r1
+ANDI    r2, #0x0003
+MOVR    r3, r1
+SHFT[N] r3, LSR #2
+ANDI    r3, #0x000C
+ORRR    r2, r3
+MOVR    r3, r1
+SHFT[N] r3, LSR #4
+ANDI    r3, #0x0030
+ORRR    r2, r3
+MOVR    r3, r1
+SHFT[N] r3, LSR #6
+ANDI    r3, #0x00C0
+ORRR    r2, r3
+RETS
+
+; Copies 16 words of the cartridge (r2:r1) to working memory (r3). Keeps r1 to r3; uses r5, r6, a.
+:demo_copy_quarter
+MOVI    r5, #0
+:demo_copy_word
+MOVR    r6, r1
+ADDR    r6, r5
+MOVR    ah, r2
+MOVR    al, r6
+LOAD    r4, (a)
+MOVR    r6, r3
+ADDR    r6, r5
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r6
+STOR    (a), r4
+ADDI    r5, #1
+CMPI    r5, #16
+BRAN|CS @demo_copy_word
+RETS
+
+; In vertical blanking: rolls the letters' colours, lays out a new title, and draws the letters
+:demo_text_vblank
+STOR -(s), lh
+STOR -(s), ll
+; The four body colours are four neighbours of an eight-colour ring, which moves every 4 frames
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+SHFT[N] r1, LSR #2
+MOVI    r2, #0x60C1
+:demo_text_colour
+MOVR    r3, r1
+ANDI    r3, #7
+MOVI    ah, @demo_rainbow.u
+MOVI    al, @demo_rainbow.l
+SHFT[N] r3, LSL #1              ; One colour to a line, in the second word
+ADDI    r3, #1
+LOAD    r4, (r3, a)
+MOVI    ah, $VIDEO_SEGMENT
+MOVR    al, r2
+STOR    (a), r4
+ADDI    r1, #1
+ADDI    r2, #16
+CMPI    r2, #0x6101
+BRAN|CS @demo_text_colour
+
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $SCENE
+LOAD    r1, (a)
+MOVI    al, $TITLE_SHOWN
+LOAD    r2, (a)
+CMPR    r1, r2
+BRAN|== @demo_text_letters
+; A new title takes two frames, because one blank is not long enough: the other cells of the map
+; first, then the letters
+MOVR    r3, r1
+ORRI    r3, #0x0100
+CMPR    r3, r2
+BRAN|== @demo_text_second
+STOR    (a), r3
+BRSR    @sunrise_sun_cells
+BRSR    @night_cells
+MOVI    r1, #0
+MOVI    r3, $TITLE_ROW
+MOVI    r4, $VIDEO_SEGMENT
+MOVI    r5, #96                 ; Three rows
+BRSR    @lib_fill
+BRAN    @demo_text_letters
+:demo_text_second
+STOR    (a), r1
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $TITLE_LENGTH
+LOAD    r7, (a)
+MOVI    al, $TITLE_COLUMN
+LOAD    r3, (a)
+ADDI    r3, $TITLE_ROW
+MOVI    r1, #1                  ; The first letter's first tile
+MOVI    al, $SCENE
+LOAD    r2, (a)
+CMPI    r2, #1
+MOVI|== r1, #2                  ; The swarm's 8-word tiles start one on
+ORRI    r1, $TEXT_ENTRY
+MOVI    r6, #0                  ; Its palette
+MOVI    ah, $VIDEO_SEGMENT
+:demo_layout
+CMPI    r7, #0
+BRAN|== @demo_text_letters
+MOVR    r2, r1
+ADDR    r2, r6
+MOVR    al, r3
+STOR    (a), r2
+ADDI    al, #32
+ADDI    r2, #1
+STOR    (a), r2
+ADDI    al, #32
+ADDI    r2, #1
+STOR    (a), r2
+SUBI    al, #63                 ; Back to the top, one column right
+ADDI    r2, #1
+STOR    (a), r2
+ADDI    al, #32
+ADDI    r2, #1
+STOR    (a), r2
+ADDI    al, #32
+ADDI    r2, #1
+STOR    (a), r2
+ADDI    r1, #6
+ADDI    r3, #2
+ADDI    r6, $MAP_PALETTE_STEP
+ANDI    r6, #0x0C00
+SUBI    r7, #1
+BRAN    @demo_layout
+
+; Each column of a letter is 48 words of tiles, copied from its 64-word strip. Where the copy starts
+; decides how far down the letter appears, so nothing has to be shifted.
+:demo_text_letters
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LETTER
+MOVI    r1, #0
+STOR    (a), r1
+:demo_letter
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LIB_FRAMES
+LOAD    r1, (a)
+SHFT[N] r1, LSL #2              ; Once round in 64 frames
+MOVI    al, $LETTER
+LOAD    r2, (a)
+SHFT[N] r2, LSL #5              ; Each letter an eighth of a turn behind the last
+ADDR    r1, r2
+BRSR    @lib_sine
+ADDI    r1, #128
+SHFT[N] r1, LSR #5              ; 0 to 7 pixels down
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $LETTER
+LOAD    r2, (a)
+MOVI    al, $TITLE_LENGTH
+LOAD    r3, (a)
+CMPR    r2, r3
+BRAN|== @demo_letters_done
+MOVI    al, $SCENE
+LOAD    r3, (a)
+CMPI    r3, #1
+BRAN|== @demo_letter_2bit
+MOVR    r3, r2
+SHFT[N] r3, LSL #7
+ADDI    r3, $STRIPS
+ADDI    r3, #16
+SHFT[N] r1, LSL #1
+SUBR    r3, r1                  ; Start 2 words a pixel before the letter
+MOVR    r4, r2
+SHFT[N] r4, LSL #1
+ADDR    r4, r2
+SHFT[N] r4, LSL #5              ; 96 words of tiles a letter
+ADDI    r4, $TITLE_TILES_A
+ADDI    r2, #1
+MOVI    al, $LETTER
+STOR    (a), r2
+STOR -(s), r3
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r3
+MOVI    lh, $VIDEO_SEGMENT
+MOVR    ll, r4
+DMAT    a, l, #48               ; The left column
+LOAD r1, (s)+
+ADDI    r1, #64
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r1
+DMAT    a, l, #48               ; The right one
+BRAN    @demo_letter
+:demo_letter_2bit
+MOVR    r3, r2
+SHFT[N] r3, LSL #7
+ADDI    r3, $STRIPS
+ADDI    r3, #8
+SUBR    r3, r1                  ; 1 word a pixel
+MOVR    r4, r2
+SHFT[N] r4, LSL #1
+ADDR    r4, r2
+SHFT[N] r4, LSL #4              ; 48 words of tiles a letter
+ADDI    r4, $TITLE_TILES_2BIT
+ADDI    r2, #1
+MOVI    al, $LETTER
+STOR    (a), r2
+STOR -(s), r3
+MOVR    al, r3
+MOVI    lh, $VIDEO_SEGMENT
+MOVR    ll, r4
+DMAT    a, l, #24               ; The left column
+LOAD r1, (s)+
+ADDI    r1, #32
+MOVI    ah, $WRAM_SEGMENT
+MOVR    al, r1
+DMAT    a, l, #24               ; The right one
+BRAN    @demo_letter
+:demo_letters_done
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+;;;;;;; Data, two words to a line
+
+:demo_gradient
+.DQ #0x044A048C
+.DQ #0x08CF08F1
+.DQ #0x09520DB3
+.DQ #0x0DF30E32
+.DQ #0x124E164B
+.DQ #0x1E682A87
+.DQ #0x3AA746C6
+.DQ #0x4E864E26
+.DQ #0x51C655E9
+.DQ #0x5A4E5EB3
+.DQ #0x67176F5A
+.DQ #0x77BC7FFF
+; Dark face, light face
+:demo_tower_colours
+.DQ #0x50847D48
+.DQ #0x51807EC4
+.DQ #0x4A407FE8
+.DQ #0x12062B8C
+.DQ #0x02121BBF
+.DQ #0x11162A3F
+.DQ #0x3896615F
+.DQ #0x588E7D98
+; Four sprite palettes, darkest first
+:demo_sphere_palettes
+.DQ #0x00001440
+.DQ #0x24A13122
+.DQ #0x318A0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00001C80
+.DQ #0x350149C4
+.DQ #0x4E6E0000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x000028A0
+.DQ #0x49426245
+.DQ #0x67330000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x000030C0
+.DQ #0x59A27AE6
+.DQ #0x7FF80000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+.DQ #0x00000000
+; n squared, for n = 0 to 31
+:demo_squares
+.DQ #0x00000001
+.DQ #0x00040009
+.DQ #0x00100019
+.DQ #0x00240031
+.DQ #0x00400051
+.DQ #0x00640079
+.DQ #0x009000A9
+.DQ #0x00C400E1
+.DQ #0x01000121
+.DQ #0x01440169
+.DQ #0x019001B9
+.DQ #0x01E40211
+.DQ #0x02400271
+.DQ #0x02A402D9
+.DQ #0x03100349
+.DQ #0x038403C1
+; The titles: capitals and spaces, two characters to a line, ending in 0
+; "TOWERS"
+:demo_title_towers
+.DQ #0x0054004F
+.DQ #0x00570045
+.DQ #0x00520053
+.DQ #0x00000000
+; "SWARM"
+:demo_title_swarm
+.DQ #0x00530057
+.DQ #0x00410052
+.DQ #0x004D0000
+:demo_title_shadows
+.DQ #0x00530048
+.DQ #0x00410044
+.DQ #0x004F0057
+.DQ #0x00530000
+:demo_title_sunrise
+.DQ #0x00530055
+.DQ #0x004E0052
+.DQ #0x00490053
+.DQ #0x00450000
+:demo_title_ray
+.DQ #0x00520041
+.DQ #0x00590054
+.DQ #0x00520041
+.DQ #0x00430045
+.DQ #0x00520000
+:demo_title_ocean
+.DQ #0x004F0043
+.DQ #0x00450041
+.DQ #0x004E0000
+:demo_title_night
+.DQ #0x004E0049
+.DQ #0x00470048
+.DQ #0x00540000
+; The colours that roll along the letters
+:demo_rainbow
+.DQ #0x00007D08
+.DQ #0x00007E44
+.DQ #0x00007FA6
+.DQ #0x00002BA8
+.DQ #0x00001B9C
+.DQ #0x0000221F
+.DQ #0x0000515F
+.DQ #0x00007D58
+; The swarm scene's shades
+:demo_dusk
+.DQ #0x0C28142A
+.DQ #0x184C204D
+.DQ #0x284F3070
+.DQ #0x38904091
+.DQ #0x48B054D0
+.DQ #0x5CEF652D
+.DQ #0x6D4C758A
+.DQ #0x79CA7A09
+.DQ #0x7E497E8A
+.DQ #0x7ECB7F0D
+.DQ #0x7F4F7F92
+.DQ #0x7FB57FF8
+; The swarm's clouds: 2-bit isometric tiles, solid with puffs, and a dithered edge
+:demo_cloud2
+.DQ #0x55559955
+.DQ #0x99559955
+.DQ #0x55555559
+.DQ #0x55595559
+.DQ #0x55559955
+.DQ #0x99559955
+.DQ #0x55555559
+.DQ #0x55595559
+.DQ #0x55559955
+.DQ #0x99559955
+.DQ #0x55555559
+.DQ #0x55595559
+.DQ #0x55559955
+.DQ #0x99559955
+.DQ #0x55555559
+.DQ #0x55595559
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
+.DQ #0x88888888
