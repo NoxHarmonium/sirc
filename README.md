@@ -181,3 +181,9 @@ The many stages to building this thing:
 
 - [ ] Implement Verilog based on ULX3S FPGA board
 - [ ] Run the basic game on real hardware!
+
+# Acknowledgements
+
+The title letters of [the demo scene](./examples/demo-scene) are made from THE JACATRA, a font by Ryal Docallisme
+(docallisme@gmail.com). It is donationware, free for personal use; commercial use needs the author's permission, so
+those letters are not covered by this repository's licence.
