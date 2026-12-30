@@ -190,3 +190,14 @@ fn what_is_added_is_there_next_time() {
     assert_eq!(service.records.members[&ME].handle, "Sam");
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn a_file_with_no_last_newline_can_still_be_added_to() {
+    let path = std::env::temp_dir().join(format!("sircnet-hand-{}.txt", std::process::id()));
+    fs::write(&path, "member 9 000000 Alice").unwrap();
+    let mut service = open(Some(path.clone()));
+    ask(&mut service, HELLO, &hello(9));
+    assert_eq!(status(&mut service, PROFILE, &profile("Bob")), (0, 0));
+    assert_eq!(open(Some(path.clone())).records.members[&9].handle, "Bob");
+    fs::remove_file(path).unwrap();
+}
