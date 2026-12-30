@@ -307,8 +307,10 @@ fn a_dropped_call_can_be_redialled_without_posting_twice() {
     console.dial();
     console.log_in();
     console.send(NEWTOPIC, &new_topic());
-    console.packet();
+    let reply = console.packet();
     console.expect(NO_CARRIER);
+    // An acknowledgement that was already on its way must not spoil the redial.
+    console.control(ACK, reply.seq);
 
     console.dial();
     console.log_in();
