@@ -364,19 +364,41 @@ impl Sircnet {
         Ok((POSTS, body))
     }
 
-    /// The topic and place in it of a post already made, so that sending it again adds nothing.
-    fn already(&self, caller: u32, number: u32, lines: &[String]) -> Option<(&Topic, usize)> {
-        let same =
-            |post: &Post| post.member == caller && post.number == number && post.lines == lines;
-        self.records
-            .topics
-            .iter()
-            .find_map(|topic| Some((topic, topic.posts.iter().position(same)?)))
+    /// The topic and place in it of a submission already posted, so that sending it again adds
+    /// nothing. Everything in it has to match: a save that was lost sets the cartridge's count back.
+    fn already(
+        &self,
+        caller: u32,
+        submission: u32,
+        target: u16,
+        title: Option<&str>,
+        lines: &[String],
+    ) -> Option<(&Topic, usize)> {
+        let same = |post: &Post| {
+            post.member == caller && post.submission == submission && post.lines == lines
+        };
+        self.records.topics.iter().find_map(|topic| {
+            // A new topic is its first post. A reply is any post but the one that opened a topic.
+            let opening = usize::from(topic.id >= FIRST_ADDED_TOPIC);
+            let posts = || topic.posts.iter().enumerate();
+            let found = title.map_or_else(
+                || {
+                    posts()
+                        .skip(opening)
+                        .find(|(_, post)| topic.id == target && same(post))
+                },
+                |title| {
+                    let named = opening == 1 && topic.board == target && topic.title == title;
+                    posts().next().filter(|(_, post)| named && same(post))
+                },
+            );
+            Some((topic, found?.0))
+        })
     }
 
     fn post(&mut self, caller: u32, kind: u8, request: &mut Reader) -> Answer {
         let mut read = || {
-            let number = request.u32()?;
+            let submission = request.u32()?;
             let target = request.u16()?;
             let title = if kind == NEWTOPIC {
                 Some(request.string()?)
@@ -385,19 +407,21 @@ impl Sircnet {
             };
             let lines = request.lines()?;
             request.end()?;
-            Some((number, target, title, lines))
+            Some((submission, target, title, lines))
         };
-        let (number, target, title, lines) = read().ok_or(Status::BadRequest)?;
+        let (submission, target, title, lines) = read().ok_or(Status::BadRequest)?;
         if !self.records.members.contains_key(&caller) {
             return Err(Status::NotRegistered);
         }
         let fits = (1..=MOST_POST_LINES).contains(&lines.len())
             && lines.iter().all(|line| is_text(line, LINE_WIDTH));
-        // Number 0 marks what came with the archive.
-        if !fits || number == 0 || title.as_ref().is_some_and(|t| !is_name(t, TITLE_LENGTH)) {
+        // Submission 0 marks what came with the archive.
+        if !fits || submission == 0 || title.as_ref().is_some_and(|t| !is_name(t, TITLE_LENGTH)) {
             return Err(Status::BadField);
         }
-        if let Some((topic, index)) = self.already(caller, number, &lines) {
+        if let Some((topic, index)) =
+            self.already(caller, submission, target, title.as_deref(), &lines)
+        {
             let answer = if kind == NEWTOPIC {
                 topic.id
             } else {
@@ -431,7 +455,7 @@ impl Sircnet {
         };
         let _ = writeln!(
             addition,
-            "post {topic} {:02}-{:02} {caller} {number}",
+            "post {topic} {:02}-{:02} {caller} {submission}",
             now.month, now.day
         );
         for line in &lines {

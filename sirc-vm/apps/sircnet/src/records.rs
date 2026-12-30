@@ -13,6 +13,8 @@ pub const LINE_WIDTH: usize = 30;
 pub const HANDLE_LENGTH: usize = 8;
 pub const TITLE_LENGTH: usize = 24;
 pub const FACE_PARTS: usize = 6;
+/// The largest download, which one copy of the cartridge's save memory has room for.
+pub const DOWNLOAD_BYTES: usize = 16 * 1024;
 
 pub type Face = [u8; FACE_PARTS];
 
@@ -25,8 +27,8 @@ pub struct Member {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Post {
     pub member: u32,
-    /// The cartridge's count of what it has posted, which stops a post being added twice.
-    pub number: u32,
+    /// The cartridge's submission ID, which stops a post being added twice.
+    pub submission: u32,
     pub month: u8,
     pub day: u8,
     pub lines: Vec<String>,
@@ -131,6 +133,14 @@ impl Records {
                 Open::Article => &mut self.articles.last_mut()?.lines,
             };
             is_text(text, LINE_WIDTH).then(|| lines.push(text.to_string()))?;
+            // A download is its lines with a newline between each.
+            let bytes: usize = lines.iter().map(|line| line.len() + 1).sum();
+            if matches!(open, Open::Article)
+                && self.articles.last()?.shelf == Shelf::Downloads
+                && bytes > DOWNLOAD_BYTES + 1
+            {
+                return None;
+            }
             return Some(open);
         }
         let (word, rest) = line.split_once(' ')?;
@@ -163,13 +173,13 @@ impl Records {
                 let id: u16 = fields.next()?.parse().ok()?;
                 let (month, day) = date(fields.next()?)?;
                 let member = fields.next()?.parse().ok()?;
-                let number = fields.next()?.parse().ok()?;
+                let submission = fields.next()?.parse().ok()?;
                 self.members.contains_key(&member).then_some(())?;
                 let topic = self.topics.iter().position(|topic| topic.id == id)?;
                 self.posts_read += 1;
                 self.topics[topic].posts.push(Post {
                     member,
-                    number,
+                    submission,
                     month,
                     day,
                     lines: Vec::new(),
@@ -221,6 +231,15 @@ mod tests {
         for shelf in [Shelf::News, Shelf::Pages, Shelf::Downloads] {
             assert!(records.articles.iter().any(|a| a.shelf == shelf));
         }
+    }
+
+    #[test]
+    fn a_download_has_a_largest_size() {
+        let line = format!("|{}\n", "x".repeat(LINE_WIDTH));
+        // 528 lines of 30 and their newlines come to 16,367 bytes.
+        let most = format!("download 1 Big\n{}", line.repeat(528));
+        assert!(Records::default().load(&most).is_ok());
+        assert!(Records::default().load(&(most + &line)).is_err());
     }
 
     #[test]
