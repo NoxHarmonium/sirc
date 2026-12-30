@@ -13,7 +13,7 @@
 ; The messages, one byte of kind and then its operands:
 ;   'H'              is anyone there? Sent twice a second until the roles are agreed
 ;   'N' round hi lo  my number in the draw for leader: the higher one leads. A tie starts a new
-;                    round, and numbers from an earlier round are ignored
+;                    round. Only numbers from this round or the next are taken
 ;   'A'              follower: give me a band
 ;   'W' band         leader: draw this one
 ;   'D' row 64bytes  a finished dot row, two dots a byte, the left one in the high nibble
@@ -330,6 +330,11 @@ BRSR    @wait_finished
 BRAN    @.said
 :.follower
 BRSR    @wait_finished
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ALONE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.said                  ; No 'F' came, so there is nothing to answer
 MOVI    r1, #0x4B               ; 'K'
 BRSR    @send
 :.said
@@ -919,9 +924,12 @@ LOAD    r2, (a)                 ; Their round
 MOVI    al, $ROUND
 LOAD    r1, (a)
 CMPR    r2, r1
-BRAN|LO @character_done         ; Said again from a round that was tied
 BRAN|== @.this_round
-STOR    (a), r2                 ; They are ahead: join them, with a new number
+ADDI    r1, #1
+ANDI    r1, #0x00FF
+CMPR    r2, r1
+BRAN|!= @character_done         ; Said again from a round that was tied
+STOR    (a), r2                 ; They are one ahead: join them, with a new number
 BRSR    @draw_number
 BRAN    @.compare
 :.this_round
@@ -958,6 +966,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $ROUND
 LOAD    r1, (a)
 ADDI    r1, #1
+ANDI    r1, #0x00FF             ; One byte of it is sent
 STOR    (a), r1
 BRSR    @draw_number
 BRSR    @send_number

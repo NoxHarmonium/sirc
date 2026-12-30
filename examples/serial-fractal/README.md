@@ -29,7 +29,7 @@ computer only). `make play` opens both windows at once. **Start** (Enter) quits,
 | --- | --- |
 | `make play-listen`, `make play-connect` | One console each, in a window |
 | `make play` | Both, from one terminal |
-| `make check` | Both with no window; fails unless each ends with the whole, expected picture and both drew some of it and heard the other's last word |
+| `make check` | Both with no window; fails unless each ends with the whole, expected picture and both drew some of it and heard the other's last word. First, one console and a stand-in try a tied draw |
 
 The programs start through the released system ROM in `roms/`, or `SYSTEM_ROM=path`. The ROM plays its jingle at
 start-up, so the simulator needs `--enable-audio`.
