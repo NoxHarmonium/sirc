@@ -9,7 +9,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $OCEAN_TILES16             #0xAC00
 .EQU $OCEAN_TILES8              #0x9A10

@@ -9,7 +9,10 @@ output, and the program must get back to the menu by each of the two ways in REA
 A fault listed in ROM_BUGS is one that the released ROM cannot report. It is checked to still fail, so
 that a fixed ROM does not pass unnoticed.
 
-Usage: check.py --rom ROM [--update] -- SIMULATOR COMMAND...
+With --quick, only the first fault and the ones in ROM_BUGS are caused: each boot of the console sits
+through the start-up jingle, which makes the whole menu slow.
+
+Usage: check.py --rom ROM [--quick | --update] -- SIMULATOR COMMAND...
 """
 
 import argparse
@@ -158,7 +161,9 @@ def check_debug(simulator, rom, fault, line, answer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", required=True)
-    parser.add_argument("--update", action="store_true", help="rewrite the expected screens")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--quick", action="store_true", help="one fault each way, and the ROM bugs")
+    which.add_argument("--update", action="store_true", help="rewrite the expected screens")
     parser.add_argument("simulator", nargs="+")
     args = parser.parse_args()
 
@@ -167,6 +172,8 @@ def main():
 
     screens = ""
     for fault, skip in SKIP.items():
+        if args.quick and fault != 1 and fault not in ROM_BUGS:
+            continue
         if fault in ROM_BUGS:
             check_rom_bug(args.simulator, args.rom, fault)
             print(f"crash-menu: fault {fault}: KNOWN ROM BUG, double faults (see README.md)")
@@ -181,7 +188,10 @@ def main():
             file.write(screens)
         return
     with open(EXPECTED) as file:
-        if file.read() != screens:
+        expected = file.read().splitlines(keepends=True)
+        if args.quick:
+            expected = [line for line in expected if line.endswith(" fault 1\n")]
+        if "".join(expected) != screens:
             sys.exit(
                 f"crash-menu: the error screens differ from {EXPECTED}. Look at the pictures in {OUT}; "
                 "if they are right, run check.py again with --update"
