@@ -19,7 +19,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            number: "555-0142".to_string(),
+            number: "555-7472".to_string(),
             dial_delay_ms: 4000,
             refusal: None,
         }
@@ -308,7 +308,7 @@ mod tests {
     fn connected() -> Modem {
         let mut modem = modem();
         type_in(&mut modem, "ATE0\r", 0);
-        type_in(&mut modem, "ATDT555-0142\r", 0);
+        type_in(&mut modem, "ATDT555-7472\r", 0);
         assert_eq!(modem.tick(99), Event::Nothing);
         assert_eq!(modem.tick(100), Event::Connected);
         assert_eq!(modem.take_output(), b"\r\nCONNECT 2400\r\n");
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn a_line_feed_does_not_stop_dialling_and_pulse_dialling_needs_no_call() {
         let mut modem = modem();
-        type_in(&mut modem, "ATE0\rATDT555-0142\r\n", 0);
+        type_in(&mut modem, "ATE0\rATDT555-7472\r\n", 0);
         assert_eq!(modem.tick(100), Event::Connected);
         modem.take_output();
         type_in(&mut modem, "+++", 1200);
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn a_key_while_dialling_stops_the_call() {
         let mut modem = modem();
-        type_in(&mut modem, "ATE0\rATDT5550142\r", 0);
+        type_in(&mut modem, "ATE0\rATDT5557472\r", 0);
         assert_eq!(type_in(&mut modem, "x", 1), "\r\nNO CARRIER\r\n");
         assert_eq!(modem.tick(100), Event::Nothing);
     }

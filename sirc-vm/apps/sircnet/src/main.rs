@@ -23,7 +23,7 @@ struct Args {
     #[arg(long, default_value = "sircnet-data.txt")]
     data: PathBuf,
     /// The number that answers
-    #[arg(long, default_value = "555-0142")]
+    #[arg(long, default_value = "555-7472")]
     number: String,
     /// Time spent dialling before the answer
     #[arg(long, default_value_t = 4000)]

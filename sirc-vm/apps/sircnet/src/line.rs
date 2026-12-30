@@ -108,7 +108,7 @@ mod tests {
             ..Settings::default()
         };
         let mut line = Line::new(settings, Faults::default());
-        line.run(b"ATE0\rATDT5550142\r", 0, &mut Silent);
+        line.run(b"ATE0\rATDT5557472\r", 0, &mut Silent);
         // A byte after the number has been answered does not stop the call.
         let said = line.run(b"x", 101, &mut Silent);
         assert_eq!(said, b"\r\nCONNECT 2400\r\n");
