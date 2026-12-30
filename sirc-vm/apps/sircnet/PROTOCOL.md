@@ -76,6 +76,12 @@ ACK and NAK are never acknowledged. Stop and wait: send one data packet, then wa
 or when none is awaited, is ignored. A NAK while one is awaited has the packet sent again whatever its seq, which may be
 the byte that was damaged.
 
+An ACK or NAK with a payload, or with the more bit, is ignored.
+
+A receiver also sends `NAK` for a new data packet that cannot be part of a message, and keeps what it has: an empty
+fragment with the more bit, a fragment of another type than the message so far, or one that takes the message past the
+longest it allows (the service allows 4,096 bytes).
+
 **Sequence numbers.** Each side starts at 0 on each call and adds 1 (mod 256) for each new data packet; a packet sent
 again keeps its number. A receiver takes a data packet in this order:
 
