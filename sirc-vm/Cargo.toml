@@ -25,7 +25,7 @@ members = [
 
 [workspace.package]
 # Set by release-please (release-please-config.json). `libsirc` is a C library and keeps its own.
-version = "0.1.0"
+version = "0.2.0"
 # The oldest Rust that builds every crate, so an older one stops with a message that says so. Each
 # crate takes it with `rust-version.workspace = true`.
 rust-version = "1.101"
