@@ -1,6 +1,6 @@
 [package]
 name = "frontend_web"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 rust-version.workspace = true
 description = "The simulator in a browser: the console behind a few functions a web page calls"
