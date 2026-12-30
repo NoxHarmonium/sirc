@@ -98,13 +98,28 @@ async function chosenImages() {
   return { rom, cartridge };
 }
 
-async function startAudio(sampleRate) {
+// Sound, or why there will be none. Call it straight from the click: a phone starts audio only for one.
+function openSpeaker(sampleRate) {
   const audio = new AudioContext({ sampleRate });
-  await audio.audioWorklet.addModule("audio-worklet.js");
-  const node = new AudioWorkletNode(audio, "sircle", { outputChannelCount: [2] });
-  node.connect(audio.destination);
-  await audio.resume();
-  return { port: node.port, close: () => audio.close() };
+  const resumed = audio.resume();
+  // Browsers offer the worklet only to secure pages: https, or this computer.
+  if (!audio.audioWorklet) {
+    audio.close();
+    return { post: () => {}, close: () => {}, ready: Promise.resolve(),
+      note: window.isSecureContext ? "No sound in this browser." : "No sound: open this page with https." };
+  }
+  let node = null;
+  return {
+    post: (sound) => node.port.postMessage(sound, [sound.buffer]),
+    close: () => audio.close(),
+    ready: (async () => {
+      await audio.audioWorklet.addModule("audio-worklet.js");
+      node = new AudioWorkletNode(audio, "sircle", { outputChannelCount: [2] });
+      node.connect(audio.destination);
+      await resumed;
+    })(),
+    note: "",
+  };
 }
 
 async function run(wasm, images, current) {
@@ -117,7 +132,7 @@ async function run(wasm, images, current) {
   }
   if (!wasm.sirc_start()) throw new Error(text());
 
-  current.speaker = await startAudio(wasm.sirc_sample_rate());
+  await current.speaker.ready;
   let due = performance.now();
   let shown = 0, spent = 0, since = due;
 
@@ -137,7 +152,7 @@ async function run(wasm, images, current) {
         due += period;
         ran = true;
         const sound = new Int16Array(wasm.memory.buffer, wasm.sirc_sound(), wasm.sirc_sound_length()).slice();
-        current.speaker.port.postMessage(sound, [sound.buffer]);
+        current.speaker.post(sound);
         if (!running) {
           halt(current, "The program stopped the console. Power off to start again.");
           return;
@@ -155,7 +170,7 @@ async function run(wasm, images, current) {
     }
     if (now - since >= 1000) {
       status.textContent = `${(shown * 1000 / (now - since)).toFixed(1)} frames a second, `
-        + `${(spent / shown).toFixed(1)} ms of work each`;
+        + `${(spent / shown).toFixed(1)} ms of work each. ${current.speaker.note}`;
       shown = 0; spent = 0; since = now;
     }
     requestAnimationFrame(tick);
@@ -191,8 +206,8 @@ function powerOff() {
 }
 
 // A new instance of the module each time, so nothing is left over from the last run.
-async function powerOn(module) {
-  const current = {};
+async function powerOn(module, sampleRate) {
+  const current = { speaker: openSpeaker(sampleRate) };
   session = current;
   powerButton.textContent = "Power off";
   powerButton.disabled = true;
@@ -213,6 +228,8 @@ async function powerOn(module) {
 
 async function main() {
   const module = await WebAssembly.compile(await fetchBytes("sircle.wasm"));
+  // Audio has to be opened at the click, before the console that will fill it is switched on.
+  const sampleRate = (await WebAssembly.instantiate(module, {})).exports.sirc_sample_rate();
 
   // `make serve CARTRIDGE=path` puts one more beside the page.
   // It is optional, so no answer at all counts as not there.
@@ -231,7 +248,7 @@ async function main() {
   powerButton.addEventListener("click", () => {
     powerButton.blur();
     if (session) powerOff();
-    else powerOn(module);
+    else powerOn(module, sampleRate);
   });
   fullscreenButton.hidden = !document.fullscreenEnabled;
   fullscreenButton.addEventListener("click", () => {
