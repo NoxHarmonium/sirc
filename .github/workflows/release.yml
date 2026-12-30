@@ -1,0 +1,81 @@
+name: Release
+
+# release-please keeps a pull request open with the next version of sirc-vm and its changelog. Merging
+# it tags a GitHub release, and the web page is built from that release and put on GitHub Pages.
+# Run by hand on main to deploy the page again, from main as it is, without any release automation.
+# Run by hand on another branch it does nothing.
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-please:
+    name: release-please
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      released: ${{ steps.release.outputs['sirc-vm--release_created'] }}
+      sha: ${{ steps.release.outputs['sirc-vm--sha'] }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          # A pull request opened with the workflow's own token starts no checks. With a token in
+          # this secret it does; without one, close and reopen the release pull request.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+
+  build-page:
+    name: Build the web page
+    needs: release-please
+    # `!cancelled()` lets this run when release-please was skipped, as it is for a run by hand.
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && needs.release-please.outputs.released == 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The commit that was released, which need not be the one that started this run.
+          ref: ${{ needs.release-please.outputs.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: sirc-vm
+      - run: make -C sirc-vm/frontends/frontend-web build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: sirc-vm/frontends/frontend-web/dist
+
+  deploy-page:
+    name: Deploy the web page
+    needs: build-page
+    # Without this a skipped release-please would skip this too.
+    if: "!cancelled() && needs.build-page.result == 'success'"
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

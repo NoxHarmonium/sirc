@@ -130,6 +130,8 @@ work will touch anyway, so they are cleared opportunistically instead of in a de
 - **PR description:** what changed, why, how it was tested, the issue it closes or advances, and any manual
   chapter it implements. Say plainly what was not done.
 - **Do not change behaviour and refactor in one PR** unless the refactor is needed for it.
+- **Releases:** release-please versions `sirc-vm` from the commit messages and keeps a release pull request open.
+  Merging it publishes a GitHub release and deploys the web page. Do not edit the version or `CHANGELOG.md` by hand.
 - **Signed commits** are required on `main`. Never push directly to `main`. Squash or merge as the maintainer
   prefers; the history shows merge commits per PR.
 - Pull-request branches for agents are named `claude/<topic>` or `codex/<topic>`.
