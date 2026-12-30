@@ -71,7 +71,7 @@ A **message** is the payloads of one or more data packets of the same type joine
 last has the more bit set.
 
 **Acknowledgement.** `ACK` (type `0x70`) and `NAK` (type `0x71`) are packets with len 0, whose seq is the data packet's.
-ACK and NAK are never acknowledged. Stop and wait: send one data packet, then wait for its ACK.
+ACK and NAK are never acknowledged. One that is not being waited for is ignored. Stop and wait: send one data packet, then wait for its ACK.
 
 **Sequence numbers.** Each side starts at 0 on each call and adds 1 (mod 256) for each new data packet; a packet sent
 again keeps its number. A receiver that gets the same seq as the last packet it accepted sends ACK again and drops the

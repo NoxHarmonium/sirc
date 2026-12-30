@@ -2,13 +2,14 @@
 #![deny(warnings)]
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 use log::error;
-use sircnet::line::Service;
-use sircnet::link::{Faults, Message};
+use sircnet::link::Faults;
 use sircnet::modem::Settings;
+use sircnet::service::{local_time, Sircnet};
 
 /// The SIRCNET service emulator: a modem, and the dead service behind it, on a TCP port.
 ///
@@ -18,6 +19,9 @@ struct Args {
     /// Where to listen. By default only this computer can connect.
     #[arg(long, default_value_t = SocketAddr::from((Ipv4Addr::LOCALHOST, 1994)))]
     listen: SocketAddr,
+    /// Where to keep what you add to the service
+    #[arg(long, default_value = "sircnet-data.txt")]
+    data: PathBuf,
     /// The number that answers
     #[arg(long, default_value = "555-0142")]
     number: String,
@@ -39,23 +43,6 @@ struct Args {
     /// Say more (repeat for yet more)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
-}
-
-/// Stands in until the service itself is written: it answers `BYE` and refuses the rest.
-struct Unstaffed;
-
-impl Service for Unstaffed {
-    fn new_call(&mut self) {}
-
-    fn answer(&mut self, request: &Message) -> (Message, bool) {
-        let bye = request.kind == 0x08;
-        let (kind, body) = if bye {
-            (0x47, Vec::new())
-        } else {
-            (0x42, vec![request.kind, 7, 0, 0])
-        };
-        (Message { kind, body }, bye)
-    }
 }
 
 fn main() -> ExitCode {
@@ -80,10 +67,17 @@ fn main() -> ExitCode {
         corrupt_every: args.corrupt_every,
         drop_after: args.drop_after,
     };
+    let mut service = match Sircnet::open(Some(args.data.clone()), Box::new(local_time)) {
+        Ok(service) => service,
+        Err(failure) => {
+            error!("Cannot read {}: {failure}", args.data.display());
+            return ExitCode::FAILURE;
+        }
+    };
     let served = TcpListener::bind(args.listen).and_then(|listener| {
         // Port 0 takes any free port, so whoever started this is told which.
         println!("Listening on {}", listener.local_addr()?);
-        sircnet::server::serve(&listener, &settings, faults, &mut Unstaffed)
+        sircnet::server::serve(&listener, &settings, faults, &mut service)
     });
     match served {
         Ok(()) => ExitCode::SUCCESS,
