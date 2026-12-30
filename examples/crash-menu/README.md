@@ -66,8 +66,9 @@ that calls them with `SR.A` set is likely to fault too.
 
 ## The check
 
-`make check` runs `check.py`, with no window. It takes about two minutes, and builds the simulator optimised, as CI
-does. For each fault it:
+`make check-all` runs `check.py`, with no window. It takes about two minutes, and builds the simulator optimised, as CI
+does. `make check`, which CI runs, causes only the first fault and row 3, as a boot of the console is slow in CI. For
+each fault it:
 
 - runs the release build, and compares the last picture with the expected error screen (`screens.sha256-expected`
   holds a SHA-256 of each);
