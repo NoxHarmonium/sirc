@@ -3,13 +3,14 @@
 #
 #   member <id> <face> <handle>                 face: six digits, 0 to 7
 #   topic <id> <board> <title>                  boards: 1 General, 2 Games, 3 Help, 4 Buy and swap
-#   post <topic> <mm-dd> <member> <number>      number is 0 in this file
+#   post <topic> <mm-dd> <member> <submission>  submission ID, 0 in this file
 #   news <id> <mm-dd> <title>                   world news
 #   page <id> <mm-dd> <title>                   SIRCNET news and tips
 #   download <id> <title>
 #   |text                                       a line of the record above, at most 30 characters
 #
-# Titles are at most 24 characters. Oldest comes first.
+# Titles are at most 24 characters. Oldest comes first. A topic numbered 1000 or above was started by a
+# caller and must have a post; number your own below that.
 
 member 19930001 120340 OWNER
 member 19930002 301052 MEMBER2
