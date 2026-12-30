@@ -18,9 +18,10 @@ import tempfile
 import time
 from pathlib import Path
 
-# Wall-clock seconds for the whole check. A console that loses the other finishes by itself, but one
-# that never hears from it waits for ever.
-TIMEOUT = 240
+# Wall-clock seconds. A console that loses the other finishes by itself, but one that never hears from
+# it waits for ever. CI's simulator is slow: start-up alone can take more than half a minute there.
+TIMEOUT = 600  # For both consoles to draw the picture
+REPLY_TIMEOUT = 180  # For a console to send what a stand-in partner waits for
 
 # Word addresses in working memory, as in serial-fractal.sasm
 ROLE, ROWS_HAD, ALONE, GOODBYE, BAND_OWNER, PICTURE = 0x0203, 0x020B, 0x020C, 0x020D, 0x0240, 0x4000
@@ -123,8 +124,8 @@ def problems(results, expected):
 
 
 def read_until(link, pattern, repeat=b""):
-    """Reads until the pattern turns up, sending `repeat` meanwhile. Gives up after 30 seconds."""
-    deadline = time.monotonic() + 30
+    """Reads until the pattern turns up, sending `repeat` meanwhile. Gives up after REPLY_TIMEOUT."""
+    deadline = time.monotonic() + REPLY_TIMEOUT
     seen = b""
     link.settimeout(0.2)
     while time.monotonic() < deadline:
