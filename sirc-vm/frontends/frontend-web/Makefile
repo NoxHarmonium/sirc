@@ -1,20 +1,27 @@
-# The simulator as a web page. `make serve` builds it and serves it on this computer only.
-# `make serve ROM=path CARTRIDGE=path` puts those images beside the page, so that it loads them itself.
+# The simulator as a web page. `make serve` builds it and serves it on this computer only. `dist/` is
+# what GitHub Pages serves: the page, the released system ROM and diagnostics from `roms/`, and the
+# demo scene, built from its example.
+# `ROM=path` replaces the system ROM, and `CARTRIDGE=path` adds one more cartridge to the page.
 
 PORT ?= 8000
 DIST := dist
 WASM := ../../target/wasm32-unknown-unknown/release/frontend_web.wasm
+ROMS := ../../../roms
+DEMO := ../../../examples/demo-scene
+ROM ?= $(ROMS)/system-rom.bin
 
 all: build
 
 # SIMD makes it about a fifth faster, and every current browser has it.
 build:
 	RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown -p frontend_web
+	$(MAKE) -C $(DEMO) demo-scene.bin
 	rm -rf $(DIST)
 	mkdir -p $(DIST)
 	cp web/* $(DIST)/
 	cp $(WASM) $(DIST)/sircle.wasm
-	$(if $(ROM),cp "$(ROM)" $(DIST)/rom.bin)
+	cp "$(ROM)" $(DIST)/system-rom.bin
+	cp $(ROMS)/diag.bin $(DEMO)/demo-scene.bin $(DIST)/
 	$(if $(CARTRIDGE),cp "$(CARTRIDGE)" $(DIST)/cartridge.bin)
 
 serve: build

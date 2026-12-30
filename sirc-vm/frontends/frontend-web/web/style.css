@@ -1,0 +1,35 @@
+/* The plain layout, for phones and narrow windows: the picture, then the controls. */
+body { margin: 0; background: #120c0a; color: #e8dcd0; font: 14px system-ui, sans-serif; text-align: center; }
+h1 { margin: 12px 0; letter-spacing: 0.3em; font-size: 20px; }
+#tube { display: flex; align-items: center; justify-content: center; background: #000; aspect-ratio: 4 / 3; width: min(960px, 100%); margin: 0 auto; }
+/* A television stretches the picture to 4:3 whatever its size in dots. */
+canvas { width: 100%; aspect-ratio: 4 / 3; image-rendering: pixelated; visibility: hidden; }
+body.on canvas { visibility: visible; }
+#panel { padding: 0 12px 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; margin: 10px 0 6px; }
+button, select, input { font: inherit; }
+button, select { padding: 4px 14px; background: #2a201c; color: inherit; border: 1px solid #6b5248; border-radius: 4px; }
+button:not(:disabled) { cursor: pointer; }
+button:disabled, select:disabled { opacity: 0.5; }
+#power { border-color: #d9363e; }
+#status { margin: 4px 0; min-height: 1.3em; }
+summary { cursor: pointer; }
+a { color: #ff8a80; }
+kbd { border: 1px solid #6b5248; border-radius: 3px; padding: 0 4px; }
+
+#tube:fullscreen { width: 100%; aspect-ratio: auto; }
+#tube:fullscreen canvas { width: min(100vw, 133.333vh); }
+
+/* With room for it, the console sits under a television, and the picture goes on its screen. The
+   positions are those of the screen in room.jpg, which is 1672 by 941. */
+@media (min-width: 900px) and (min-height: 500px) and (orientation: landscape) {
+  body { display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
+  #stage { position: relative; width: min(100vw, 100vh * 1672 / 941); aspect-ratio: 1672 / 941; background: url("room.jpg") center / cover; }
+  h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #tube:not(:fullscreen) { position: absolute; left: 28.35%; top: 9.8%; width: 43.9%; height: 57.8%; margin: 0; aspect-ratio: auto; border-radius: 4% / 5%; background: transparent; }
+  body.on #tube:not(:fullscreen) { background: #050505; box-shadow: 0 0 40px rgb(120 160 255 / 12%); }
+  #tube:not(:fullscreen) canvas { width: 95.9%; }
+  #panel { position: absolute; left: 50%; bottom: 1.5%; transform: translateX(-50%); width: max-content; max-width: 94%; padding: 4px 16px 6px; background: rgb(18 12 10 / 82%); border-radius: 10px; }
+  .row { margin: 4px 0; flex-wrap: nowrap; }
+  details[open] { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 6px; padding: 8px 16px; background: rgb(18 12 10 / 94%); border-radius: 10px; }
+}
