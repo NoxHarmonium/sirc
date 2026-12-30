@@ -206,28 +206,31 @@ impl Modem {
         while let Some((&command, after)) = rest.split_first() {
             let mut after = after;
             let argument = after.iter().take_while(|b| b.is_ascii_digit()).count();
-            let number: String = after[..argument].iter().map(|&b| char::from(b)).collect();
-            match (command, number.as_str()) {
+            match (command, &after[..argument]) {
                 (b'D', _) => return self.dial(after, now),
-                (b'Z', "" | "0") => {
+                (b'Z', b"" | b"0") => {
                     event = self.hang_up(event);
                     self.echo = true;
                 }
-                (b'H', "" | "0") => event = self.hang_up(event),
-                (b'E', "" | "0") => self.echo = false,
-                (b'E', "1") => self.echo = true,
-                (b'V', "1") => {}
-                (b'S', "0") if after.get(1) == Some(&b'=') => {
+                (b'H', b"" | b"0") => event = self.hang_up(event),
+                (b'E', b"" | b"0") => self.echo = false,
+                (b'E', b"1") => self.echo = true,
+                (b'V', b"1") => {}
+                (b'S', b"0")
+                    if after.get(1) == Some(&b'=')
+                        && after.get(2).is_some_and(u8::is_ascii_digit) =>
+                {
                     let value = after[2..].iter().take_while(|b| b.is_ascii_digit()).count();
                     after = &after[2 + value..];
                     rest = after;
                     continue;
                 }
-                (b'A', "") => {
+                // ATA and ATO end a line, so that a mistyped one changes nothing.
+                (b'A', b"") if after.is_empty() => {
                     self.say("NO CARRIER");
                     return event;
                 }
-                (b'O', "" | "0") => {
+                (b'O', b"" | b"0") if after[argument..].is_empty() => {
                     if self.in_call {
                         self.say("CONNECT 2400");
                         self.enter_data(now);
@@ -350,6 +353,22 @@ mod tests {
         modem.tick(2200);
         modem.take_output();
         assert_eq!(type_in(&mut modem, "ATDP1\r", 2300), "\r\nERROR\r\n");
+    }
+
+    #[test]
+    fn malformed_commands_are_errors_and_change_nothing() {
+        let mut modem = connected();
+        type_in(&mut modem, "+++", 1200);
+        modem.tick(2200);
+        modem.take_output();
+        for bad in ["ATS0=", "ATS0=V1", "ATAX", "ATOX", "ATO0E1", "ATAE0"] {
+            let line = format!("{bad}\r");
+            assert_eq!(type_in(&mut modem, &line, 2300), "\r\nERROR\r\n", "{bad}");
+        }
+        assert_eq!(
+            type_in(&mut modem, "ATE0O0\r", 2400),
+            "\r\nCONNECT 2400\r\n"
+        );
     }
 
     #[test]
