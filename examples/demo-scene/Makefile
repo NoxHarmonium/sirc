@@ -11,7 +11,7 @@
 # SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o city.o swell.o gull.o quake_art.o
+EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o
 
 SYSTEM_ROM ?= ../../roms/system-rom.bin
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
@@ -33,10 +33,11 @@ $(SYSTEM_ROM):
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 # The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
-$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py $(wildcard pcb-*.png)
+$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py segments.py $(wildcard pcb-*.png)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
 	python3 -B pcb.py append $@
 	python3 -B header.py $@
+	python3 -B segments.py $@ || { rm $@; false; }
 
 # The main file is demo.sasm, not the $(NAME).sasm that sircle.mk expects
 demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
@@ -86,6 +87,14 @@ check-region: run
 		|| { echo "demo-scene ($(REGION)): the sequencer interrupt did not take the three sequences in turn"; exit 1; }
 	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene ($(REGION)): faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
+# Re-exports the song of the towers, swarm and shadows scenes after an edit to iso.erence. choir.py makes its
+# one sample.
+iso:
+	python3 -B choir.py
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export iso.export iso.erence
+	python3 -B music.py iso iso.export > iso.sasm
+	rm iso.export choir.wav
+
 # Re-exports the night scene's song: make song SONG=path/to/song.erence
 # It is exported from a copy here, so its sample paths resolve from this folder, and the cymbal it was
 # written with is swapped for ride.py's, which is ours to publish.
@@ -102,7 +111,15 @@ swell:
 	python3 -B music.py swell swell.export > swell.sasm
 	rm swell.export
 
-clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
+# Re-export the ocean's and the earthquake's songs after an edit to water.erence or quake.erence. sounds.py
+# makes their samples.
+water quake-song:
+	python3 -B sounds.py
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export $@.export $(@:-song=).erence
+	python3 -B music.py $(@:-song=) $@.export > $(subst -,_,$@).sasm
+	rm $@.export drip.wav pluck.wav pad.wav flute.wav
 
-.PHONY: all run play check check-region bench clean
+clean:
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o iso.o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o water.o quake_song.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
+
+.PHONY: all run play check check-pal check-region bench clean iso water quake-song
