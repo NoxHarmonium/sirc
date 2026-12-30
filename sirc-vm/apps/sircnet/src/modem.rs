@@ -177,12 +177,21 @@ impl Modem {
                 self.command.pop();
             }
             b' ' => {}
-            _ if self.command.len() < LONGEST_COMMAND => {
-                self.command.push(byte.to_ascii_uppercase());
-            }
-            _ => self.overlong = true,
+            _ => self.collect(byte.to_ascii_uppercase()),
         }
         Event::Nothing
+    }
+
+    /// Keeps a command from its `AT` on. What comes before, such as the tail of a packet sent after
+    /// the call ended, is let go.
+    fn collect(&mut self, byte: u8) {
+        match self.command.len() {
+            0 if byte != b'A' => {}
+            1 if byte == b'A' => {}
+            1 if byte != b'T' => self.command.clear(),
+            LONGEST_COMMAND.. => self.overlong = true,
+            _ => self.command.push(byte),
+        }
     }
 
     fn run(&mut self, line: &[u8], overlong: bool, now: u64) -> Event {
@@ -318,6 +327,29 @@ mod tests {
         assert_eq!(type_in(&mut modem, "ATO\r", 0), "\r\nNO CARRIER\r\n");
         let long = format!("AT{}\r", "E0".repeat(30));
         assert_eq!(type_in(&mut modem, &long, 0), "\r\nERROR\r\n");
+    }
+
+    #[test]
+    fn what_comes_before_at_is_ignored() {
+        let mut modem = modem();
+        type_in(&mut modem, "ATE0\r", 0);
+        // An acknowledgement that left the console just after the call ended.
+        for byte in [0x16, 0x01, 0x70, 0x02, 0x00, b'A', 0x39] {
+            modem.receive(byte, 0);
+        }
+        assert_eq!(type_in(&mut modem, "AAT\r", 0), "\r\nOK\r\n");
+    }
+
+    #[test]
+    fn a_line_feed_does_not_stop_dialling_and_pulse_dialling_needs_no_call() {
+        let mut modem = modem();
+        type_in(&mut modem, "ATE0\rATDT555-0142\r\n", 0);
+        assert_eq!(modem.tick(100), Event::Connected);
+        modem.take_output();
+        type_in(&mut modem, "+++", 1200);
+        modem.tick(2200);
+        modem.take_output();
+        assert_eq!(type_in(&mut modem, "ATDP1\r", 2300), "\r\nERROR\r\n");
     }
 
     #[test]

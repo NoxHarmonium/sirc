@@ -122,6 +122,13 @@ fn a_post_sent_again_is_not_posted_twice() {
         status(&mut service, POST, &reply_to(3, 1000, "bad\nline")),
         (2, 0)
     );
+    // Nor is the same number under another title, or for another topic.
+    let retitled = new_topic(1, "Another", "first");
+    assert_eq!(status(&mut service, NEWTOPIC, &retitled), (0, 1001));
+    assert_eq!(
+        status(&mut service, POST, &reply_to(2, 2, "second")),
+        (0, 2)
+    );
 }
 
 #[test]
