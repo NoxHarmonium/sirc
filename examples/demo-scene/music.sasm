@@ -5,6 +5,9 @@
 ; iso.sasm's song plays through the towers, the swarm and the shadows. It is too big to sit beside the sea and the
 ; rain's noise, which those scenes have no use for, so it is copied over the noise when the towers start, and the
 ; noise is copied back for the sunrise.
+;
+; The ocean's song is as big, and goes over the noise too; it is copied back for the earthquake, whose rumble it is.
+; The earthquake's song has room of its own.
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
@@ -13,6 +16,8 @@
 .EQU $ISO_WINDOW                #0x8800
 .EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
 .EQU $CITY_WINDOW               #0xC800
+.EQU $WATER_WINDOW              #0x8800
+.EQU $QUAKE_WINDOW              #0xEC80
 .EQU $GULL_WINDOW               #0xE000
 .EQU $GULL_WORDS                #3200
 .EQU $GULL_START                #0xC000      ; The same place, as a byte offset
@@ -22,6 +27,8 @@
 .EQU $SWELL_VOLUME              #176         ; Room for the sea and the gulls
 .EQU $CITY_VOLUME               #224
 .EQU $ISO_VOLUME                #224
+.EQU $OCEAN_VOLUME              #224
+.EQU $QUAKE_VOLUME              #224
 .EQU $NEXT_GULL                 #0x4A12      ; Offset of the next entry in gull_calls
 
 ;;;;;;; Set-up, while the screen is blank
@@ -45,6 +52,15 @@ MOVI    r2, @city_image.u
 MOVI    r1, @city_image
 ADDI    r1, #1
 MOVI    r3, $CITY_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+MOVI    ah, @quake_image.u
+MOVI    al, @quake_image
+LOAD    r5, (a)
+MOVI    r2, @quake_image.u
+MOVI    r1, @quake_image
+ADDI    r1, #1
+MOVI    r3, $QUAKE_WINDOW
 MOVI    r4, $AUDIO_SEGMENT
 BRSR    @lib_memcpy
 MOVI    r2, @gull_data.u
@@ -83,6 +99,19 @@ MOVI    ah, @swell_regs.u
 MOVI    al, @swell_regs
 BRAN    @music_start
 :music_not_sunrise
+CMPI    r2, $SCENE_OCEAN
+BRAN|== @music_ocean
+CMPI    r2, $SCENE_QUAKE
+BRAN|!= @music_not_quake
+STOR -(s), lh
+STOR -(s), ll
+BRSR    @ambient_noise              ; The rumble, over the ocean's song
+LOAD ll, (s)+
+LOAD lh, (s)+
+MOVI    ah, @quake_regs.u
+MOVI    al, @quake_regs
+BRAN    @music_start
+:music_not_quake
 MOVI    ah, @city_regs.u
 MOVI    al, @city_regs
 CMPI    r2, $SCENE_NIGHT
@@ -96,6 +125,23 @@ MOVI    r1, $LIB_VOLUME
 STOR    (a), r1
 :music_playing
 RETS
+:music_ocean
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, @water_image.u
+MOVI    al, @water_image
+LOAD    r5, (a)
+MOVI    r2, @water_image.u
+MOVI    r1, @water_image
+ADDI    r1, #1
+MOVI    r3, $WATER_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+LOAD ll, (s)+
+LOAD lh, (s)+
+MOVI    ah, @water_regs.u
+MOVI    al, @water_regs
+BRAN    @music_start
 :music_towers
 STOR -(s), lh
 STOR -(s), ll
@@ -134,6 +180,12 @@ BRAN|== @music_fade
 MOVI    r2, $ISO_VOLUME
 CMPI    r1, $SCENE_SHADOWS          ; The last of its three scenes
 BRAN|== @music_fade
+MOVI    r2, $OCEAN_VOLUME
+CMPI    r1, $SCENE_OCEAN
+BRAN|== @music_fade
+MOVI    r2, $QUAKE_VOLUME
+CMPI    r1, $SCENE_QUAKE
+BRAN|== @music_fade
 MOVI    r2, $CITY_VOLUME
 CMPI    r1, $SCENE_NIGHT
 BRAN|!= @music_frame_done
@@ -143,7 +195,13 @@ LOAD    r1, (a)
 MOVI    al, $LIB_FRAMES
 LOAD    r3, (a)
 SUBR    r1, r3                  ; Frames left
-SHFT[N] r1, LSL #3              ; 8 a frame, up to the song's volume
+MOVI    al, $SCENE
+LOAD    r3, (a)
+CMPI    r3, $SCENE_OCEAN        ; Its song is cut short, so it goes more gently: 2 a frame
+BRAN|== @music_fade_slowly
+SHFT[N] r1, LSL #2
+:music_fade_slowly
+SHFT[N] r1, LSL #1              ; 8 a frame, up to the song's volume
 CMPR    r2, r1
 MOVR|LO r1, r2
 MOVI    ah, $AUDIO_SEGMENT

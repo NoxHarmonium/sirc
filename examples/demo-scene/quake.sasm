@@ -14,7 +14,7 @@
 .EQU $QUAKE_SPRITE_SIZE         #0x0C00      ; 16x16 on layers 1 and 2
 .EQU $SPRITE_PALETTE            #0x6080      ; 16 entries, borrowed and put back
 .EQU $TREE_TILES                #0xDE00      ; After the ground's 22 tiles
-.EQU $SCATTER                   #390         ; The frame the birds make off
+.EQU $SCATTER                   #1080        ; The frame the birds make off
 .EQU $PALETTE                   #0x6020      ; 16 entries, borrowed and put back
 .EQU $QUAKE_PALETTE             #0x2002
 .EQU $STATUS_MAP                #0xF000      ; demo.sasm's title
@@ -148,17 +148,15 @@ MOVI    al, $SCENE_START
 LOAD    r1, (a)
 SUBR    r7, r1                  ; r7 = frames since the scene began
 
-; The height: from frame 200, one step every 23
+; The height: from frame 500, one step every 85
 MOVI    r1, #0
-CMPI    r7, #200
+CMPI    r7, #500
 BRAN|<< @quake_height
 MOVR    r2, r7
-SUBI    r2, #200
+SUBI    r2, #500
 MOVR    r1, r2
-SHFT[N] r1, LSL #3
-ADDR    r1, r2
-ADDR    r1, r2
-ADDR    r1, r2                  ; 11 times
+SHFT[N] r1, LSL #1
+ADDR    r1, r2                  ; 3 times
 SHFT[N] r1, LSR #8
 CMPI    r1, #7
 BRAN|<< @quake_height
@@ -169,16 +167,16 @@ STOR    (a), r1
 
 ; The shaking: r3 is 0 (still), 1 (tremor) or 2 (quake)
 MOVI    r3, #0
-CMPI    r7, #110
+CMPI    r7, #240
 BRAN|<< @quake_shake
 MOVI    r3, #1
-CMPI    r7, #190
+CMPI    r7, #480
 BRAN|<< @quake_shake
 MOVI    r3, #2
-CMPI    r7, #390
+CMPI    r7, #1080
 BRAN|<< @quake_shake
 MOVI    r3, #1
-CMPI    r7, #460
+CMPI    r7, #1320
 BRAN|<< @quake_shake
 MOVI    r3, #0
 :quake_shake
@@ -210,13 +208,13 @@ MOVI    r6, #150
 MOVI    al, $RUMBLE
 STOR    (a), r6
 MOVR    r1, r7
-SHFT[N] r1, LSR #1
+SHFT[N] r1, LSR #2
 ADDI    r1, #64
 ADDR    r1, r4
 MOVI    al, $SCROLL_X
 STOR    (a), r1
 MOVR    r1, r7
-SHFT[N] r1, LSR #2
+SHFT[N] r1, LSR #3
 ADDI    r1, #32
 ADDR    r1, r5
 MOVI    al, $SCROLL_Y
@@ -240,10 +238,10 @@ MOVI    al, $SCENE_START
 LOAD    r1, (a)
 SUBR    r7, r1                  ; r7 = frames since the scene began, and
 MOVR    r6, r7                  ; r6 = how far they have been flying
-CMPI    r7, #190
+CMPI    r7, #240                ; The tremor
 BRAN|<< @quake_birds_calm
 ADDR    r6, r7
-SUBI    r6, #190
+SUBI    r6, #240
 :quake_birds_calm
 MOVI    al, $BIRDS_END
 MOVI    r1, $SPRITE_SHADOW

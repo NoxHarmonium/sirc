@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Turns an ERENCE export into a scene's song: iso.sasm for the three isometric scenes,
-city.sasm for the night, swell.sasm for the sunrise.
+city.sasm for the night, swell.sasm for the sunrise,
+water.sasm for the ocean and quake_song.sasm for the earthquake.
 
-usage: music.py iso|city|swell EXPORT.sasm > city.sasm
+usage: music.py iso|city|swell|water|quake EXPORT.sasm > city.sasm
 
 The export expects to own audio memory from its start, where the demo already keeps its other
 sounds. This moves it, and widens its instrument table to sixteen records or more: the sea and the rain,
@@ -15,7 +16,9 @@ import sys
 
 # Word of audio memory, first instrument slot, instruments at most, words at most, records in the table
 # The iso song is where the sea and the rain's noise goes later (music.sasm copies each in turn)
-SONGS = {"iso": (0x0800, 16, 5, 0x4000, 21), "city": (0x4800, 8, 8, 0x1000, 16), "swell": (0x5800, 6, 2, 0x0800, 16)}
+SONGS = {"iso": (0x0800, 16, 5, 0x4000, 21), "city": (0x4800, 8, 8, 0x1000, 16), "swell": (0x5800, 6, 2, 0x0800, 16),
+         # The ocean's goes where the sea and the rain's noise is, and the quake's after the gull's cry
+         "water": (0x0800, 21, 6, 0x4000, 32), "quake": (0x6C80, 27, 5, 0x1380, 32)}
 WINDOW = 0x8000
 SURF_SLOT = 4  # ambient.sasm's $SURF and $RAIN, and their records there
 SURF = [0x1000, 0x4000, 0x0000, 0x0080, 0x8000, 0xFF18, 0x8000, 0x0000]

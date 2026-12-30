@@ -159,6 +159,8 @@
 .EQU $SPEED_AGAIN               #0x4A28      ; All ones to add each sphere's speed twice
 .EQU $SPHERES                   #0x0326      ; Spheres in this scene: 128, or 64 with as many shadows
 .EQU $RAY_EXTRA_FRAMES          #1200
+.EQU $OCEAN_EXTRA_FRAMES        #600         ; 20 seconds: its song fades out part way through
+.EQU $QUAKE_EXTRA_FRAMES        #1325        ; and the earthquake's, 32
 .EQU $PCB_EXTRA_FRAMES          #300         ; pcb.py's camera path is 900 frames
 .EQU $NIGHT_EXTRA_FRAMES        #750         ; The first half of the 45 second song
 .EQU $SHADOW_DROP               #56          ; How far below the ball's centre the ground is
@@ -739,6 +741,14 @@ CMPI    r2, $SCENE_RAY
 BRAN|!= @demo_time_usual
 ADDI    r1, $RAY_EXTRA_FRAMES   ; The ray tracer takes its time
 :demo_time_usual
+CMPI    r2, $SCENE_OCEAN
+BRAN|!= @demo_time_not_ocean
+ADDI    r1, $OCEAN_EXTRA_FRAMES ; The songs play once through
+:demo_time_not_ocean
+CMPI    r2, $SCENE_QUAKE
+BRAN|!= @demo_time_not_quake
+ADDI    r1, $QUAKE_EXTRA_FRAMES
+:demo_time_not_quake
 CMPI    r2, $SCENE_BOARD
 BRAN|!= @demo_time_not_board
 ADDI    r1, $PCB_EXTRA_FRAMES

@@ -80,13 +80,11 @@ STOR    (a), r1
 MOVI    al, $SCENE_START
 LOAD    r2, (a)
 SUBR    r1, r2
-; Two and a half seconds at the surface, then down at three quarters of a pixel a frame
+; Two and a half seconds at the surface, then down at a quarter of a pixel a frame: on the floor as the scene ends
 SUBI    r1, #150
 CMPI    r1, #0
 MOVI|<< r1, #0
-MOVR    r2, r1
-SHFT[N] r2, LSR #2
-SUBR    r1, r2
+SHFT[N] r1, LSR #2
 CMPI    r1, #256
 BRAN|<< @ocean_depth_set
 MOVI    r1, #256
