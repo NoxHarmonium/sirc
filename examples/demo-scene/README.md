@@ -9,8 +9,9 @@ routines, most of which call the system ROM.
 | Command | What it does |
 | --- | --- |
 | `make play` | Runs in a window with sound |
-| `make check` | A short run with no window as an NTSC console, then then briefly as a PAL one; fails if either faults |
+| `make check` | A short run with no window as an NTSC console, then briefly as a PAL one; fails if either faults |
 | `make song SONG=path.erence` | Puts an edited ERENCE song into the night scene |
+| `make iso` | Puts an edit of `iso.erence` into the towers, swarm and shadows scenes |
 | `make swell` | Puts an edit of `swell.erence` into the sunrise scene |
 | `make bench` | Times the simulator on the ray tracer, in frames a second (a console draws 60.1) |
 
@@ -49,9 +50,9 @@ DMA copies in vertical blanking.
 
 | Scene | Video mode | What it exercises | Sound |
 | --- | --- | --- | --- |
-| Towers | 2 (isometric) | Two isometric layers and the status layer; a line interrupt on every line that changes a palette offset (the ripple) and draws one tower at a time on the second layer | none |
-| Swarm | 2 | 128 sprites, in a ball that swells and shrinks, in front of and behind a layer; **2-bit isometric tiles** (clouds) and a **2-bit status layer** (title) | none |
-| Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | none |
+| Towers | 2 (isometric) | Two isometric layers and the status layer; a line interrupt on every line that changes a palette offset (the ripple) and draws one tower at a time on the second layer | A song from ERENCE on the chip's sequencers, with a synthesized choir sample, which plays on through the next two scenes |
+| Swarm | 2 | 128 sprites, in a ball that swells and shrinks, in front of and behind a layer; **2-bit isometric tiles** (clouds) and a **2-bit status layer** (title) | The towers' song |
+| Shadows | 2 | **Sprite shadows**: 64 spheres and their shadows, which fall on both isometric layers | The towers' song |
 | Sunrise | 3 (two orthogonal over one isometric) | Isometric **darken and lighten** bits; a line interrupt that scrolls single lines (the water); sprite shadows that darken only the ground; palette fades through 16 stages of dawn; a picture moved by copying tiles | A swell from ERENCE: five saws that slide from a clash into a chord (**portamento**). Gull cries on the **effect channels**, over filtered noise for the sea, its volume following the tide |
 | Night | 1 (four orthogonal) | All four backgrounds; **2-bit orthogonal tiles**; animation by changing a tile data address; **vertically flipped tiles** (reflections); maps two screens wide; backdrop colour changes (lightning) | A song from ERENCE on the chip's sequencers, over steady filtered noise for the rain |
 | Ray tracer | 1, then 2 lower down | **Changing mode part way down the screen**; the **maths coprocessor**; a processor that never idles; the 32-sprites-a-line limit and its overflow flag (its sprites move every other frame); the **current line register** | The chip's worst case: six sequencers at eight instructions a tick, a modulator, the filter, both effect channels, and the overrun flag. Voice 4 takes turns at three short sequences, each started by the **sequence-end interrupt** (`IRQ3`) after the last |
@@ -66,7 +67,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 
 ## Not covered yet
 
-- Music outside the sunrise and the night. The sea and the rain use one voice (voice 5), which a song must leave free.
+- Music in the ocean, the earthquake and the board. The sea and the rain use one voice (voice 5), which a song must leave free.
 - Software exceptions, protected mode, and the processor's faults (the program only stops on one).
 - The filter's high-pass and band-pass outputs, and modulating pitch or volume.
 - How fast the scenes run and how they look on a PAL console.
@@ -78,6 +79,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | --- | --- |
 | `demo.sasm` | Start-up, scene switching, titles, and the towers, swarm and shadows scenes |
 | `sunrise.sasm`, `night.sasm`, `ray.sasm`, `ocean.sasm` | The other scenes, one each |
+| `iso.erence`, `choir.py` | The first three scenes' song, and the script that makes its choir. `iso.sasm` is made from them |
 | `sound.sasm` | The ray tracer's sound chip load |
 | `quake.sasm`, `quake.py`, `quake_art.sasm` | The earthquake, what draws its terrain, and the art |
 | `ambient.sasm` | The sea and rain noise |

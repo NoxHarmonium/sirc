@@ -1,12 +1,16 @@
-; The songs of the sunrise and the night, and the sunrise's gulls. Copies swell.sasm's and
-; city.sasm's images and the gull's cry into audio memory once, then starts a song each time its
-; scene does. The songs play on the chip's own sequencers, with the sea or the rain on voice 5.
-; The gulls are on the effect channels.
+; The songs, and the sunrise's gulls. Copies swell.sasm's and city.sasm's images and the gull's cry into audio
+; memory once, then starts a song each time its scene does. The songs play on the chip's own sequencers, with the
+; sea or the rain on voice 5. The gulls are on the effect channels.
+;
+; iso.sasm's song plays through the towers, the swarm and the shadows. It is too big to sit beside the sea and the
+; rain's noise, which those scenes have no use for, so it is copied over the noise when the towers start, and the
+; noise is copied back for the sunrise.
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
 .INC "../common/rom.sinc"
 
+.EQU $ISO_WINDOW                #0x8800
 .EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
 .EQU $CITY_WINDOW               #0xC800
 .EQU $GULL_WINDOW               #0xE000
@@ -17,6 +21,7 @@
 .EQU $LIB_VOLUME                #200
 .EQU $SWELL_VOLUME              #176         ; Room for the sea and the gulls
 .EQU $CITY_VOLUME               #224
+.EQU $ISO_VOLUME                #224
 .EQU $NEXT_GULL                 #0x4A12      ; Offset of the next entry in gull_calls
 
 ;;;;;;; Set-up, while the screen is blank
@@ -61,10 +66,23 @@ MOVI    r1, #0
 STOR    (a), r1
 MOVI    al, $SCENE
 LOAD    r2, (a)
+CMPI    r2, $SCENE_TOWERS
+BRAN|== @music_towers
+CMPI    r2, $SCENE_SWARM            ; The towers' song plays on
+BRAN|== @music_playing
+CMPI    r2, $SCENE_SHADOWS
+BRAN|== @music_playing
+CMPI    r2, $SCENE_SUNRISE
+BRAN|!= @music_not_sunrise
+STOR -(s), lh
+STOR -(s), ll
+BRSR    @ambient_noise              ; Over the towers' song
+LOAD ll, (s)+
+LOAD lh, (s)+
 MOVI    ah, @swell_regs.u
 MOVI    al, @swell_regs
-CMPI    r2, $SCENE_SUNRISE
-BRAN|== @music_start
+BRAN    @music_start
+:music_not_sunrise
 MOVI    ah, @city_regs.u
 MOVI    al, @city_regs
 CMPI    r2, $SCENE_NIGHT
@@ -76,7 +94,24 @@ STOR    (a), r1
 MOVI    al, $SND_MASTER_VOL
 MOVI    r1, $LIB_VOLUME
 STOR    (a), r1
+:music_playing
 RETS
+:music_towers
+STOR -(s), lh
+STOR -(s), ll
+MOVI    ah, @iso_image.u
+MOVI    al, @iso_image
+LOAD    r5, (a)
+MOVI    r2, @iso_image.u
+MOVI    r1, @iso_image
+ADDI    r1, #1
+MOVI    r3, $ISO_WINDOW
+MOVI    r4, $AUDIO_SEGMENT
+BRSR    @lib_memcpy
+LOAD ll, (s)+
+LOAD lh, (s)+
+MOVI    ah, @iso_regs.u
+MOVI    al, @iso_regs
 :music_start                    ; a list of (offset, value) pairs (SND_APPLY_REGS): the sequences' starts come last
 STOR -(s), lh
 STOR -(s), ll
@@ -95,6 +130,9 @@ MOVI    al, $SCENE
 LOAD    r1, (a)
 MOVI    r2, $SWELL_VOLUME
 CMPI    r1, $SCENE_SUNRISE
+BRAN|== @music_fade
+MOVI    r2, $ISO_VOLUME
+CMPI    r1, $SCENE_SHADOWS          ; The last of its three scenes
 BRAN|== @music_fade
 MOVI    r2, $CITY_VOLUME
 CMPI    r1, $SCENE_NIGHT

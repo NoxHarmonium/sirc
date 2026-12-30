@@ -19,7 +19,8 @@
 
 ;;;;;;; Set-up, after lib_sound_init, while the screen is blank
 
-:ambient_init
+; The noise, into audio memory. The towers' song uses the same space, so music.sasm calls this for the sunrise
+:ambient_noise
 STOR -(s), lh
 STOR -(s), ll
 MOVI    r1, @ambient_samples
@@ -28,6 +29,13 @@ MOVI    r3, #0x8800                 ; Bytes 0x1000 to 0x8FFF of audio memory
 MOVI    r4, $AUDIO_SEGMENT
 MOVI    r5, #16384
 BRSR    @lib_memcpy
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+
+:ambient_init
+STOR -(s), lh
+STOR -(s), ll
 MOVI    r1, @ambient_instruments
 MOVI    r2, @ambient_instruments.u
 MOVI    r3, #0x8020
