@@ -1,6 +1,7 @@
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![deny(warnings)]
 
+use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,6 +10,7 @@ use clap::Parser;
 use log::error;
 use sircnet::link::Faults;
 use sircnet::modem::Settings;
+use sircnet::records::DOWNLOAD_BYTES;
 use sircnet::service::{local_time, Sircnet};
 
 /// The SIRCNET service emulator: a modem, and the dead service behind it, on a TCP port.
@@ -40,9 +42,27 @@ struct Args {
     /// Drop the call once, after sending this many data packets
     #[arg(long)]
     drop_after: Option<u32>,
+    /// Offer a file as a download, at most 16 KB (repeat for more)
+    #[arg(long, value_name = "TITLE=FILE")]
+    download: Vec<String>,
     /// Say more (repeat for yet more)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
+}
+
+/// Offers the file that a `TITLE=FILE` argument names.
+fn offer(service: &mut Sircnet, download: &str) -> Result<(), String> {
+    let (title, path) = download.split_once('=').ok_or("expected TITLE=FILE")?;
+    // Keep one byte past the limit so Records::offer can reject an oversize file.
+    let mut file = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|input| {
+            input
+                .take((DOWNLOAD_BYTES + 1) as u64)
+                .read_to_end(&mut file)
+        })
+        .map_err(|error| error.to_string())?;
+    service.offer(title, file)
 }
 
 fn main() -> ExitCode {
@@ -74,6 +94,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    for download in &args.download {
+        if let Err(failure) = offer(&mut service, download) {
+            error!("Cannot offer {download}: {failure}");
+            return ExitCode::FAILURE;
+        }
+    }
     let served = TcpListener::bind(args.listen).and_then(|listener| {
         // Port 0 takes any free port, so whoever started this is told which.
         println!("Listening on {}", listener.local_addr()?);

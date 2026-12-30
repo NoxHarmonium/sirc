@@ -75,6 +75,8 @@ pub struct Article {
     pub day: u8,
     pub title: String,
     pub lines: Vec<String>,
+    /// A download that is a file of its own, rather than lines of text.
+    pub file: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default)]
@@ -287,6 +289,27 @@ impl Records {
             day,
             title: title(name)?,
             lines,
+            file: None,
+        });
+        Ok(())
+    }
+
+    /// Adds `file` to the downloads, after those already there.
+    pub fn offer(&mut self, name: &str, file: Vec<u8>) -> Result<(), String> {
+        if file.len() > DOWNLOAD_BYTES {
+            return Err(format!("a download is at most {DOWNLOAD_BYTES} bytes"));
+        }
+        let downloads = self.articles.iter().filter(|a| a.shelf == Shelf::Downloads);
+        let highest = downloads.map(|a| a.id).max().unwrap_or(0);
+        let id = highest.checked_add(1).ok_or("there are no IDs left")?;
+        self.articles.push(Article {
+            shelf: Shelf::Downloads,
+            id,
+            month: 0,
+            day: 0,
+            title: title(name)?,
+            lines: Vec::new(),
+            file: Some(file),
         });
         Ok(())
     }
@@ -295,6 +318,20 @@ impl Records {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_offered_after_the_other_downloads() {
+        let mut records = Records::default();
+        records.load("download 4 Text\n|x\n").unwrap();
+        records.offer("Program", vec![0, 255]).unwrap();
+        let offered = records.articles.last().unwrap();
+        assert_eq!(
+            (offered.id, offered.file.as_deref()),
+            (5, Some(&[0, 255][..]))
+        );
+        assert!(records.offer("Big", vec![0; DOWNLOAD_BYTES + 1]).is_err());
+        assert!(records.offer("", vec![0]).is_err());
+    }
 
     #[test]
     fn the_archive_loads() {

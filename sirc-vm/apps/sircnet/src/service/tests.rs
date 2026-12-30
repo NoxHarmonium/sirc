@@ -175,6 +175,39 @@ fn articles_and_downloads_can_be_had() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
 
+#[test]
+fn a_binary_download_is_listed_and_sent_intact_at_the_limit() {
+    use crate::records::DOWNLOAD_BYTES;
+
+    let mut service = registered();
+    let start = small(service.items(4, 0).unwrap().len());
+    let data: Vec<u8> = (0..=255).cycle().take(DOWNLOAD_BYTES).collect();
+    service.offer("Binary", data.clone()).unwrap();
+    let (kind, body) = ask(&mut service, LIST, &asking(4, 0, start, 1));
+    assert_eq!(kind, ITEMS);
+    let mut items = Reader::new(&body);
+    assert_eq!(items.u8(), Some(4));
+    assert_eq!(items.u16(), Some(0));
+    assert_eq!(items.u16(), Some(start));
+    assert_eq!(items.u16(), Some(start + 1));
+    assert_eq!(items.u8(), Some(1));
+    let id = items.u16().unwrap();
+    assert_eq!(items.u16(), Some(small(data.len())));
+    assert_eq!(items.string().as_deref(), Some("Binary"));
+    assert!(items.end().is_some());
+
+    let mut request = Writer::default();
+    request.u16(id);
+    let (kind, body) = ask(&mut service, FETCH, &request);
+    assert_eq!(kind, FILE);
+    let mut file = Reader::new(&body);
+    assert_eq!(file.u16(), Some(id));
+    assert_eq!(file.u32(), Some(u32::try_from(data.len()).unwrap()));
+    assert_eq!(file.take(data.len()), Some(data.as_slice()));
+    assert_eq!(file.u32(), Some(crc32(&data)));
+    assert!(file.end().is_some());
+}
+
 /// A data file in a directory of its own, which goes when dropped.
 fn scratch() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
