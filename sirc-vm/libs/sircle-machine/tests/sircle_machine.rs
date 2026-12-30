@@ -17,8 +17,8 @@ use peripheral_bus::{
     device::BusAssertions, new_bus_peripheral, timing::WORKING_MEMORY_CYCLES, BusPeripheral,
 };
 use sircle_machine::{
-    ExtraRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS, SIMULATOR_BASE, SIRCULAR_ADDRESS,
-    VIDEO_ADDRESS,
+    read_save_ram, ExtraRam, SaveRam, Sircle, AUDIO_ADDRESS, CARTRIDGE, DEBUG_ADDRESS,
+    SAVE_RAM_LOWEST_ADDRESS, SIMULATOR_BASE, SIRCULAR_ADDRESS, VIDEO_ADDRESS,
 };
 
 const CARTRIDGE_BASE: u32 = 2 << 21;
@@ -632,4 +632,108 @@ fn an_access_to_sircular_from_working_memory_takes_nine_cycles() {
     }
     assert_eq!(starts[2] - starts[1], 9);
     assert_eq!(starts[3] - starts[2], 9);
+}
+
+const SAVE_WORDS: u32 = 0x100;
+
+/// Stores r2 (0xBEEF) to the word at `a`, which `save_machine` points at the save RAM.
+fn saving_cartridge() -> Vec<u8> {
+    let mut cartridge = image(&[(0, (CARTRIDGE_BASE >> 16) as u16), (1, CODE as u16)]);
+    let code = store(RegisterName::R2, 3, AddressRegisterName::Address);
+    cartridge[CODE as usize * 2..CODE as usize * 2 + code.len()].copy_from_slice(&code);
+    cartridge
+}
+
+fn save_machine(contents: Vec<u8>, force_eager: bool) -> BusPeripheral {
+    let mut cpu = new_cpu_peripheral();
+    cpu.registers.sr = 0;
+    cpu.registers.ah = (SAVE_RAM_LOWEST_ADDRESS >> 16) as u16;
+    cpu.registers.al = 0;
+    cpu.registers.r2 = 0xBEEF;
+    cpu.reset();
+    let mut bus = new_bus_peripheral(Box::new(cpu));
+    bus.set_force_eager(force_eager);
+    Sircle {
+        cartridge: Some(saving_cartridge()),
+        save_ram: Some(SaveRam {
+            address: SAVE_RAM_LOWEST_ADDRESS,
+            contents,
+        }),
+        ..Sircle::default()
+    }
+    .map_onto(&mut bus)
+    .unwrap();
+    bus
+}
+
+#[test]
+fn a_program_writes_the_save_ram_and_the_next_machine_reads_it() {
+    let mut first = vec![0_u8; SAVE_WORDS as usize * 2];
+    first[0..2].copy_from_slice(&0x1234_u16.to_be_bytes());
+    let mut bus = save_machine(first, false);
+    assert_eq!(bus.read_address(SAVE_RAM_LOWEST_ADDRESS), 0x1234);
+    // The vector fetch and the store.
+    run(&mut bus, 80);
+    let kept = read_save_ram(&mut bus, SAVE_RAM_LOWEST_ADDRESS, SAVE_WORDS);
+    assert_eq!(kept.len(), SAVE_WORDS as usize * 2);
+
+    let mut next = save_machine(kept, false);
+    assert_eq!(next.read_address(SAVE_RAM_LOWEST_ADDRESS + 3), 0xBEEF);
+    assert_eq!(next.read_address(SAVE_RAM_LOWEST_ADDRESS), 0x1234);
+    // The ROM beside it is as it was.
+    assert_eq!(next.read_address(CARTRIDGE_BASE + 1), CODE as u16);
+}
+
+#[test]
+fn a_save_ram_write_is_the_same_lazily_and_eagerly() {
+    let trace = |force_eager| {
+        let mut bus = save_machine(vec![0; SAVE_WORDS as usize * 2], force_eager);
+        let mut response = BusAssertions::default();
+        let pins: Vec<String> = (0..80)
+            .map(|_| {
+                response = bus.poll_all(response);
+                format!("{response:?}")
+            })
+            .collect();
+        (
+            pins,
+            read_save_ram(&mut bus, SAVE_RAM_LOWEST_ADDRESS, SAVE_WORDS),
+        )
+    };
+    let (eager, saved) = trace(true);
+    assert_eq!((eager, saved.clone()), trace(false));
+    assert_eq!(saved[6..8], [0xBE, 0xEF]);
+}
+
+#[test]
+fn a_save_ram_must_be_in_the_cartridge_above_the_checked_words_and_clear_of_the_image() {
+    let with = |cartridge: Option<Vec<u8>>, address, bytes| {
+        map_with(Sircle {
+            rom: Some(vec![0; 2]),
+            cartridge,
+            save_ram: Some(SaveRam {
+                address,
+                contents: vec![0; bytes],
+            }),
+            ..Sircle::default()
+        })
+    };
+    let small = || Some(vec![0; 0x100]);
+    with(small(), SAVE_RAM_LOWEST_ADDRESS, 0x200).unwrap();
+    // The last words of the region.
+    with(small(), CARTRIDGE_BASE + 0x1F_FF00, 0x200).unwrap();
+    for (address, bytes) in [
+        (SAVE_RAM_LOWEST_ADDRESS - 1, 0x200),
+        (CARTRIDGE_BASE + 0x1F_FF01, 0x200),
+        (SAVE_RAM_LOWEST_ADDRESS, 0),
+    ] {
+        let error = with(small(), address, bytes).unwrap_err();
+        assert!(error.contains("not within"), "{address:06X}: {error}");
+    }
+    let error = with(small(), SAVE_RAM_LOWEST_ADDRESS, 0x201).unwrap_err();
+    assert!(error.contains("whole words"), "{error}");
+    let error = with(Some(vec![0; 0x2_0002]), SAVE_RAM_LOWEST_ADDRESS, 2).unwrap_err();
+    assert!(error.contains("reaches into"), "{error}");
+    let error = with(None, SAVE_RAM_LOWEST_ADDRESS, 2).unwrap_err();
+    assert!(error.contains("--cartridge"), "{error}");
 }

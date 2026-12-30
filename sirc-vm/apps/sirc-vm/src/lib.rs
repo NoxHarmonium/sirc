@@ -17,6 +17,7 @@
 pub mod capture;
 pub mod debug_adapter;
 mod debugger;
+pub mod save_file;
 pub mod utils;
 
 use std::{

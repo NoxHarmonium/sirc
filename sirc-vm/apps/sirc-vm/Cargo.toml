@@ -27,11 +27,12 @@ thiserror = "2.0.0"
 serde = "1.0.200"
 sirc_debug_info = { path = "../../libs/sirc-debug-info" }
 sircle_machine = { path = "../../libs/sircle-machine" }
+# The save file is written through a new file that nothing else has the name of.
+tempfile = "3"
 line-col = "0.2.1"
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
-tempfile = "3"
 quickcheck = "1.0.3"
 quickcheck_macros = "1"
 

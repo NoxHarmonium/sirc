@@ -47,8 +47,9 @@ use frontend_base::{
 };
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
+use sirc_vm::save_file::SaveFile;
 use sirc_vm::utils::join::join_within;
-use sircle_machine::{sample_rate_hz, Audio, Chips, ExtraRam, Sircle};
+use sircle_machine::{read_save_ram, sample_rate_hz, Audio, Chips, ExtraRam, SaveRam, Sircle};
 
 #[cfg(feature = "video")]
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
@@ -166,6 +167,14 @@ pub struct Args {
     /// a write to it clears the boot overlay.
     #[clap(long, value_parser, value_name = "FILE")]
     rom: Option<PathBuf>,
+
+    /// Give the cartridge a battery-backed save RAM of WORDS words at ADDRESS (both hexadecimal),
+    /// for example `500000:8000:game.sav`, the
+    /// system manual's save cartridge. It is loaded from FILE, which need not exist yet, and
+    /// written back when the run ends or the window is closed. A run that is killed does not
+    /// write it.
+    #[clap(long, value_name = "ADDRESS:WORDS:FILE", requires = "cartridge")]
+    cartridge_save: Option<SaveFile>,
 
     /// Map the simulator's own debug device in region 7
     /// .
@@ -382,6 +391,23 @@ fn main() {
         run_vm(&vm, dump_file);
     }
 
+    // Before anything that can end the run early, so that what the program saved is not lost.
+    let mut save_failed = false;
+    if let Some(save) = &args.cartridge_save {
+        let contents = read_save_ram(
+            &mut vm.bus_peripheral.borrow_mut(),
+            save.address,
+            save.words,
+        );
+        if let Err(error) = save.store(&contents) {
+            error!(
+                "Could not write the save file {}: {error}",
+                save.path.display()
+            );
+            save_failed = true;
+        }
+    }
+
     // The serial ends write on threads of their own, which the end of the process would cut short.
     let deadline = Instant::now() + SERIAL_OUTPUT_WAIT;
     for unwritten in serial_output {
@@ -421,6 +447,10 @@ fn main() {
         }
     }
 
+    if save_failed {
+        exit(1);
+    }
+
     info!("Simulation termination requested. Exiting with code zero; example checks determine success from their output.");
     exit(0);
 }
@@ -448,7 +478,10 @@ fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
 /// What tells one file from another however its path is spelled: a link, or the name in another
 /// case on a filesystem that ignores it, leads to the same one. `None` if there is no file there.
 #[cfg(unix)]
-fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+type Identity = (u64, u64);
+
+#[cfg(unix)]
+fn file_identity(path: &std::path::Path) -> Option<Identity> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path)
         .ok()
@@ -456,7 +489,10 @@ fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(unix))]
-fn file_identity(path: &std::path::Path) -> Option<PathBuf> {
+type Identity = PathBuf;
+
+#[cfg(not(unix))]
+fn file_identity(path: &std::path::Path) -> Option<Identity> {
     std::fs::canonicalize(path).ok()
 }
 
@@ -486,6 +522,117 @@ fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::P
                 .exit();
         }
     }
+}
+
+/// Where writing to a path would put the data, for a file that need not exist yet: links followed,
+/// then the directory's identity and the name, in one case of letters as a filesystem may take two
+/// for the same name. `None` if the directory is not there.
+fn destination(path: &std::path::Path) -> Option<(Identity, String)> {
+    let mut path = path.to_path_buf();
+    // As many links as a system follows before it gives up.
+    for _ in 0..40 {
+        let Ok(link) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = path
+            .parent()
+            .map_or_else(|| link.clone(), |dir| dir.join(&link));
+    }
+    let directory = match path.parent() {
+        Some(directory) if !directory.as_os_str().is_empty() => directory,
+        _ => std::path::Path::new("."),
+    };
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    Some((file_identity(directory)?, name))
+}
+
+/// The output, if any, that would write to the file at `path`.
+fn output_that_is(args: &Args, path: &std::path::Path) -> Option<PathBuf> {
+    let identity = file_identity(path);
+    let target = destination(path);
+    let same = |output: &std::path::Path| {
+        output == path
+            || (identity.is_some() && file_identity(output) == identity)
+            || (target.is_some() && destination(output) == target)
+    };
+    let outputs = args
+        .audio_wav
+        .iter()
+        .chain(args.register_dump_file.iter())
+        .chain(args.dump_segment.iter().map(|segment| &segment.file))
+        .chain(args.trace_dir.iter());
+    #[cfg(feature = "video")]
+    let outputs = outputs.chain(args.frame_dump.iter());
+    if let Some(output) = outputs.into_iter().find(|output| same(output)) {
+        return Some(output.clone());
+    }
+
+    // The files that are named as the run goes. The save file must not be one of those names, and
+    // none that is there already may lead to it.
+    let (directory, name) = target.as_ref()?;
+    for (output_dir, prefix, extension) in generated_outputs(args) {
+        let generated = |name: &str| {
+            let name = name.to_lowercase();
+            name.starts_with(prefix)
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|found| found == extension)
+        };
+        if generated(name) && file_identity(output_dir).as_ref() == Some(directory) {
+            return Some(output_dir.join(name));
+        }
+        // A directory that cannot be listed is reported when the run comes to write into it.
+        let link = std::fs::read_dir(output_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|entry| generated(&entry.file_name().to_string_lossy()) && same(&entry.path()));
+        if let Some(entry) = link {
+            return Some(entry.path());
+        }
+    }
+    None
+}
+
+/// The directories the run puts files of its own naming in, with how those names start and their
+/// extension: `NNN.trace` and `frame-NNNNNN.ppm`.
+fn generated_outputs(args: &Args) -> Vec<(&PathBuf, &'static str, &'static str)> {
+    let traces = args.trace_dir.iter().map(|dir| (dir, "", "trace"));
+    #[cfg(feature = "video")]
+    let traces = traces.chain(args.frame_dump.iter().map(|dir| (dir, "frame-", "ppm")));
+    traces.collect()
+}
+
+/// What the save RAM holds at switch on, if there is one. The file is also written at the end, so
+/// it must be none of the files the VM reads or otherwise writes.
+fn load_save(args: &Args) -> Option<SaveRam> {
+    let save = args.cartridge_save.as_ref()?;
+    refuse_to_overwrite_an_input(args, "--cartridge-save", &save.path);
+    let fail = |message: String| -> ! {
+        Args::command()
+            .error(clap::error::ErrorKind::ValueValidation, message)
+            .exit()
+    };
+    let check = || {
+        if let Some(output) = output_that_is(args, &save.path) {
+            fail(format!(
+                "{} is the save file and cannot be another output as well",
+                output.display()
+            ));
+        }
+    };
+    check();
+    // A path through a directory that the run has yet to make, such as `new/../game.sav`, cannot
+    // be followed until it is there. So the directories are made now and the outputs looked at
+    // again. One that cannot be made is reported when the run comes to use it.
+    for (directory, ..) in generated_outputs(args) {
+        let _ = std::fs::create_dir_all(directory);
+    }
+    check();
+    Some(SaveRam {
+        address: save.address,
+        contents: save.load().unwrap_or_else(|message| fail(message)),
+    })
 }
 
 /// The frontend `--headless-video` runs with.
@@ -710,6 +857,8 @@ fn map_sircle(
     }
     let extra_ram = ram.extra_ram;
 
+    let save_ram = load_save(args);
+
     // The WAV file is made only now that the options have been checked, so that a command line that
     // is refused does not leave an empty file behind.
     let opened = open_audio_wav(args);
@@ -738,6 +887,7 @@ fn map_sircle(
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
         cartridge: args.cartridge.as_ref().map(read_image),
+        save_ram,
         extra_ram,
         ..Sircle::with_chips(chips)
     };

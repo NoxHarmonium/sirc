@@ -1,4 +1,4 @@
-use std::{any::Any, cell::RefCell};
+use std::{any::Any, cell::RefCell, ops::Range};
 
 use log::{trace, warn};
 use peripheral_bus::memory_mapped_device::MemoryMapped;
@@ -22,6 +22,9 @@ pub struct RamDevice {
     access_latency_clocks: u32,
     /// A ROM answers a write like a read, after the same wait, but keeps what it holds.
     read_only: bool,
+    /// The words of a read-only device that do take a write: the save RAM of a cartridge. Empty
+    /// for most devices.
+    write_window: Range<u32>,
     /// Saved bus assertions from when the current operation started. `Some` means an operation
     /// is in progress and the countdown runs every poll regardless of external bus state.
     active_request: Option<BusAssertions>,
@@ -59,6 +62,7 @@ pub fn new_ram_device_with_words(access_latency_clocks: u32, words: u32) -> RamD
         )),
         access_latency_clocks,
         read_only: false,
+        write_window: 0..0,
         active_request: None,
         clocks_remaining: 0,
     }
@@ -84,6 +88,29 @@ pub fn new_rom_device_with_words(access_latency_clocks: u32, words: u32) -> RamD
     RamDevice {
         read_only: true,
         ..new_ram_device_with_words(access_latency_clocks, words)
+    }
+}
+
+/// A read-only memory with a window of RAM in it, as a cartridge with a save RAM beside its ROM
+/// is. A write to a word in `save` is kept; any other is ignored as a ROM ignores it. Both have
+/// the same wait states.
+///
+/// # Panics
+/// Will panic if the latency is 0, `words` is not a power of two, or `save` does not end within
+/// the memory.
+#[must_use]
+pub fn new_rom_device_with_save_ram(
+    access_latency_clocks: u32,
+    words: u32,
+    save: Range<u32>,
+) -> RamDevice {
+    assert!(
+        save.end <= words,
+        "the save RAM {save:?} is outside {words} words"
+    );
+    RamDevice {
+        write_window: save,
+        ..new_rom_device_with_words(access_latency_clocks, words)
     }
 }
 
@@ -119,7 +146,11 @@ impl Device for RamDevice {
                 trace!("clocks_remaining == 0, finishing request...");
 
                 self.active_request = None;
-                if self.read_only && matches!(saved.op, peripheral_bus::device::BusOperation::Write)
+                if self.read_only
+                    && matches!(saved.op, peripheral_bus::device::BusOperation::Write)
+                    && !self
+                        .write_window
+                        .contains(&(saved.address & self.address_mask()))
                 {
                     return BusAssertions {
                         bus_acknowledge: true,
@@ -297,6 +328,19 @@ mod tests {
         assert_eq!(polls, 3);
         assert!(response.device_was_activated);
         assert_eq!(rom.read_address(0), 0x1234);
+    }
+
+    #[test]
+    fn a_save_ram_takes_writes_to_its_words_only_after_the_same_wait() {
+        let mut cartridge = new_rom_device_with_save_ram(3, 16, 4..8);
+        for address in [3, 4, 7, 8] {
+            let (polls, _) = polls_to_answer(&mut cartridge, write_request(address, 0xBEEF));
+            assert_eq!(polls, 3);
+        }
+        let kept: Vec<u16> = [3, 4, 7, 8]
+            .map(|address| cartridge.read_address(address))
+            .to_vec();
+        assert_eq!(kept, [0, 0xBEEF, 0xBEEF, 0]);
     }
 
     #[test]
