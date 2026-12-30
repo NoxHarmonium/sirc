@@ -1,5 +1,6 @@
 //! The service: what each request gets back, and keeping what you add.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -487,9 +488,9 @@ impl Sircnet {
 }
 
 /// The bytes of a download.
-fn file_of(article: &Article) -> Vec<u8> {
-    let text = || article.lines.join("\n").into_bytes();
-    article.file.clone().unwrap_or_else(text)
+fn file_of(article: &Article) -> Cow<'_, [u8]> {
+    let text = || Cow::Owned(article.lines.join("\n").into_bytes());
+    article.file.as_deref().map_or_else(text, Cow::Borrowed)
 }
 
 /// The CRC-32 that zlib computes.
