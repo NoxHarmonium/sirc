@@ -30,17 +30,29 @@ let session = null;
 
 // `tapped` keeps a key that went down and up again between two frames until a frame has seen it.
 let keys = 0, tapped = 0;
-for (const [type, pressed] of [["keydown", true], ["keyup", false]]) {
-  window.addEventListener(type, (event) => {
-    const bit = KEYS[event.code];
-    if (bit === undefined) return;
-    // While the console is off the keys work the page's own controls.
-    if (session) event.preventDefault();
-    keys = pressed ? keys | bit : keys & ~bit;
-    if (pressed) tapped |= bit;
-  });
+
+// Whether a key is meant for a control of the page's: Enter presses whichever has the focus, and a
+// list or a file picker takes the arrows too.
+function forThePage(event) {
+  const control = event.target.closest?.("button, summary, a, select, input");
+  return Boolean(control) && (event.code === "Enter" || control.matches("select, input"));
 }
-window.addEventListener("blur", () => { keys = 0; tapped = 0; });
+
+window.addEventListener("keydown", (event) => {
+  const bit = KEYS[event.code];
+  // While the console is off the keys work the page.
+  if (bit === undefined || !session || forThePage(event)) return;
+  event.preventDefault();
+  // A key still held from pressing a button is not a press on the pad.
+  if (event.repeat && !(keys & bit)) return;
+  keys |= bit;
+  tapped |= bit;
+});
+// A release always counts, wherever the focus has gone, so that no key sticks.
+window.addEventListener("keyup", (event) => { keys &= ~(KEYS[event.code] ?? 0); });
+
+const releaseKeys = () => { keys = 0; tapped = 0; };
+window.addEventListener("blur", releaseKeys);
 
 function gamepadBits(gamepad) {
   let bits = 0;
@@ -78,7 +90,10 @@ const fileBytes = async (input) => {
 async function chosenImages() {
   const rom = await fileBytes(romFile) ?? await fetchBytes("system-rom.bin");
   let cartridge = null;
-  if (choice.value === "file") cartridge = await fileBytes(cartridgeFile);
+  if (choice.value === "file") {
+    cartridge = await fileBytes(cartridgeFile);
+    if (!cartridge) throw new Error("Choose a cartridge file first, or pick another cartridge.");
+  }
   else if (choice.value) cartridge = await fetchBytes(choice.value);
   return { rom, cartridge };
 }
@@ -124,12 +139,12 @@ async function run(wasm, images, current) {
         const sound = new Int16Array(wasm.memory.buffer, wasm.sirc_sound(), wasm.sirc_sound_length()).slice();
         current.speaker.port.postMessage(sound, [sound.buffer]);
         if (!running) {
-          status.textContent = "The program stopped the console.";
+          halt(current, "The program stopped the console. Power off to start again.");
           return;
         }
       }
     } catch (error) {
-      status.textContent = `The simulator stopped: ${text() || error.message}`;
+      halt(current, `The simulator stopped: ${text() || error.message}`);
       return;
     }
     const [width, height] = [wasm.sirc_width(), wasm.sirc_height()];
@@ -148,9 +163,26 @@ async function run(wasm, images, current) {
   requestAnimationFrame(tick);
 }
 
+function leaveFullScreen() {
+  fullscreenButton.disabled = true;
+  if (document.fullscreenElement) document.exitFullscreen();
+}
+
+// The console has stopped by itself. Its last picture stays, and the page comes back with the reason,
+// which is not on show in full screen.
+function halt(current, message) {
+  current.speaker.close();
+  current.speaker = null;
+  releaseKeys();
+  leaveFullScreen();
+  status.textContent = message;
+}
+
 function powerOff() {
   session.speaker?.close();
   session = null;
+  releaseKeys();
+  leaveFullScreen();
   context.clearRect(0, 0, canvas.width, canvas.height);
   document.body.classList.remove("on");
   powerButton.textContent = "Power on";
@@ -171,6 +203,7 @@ async function powerOn(module) {
     const images = await chosenImages();
     await run(exports, images, current);
     document.body.classList.add("on");
+    fullscreenButton.disabled = false;
   } catch (error) {
     powerOff();
     status.textContent = error.message;
@@ -182,13 +215,18 @@ async function main() {
   const module = await WebAssembly.compile(await fetchBytes("sircle.wasm"));
 
   // `make serve CARTRIDGE=path` puts one more beside the page.
-  if ((await fetch("cartridge.bin", { method: "HEAD" })).ok) {
+  // It is optional, so no answer at all counts as not there.
+  if (await fetch("cartridge.bin", { method: "HEAD" }).then((response) => response.ok, () => false)) {
     choice.add(new Option("Local cartridge", "cartridge.bin"), 0);
     choice.selectedIndex = 0;
   }
   const showFilePicker = () => { cartridgeFile.hidden = choice.value !== "file"; };
   choice.addEventListener("change", showFilePicker);
   showFilePicker();
+
+  // Clicked with the mouse, it should not keep Enter from the console.
+  const summary = document.querySelector("summary");
+  summary.addEventListener("click", (event) => { if (event.detail) summary.blur(); });
 
   powerButton.addEventListener("click", () => {
     powerButton.blur();

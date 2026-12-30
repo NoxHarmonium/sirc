@@ -66,14 +66,17 @@ Working memory is always mapped. A cycle to a region with nothing in it signals 
 
 ## In a browser
 
-`frontend-web` is the console as a web page: picture, sound, the keyboard and gamepads. It needs the
-`wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and Python to serve it.
+`frontends/frontend-web` is the console as a web page: picture, sound, the keyboard and gamepads. It needs
+the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and Python, which builds
+the demo scene and serves the page.
 
 ```bash
-make -C frontend-web serve ROM=path/to/rom.bin CARTRIDGE=path/to/cartridge.bin
+make -C frontends/frontend-web serve
 ```
 
-Then open <http://localhost:8000>. Without `ROM` and `CARTRIDGE` the page asks for the files. The keys
+Then open <http://localhost:8000>. The page comes with the released system ROM from `roms/`, and offers the
+demo scene, the diagnostics, no cartridge or a file of your own. `ROM=path` replaces the system ROM and
+`CARTRIDGE=path` adds one more cartridge to the list, both relative to `frontends/frontend-web`. The keys
 and gamepad buttons are those of the window (see [Controllers](#controllers)). A gamepad the browser
 does not know the layout of may have its buttons in other places. It serves this computer only.
 
