@@ -13,6 +13,12 @@ pub const LINE_WIDTH: usize = 30;
 pub const HANDLE_LENGTH: usize = 8;
 pub const TITLE_LENGTH: usize = 24;
 pub const FACE_PARTS: usize = 6;
+/// The most lines a post has. It has at least one.
+pub const POST_LINES: usize = 20;
+/// The largest member ID, eight digits.
+pub const LARGEST_MEMBER_ID: u32 = 99_999_999;
+/// The boards, numbered from 1.
+pub const BOARDS: [&str; 4] = ["General", "Games", "Help", "Buy and swap"];
 /// The largest download, which one copy of the cartridge's save memory has room for.
 pub const DOWNLOAD_BYTES: usize = 16 * 1024;
 
@@ -89,9 +95,38 @@ pub fn is_name(text: &str, longest: usize) -> bool {
     !text.is_empty() && text.trim() == text && is_text(text, longest)
 }
 
-fn date(text: &str) -> Option<(u8, u8)> {
-    let (month, day) = text.split_once('-')?;
-    Some((month.parse().ok()?, day.parse().ok()?))
+/// A `mm-dd` that was a day of 1994, which was not a leap year.
+fn date(text: &str) -> Result<(u8, u8), String> {
+    let read = || {
+        let (month, day) = text.split_once('-')?;
+        let (month, day): (u8, u8) = (month.parse().ok()?, day.parse().ok()?);
+        let days = match month {
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => return None,
+        };
+        (1..=days).contains(&day).then_some((month, day))
+    };
+    read().ok_or_else(|| format!("invalid date {text} for 1994"))
+}
+
+fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
+    text.parse().map_err(|_| format!("{text} is not a number"))
+}
+
+/// The next of `N` fields, the last of which keeps its spaces.
+fn fields<const N: usize>(rest: &str) -> Result<[&str; N], String> {
+    let found: Vec<&str> = rest.splitn(N, ' ').collect();
+    found
+        .try_into()
+        .map_err(|_| "a field is missing".to_string())
+}
+
+fn title(text: &str) -> Result<String, String> {
+    is_name(text, TITLE_LENGTH)
+        .then(|| text.to_string())
+        .ok_or_else(|| format!("bad title: {text}"))
 }
 
 fn face(text: &str) -> Option<Face> {
@@ -102,117 +137,148 @@ fn face(text: &str) -> Option<Face> {
     parts.try_into().ok()
 }
 
-/// What a line of text goes on to.
-#[derive(Clone, Copy)]
-enum Open {
-    Nothing,
-    Post(usize),
-    Article,
-}
-
 impl Records {
-    /// Adds what `source` holds. A member named again is changed.
+    /// Adds what `source` holds. A member named again is changed. After an error, what had been
+    /// read before it has been added.
     pub fn load(&mut self, source: &str) -> Result<(), String> {
-        let mut open = Open::Nothing;
-        for (index, line) in source.lines().enumerate() {
-            if line.is_empty() || line.starts_with('#') {
+        // A record is a header and the lines of text under it.
+        let is_header = |line: &str| !(line.is_empty() || line.starts_with('#'));
+        let mut input = source.lines().zip(1..).peekable();
+        while let Some((header, at)) = input.next() {
+            if !is_header(header) {
                 continue;
             }
-            open = self
-                .line(line, open)
-                .ok_or_else(|| format!("line {} is not understood: {line}", index + 1))?;
+            let mut lines = Vec::new();
+            while let Some((line, at)) =
+                input.next_if(|(line, _)| line.starts_with('|') || !is_header(line))
+            {
+                let Some(text) = line.strip_prefix('|') else {
+                    continue;
+                };
+                if !is_text(text, LINE_WIDTH) {
+                    return Err(format!("line {at}: text too wide or not ASCII"));
+                }
+                lines.push(text.to_string());
+            }
+            self.record(header, lines)
+                .map_err(|reason| format!("line {at}: {reason}"))?;
         }
         Ok(())
     }
 
-    fn line(&mut self, line: &str, open: Open) -> Option<Open> {
-        if let Some(text) = line.strip_prefix('|') {
-            let lines = match open {
-                Open::Nothing => return None,
-                Open::Post(topic) => &mut self.topics[topic].posts.last_mut()?.lines,
-                Open::Article => &mut self.articles.last_mut()?.lines,
-            };
-            is_text(text, LINE_WIDTH).then(|| lines.push(text.to_string()))?;
-            // A download is its lines with a newline between each.
-            let bytes: usize = lines.iter().map(|line| line.len() + 1).sum();
-            if matches!(open, Open::Article)
-                && self.articles.last()?.shelf == Shelf::Downloads
-                && bytes > DOWNLOAD_BYTES + 1
-            {
-                return None;
-            }
-            return Some(open);
-        }
-        let (word, rest) = line.split_once(' ')?;
+    fn record(&mut self, header: &str, lines: Vec<String>) -> Result<(), String> {
+        let (word, rest) = header
+            .split_once(' ')
+            .ok_or_else(|| format!("not understood: {header}"))?;
         match word {
-            "member" => {
-                let mut fields = rest.splitn(3, ' ');
-                let id = fields.next()?.parse().ok()?;
-                let face = face(fields.next()?)?;
-                let handle = fields.next()?.to_string();
-                is_name(&handle, HANDLE_LENGTH).then_some(())?;
-                self.members.insert(id, Member { handle, face });
-                Some(Open::Nothing)
-            }
-            "topic" => {
-                let mut fields = rest.splitn(3, ' ');
-                let id = fields.next()?.parse().ok()?;
-                let board = fields.next()?.parse().ok()?;
-                let title = fields.next()?.to_string();
-                is_name(&title, TITLE_LENGTH).then_some(())?;
-                self.topics.push(Topic {
-                    id,
-                    board,
-                    title,
-                    posts: Vec::new(),
-                });
-                Some(Open::Nothing)
-            }
-            "post" => {
-                let mut fields = rest.split(' ');
-                let id: u16 = fields.next()?.parse().ok()?;
-                let (month, day) = date(fields.next()?)?;
-                let member = fields.next()?.parse().ok()?;
-                let number = fields.next()?.parse().ok()?;
-                self.members.contains_key(&member).then_some(())?;
-                let topic = self.topics.iter().position(|topic| topic.id == id)?;
-                self.posts_read += 1;
-                self.topics[topic].posts.push(Post {
-                    member,
-                    number,
-                    month,
-                    day,
-                    lines: Vec::new(),
-                    order: self.posts_read,
-                });
-                Some(Open::Post(topic))
-            }
-            "news" => self.article(Shelf::News, rest),
-            "page" => self.article(Shelf::Pages, rest),
-            "download" => self.article(Shelf::Downloads, rest),
-            _ => None,
+            "member" | "topic" if !lines.is_empty() => Err(format!("a {word} has no text")),
+            "member" => self.member(rest),
+            "topic" => self.topic(rest),
+            "post" => self.post(rest, lines),
+            "news" => self.article(Shelf::News, rest, lines),
+            "page" => self.article(Shelf::Pages, rest, lines),
+            "download" => self.article(Shelf::Downloads, rest, lines),
+            _ => Err(format!("not understood: {header}")),
         }
     }
 
-    fn article(&mut self, kind: Shelf, entry: &str) -> Option<Open> {
-        let (id, rest) = entry.split_once(' ')?;
-        let (month, day, title) = if kind == Shelf::Downloads {
-            (0, 0, rest)
-        } else {
-            let (when, title) = rest.split_once(' ')?;
-            let (month, day) = date(when)?;
-            (month, day, title)
-        };
-        is_name(title, TITLE_LENGTH).then_some(())?;
-        self.articles.push(Article {
-            shelf: kind,
-            id: id.parse().ok()?,
+    fn member(&mut self, rest: &str) -> Result<(), String> {
+        let [id, parts, handle] = fields(rest)?;
+        let id: u32 = number(id)?;
+        if id > LARGEST_MEMBER_ID {
+            return Err(format!("member ID {id} has more than eight digits"));
+        }
+        let face = face(parts).ok_or_else(|| format!("bad face: {parts}"))?;
+        if !is_name(handle, HANDLE_LENGTH) {
+            return Err(format!("bad handle: {handle}"));
+        }
+        let taken = self
+            .members
+            .iter()
+            .any(|(&other, member)| other != id && member.handle.eq_ignore_ascii_case(handle));
+        if taken {
+            return Err(format!("handle {handle} belongs to another member"));
+        }
+        let handle = handle.to_string();
+        self.members.insert(id, Member { handle, face });
+        Ok(())
+    }
+
+    fn topic(&mut self, rest: &str) -> Result<(), String> {
+        let [id, board, name] = fields(rest)?;
+        let (id, board): (u16, u16) = (number(id)?, number(board)?);
+        if !(1..=BOARDS.len()).contains(&usize::from(board)) {
+            return Err(format!("there is no board {board}"));
+        }
+        if self.topics.iter().any(|topic| topic.id == id) {
+            return Err(format!("duplicate topic ID {id}"));
+        }
+        self.topics.push(Topic {
+            id,
+            board,
+            title: title(name)?,
+            posts: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn post(&mut self, rest: &str, lines: Vec<String>) -> Result<(), String> {
+        // Four fields: a fifth stays in the last, which then is not a number.
+        let [id, when, member, submission] = fields(rest)?;
+        let id: u16 = number(id)?;
+        let (month, day) = date(when)?;
+        let member: u32 = number(member)?;
+        let count = number(submission)?;
+        if !self.members.contains_key(&member) {
+            return Err(format!("there is no member {member}"));
+        }
+        if !(1..=POST_LINES).contains(&lines.len()) {
+            return Err(format!("a post has 1 to {POST_LINES} lines"));
+        }
+        let topic = self
+            .topics
+            .iter_mut()
+            .find(|topic| topic.id == id)
+            .ok_or_else(|| format!("there is no topic {id}"))?;
+        self.posts_read += 1;
+        topic.posts.push(Post {
+            member,
+            number: count,
             month,
             day,
-            title: title.to_string(),
-            lines: Vec::new(),
+            lines,
+            order: self.posts_read,
         });
-        Some(Open::Article)
+        Ok(())
+    }
+
+    fn article(&mut self, kind: Shelf, rest: &str, lines: Vec<String>) -> Result<(), String> {
+        let (id, month, day, name) = if kind == Shelf::Downloads {
+            let [id, name] = fields(rest)?;
+            (id, 0, 0, name)
+        } else {
+            let [id, when, name] = fields(rest)?;
+            let (month, day) = date(when)?;
+            (id, month, day, name)
+        };
+        let id = number(id)?;
+        if self.articles.iter().any(|a| a.shelf == kind && a.id == id) {
+            return Err(format!("duplicate ID {id}"));
+        }
+        // A download is its lines with a newline between each.
+        let bytes: usize = lines.iter().map(|line| line.len() + 1).sum();
+        if kind == Shelf::Downloads && bytes > DOWNLOAD_BYTES + 1 {
+            return Err(format!("a download is at most {DOWNLOAD_BYTES} bytes"));
+        }
+        self.articles.push(Article {
+            shelf: kind,
+            id,
+            month,
+            day,
+            title: title(name)?,
+            lines,
+        });
+        Ok(())
     }
 }
 
@@ -243,17 +309,54 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_line_is_named() {
+    fn a_bad_record_is_refused() {
+        let base = "member 1 000000 Sam\ntopic 1 1 Title\npage 7 02-28 Page\n";
+        Records::default().load(base).unwrap();
+        let long = format!("post 1 01-01 1 0\n{}", "|x\n".repeat(POST_LINES + 1));
         for bad in [
-            "|text with nothing to belong to",
-            "member 1 123458 A",
-            "member 1 000000 TOOLONGAHANDLE",
-            "post 9 01-01 1 0",
-            "topic 1 1 Title\npost 1 01-01 5 0",
+            "member 2 123458 A",
+            "member 2 000000 TOOLONGAHANDLE",
+            "member 2 000000 SAM",
+            "member 100000000 000000 A",
+            "topic 1 2 Again",
+            "topic 2 5 No board",
+            "topic 2 1 Title\n|text",
+            "post 9 01-01 1 0\n|x",
+            "post 1 01-01 5 0\n|x",
+            "post 1 01-01 1 0 more\n|x",
+            "post 1 01-01 1 0",
+            long.as_str(),
             "news 1 0101 No date",
+            "news 1 02-29 Leap day",
+            "news 1 13-45 Example",
+            "page 7 01-01 Again",
             "nonsense 1",
         ] {
-            assert!(Records::default().load(bad).is_err(), "{bad}");
+            // Each is refused whether it comes with the rest or in a later file.
+            assert!(
+                Records::default().load(&format!("{base}{bad}")).is_err(),
+                "{bad}"
+            );
+            let mut records = Records::default();
+            records.load(base).unwrap();
+            assert!(records.load(bad).is_err(), "{bad}");
         }
+        assert!(Records::default().load("|text on its own").is_err());
+    }
+
+    #[test]
+    fn an_error_says_where_and_why() {
+        let error = Records::default().load("# A comment\n\nnews 1 02-29 Leap day");
+        assert_eq!(error.unwrap_err(), "line 3: invalid date 02-29 for 1994");
+    }
+
+    #[test]
+    fn what_may_be_said_again_is_taken() {
+        let mut records = Records::default();
+        // A profile changes, which frees the old handle, and each shelf numbers its own.
+        records
+            .load("member 1 000000 Sam\nmember 1 000000 Bob\nmember 2 000000 sam\nnews 1 01-01 A\n\n|a\n# b\n|c\npage 1 01-01 B")
+            .unwrap();
+        assert_eq!(records.articles[0].lines, ["a", "c"]);
     }
 }
