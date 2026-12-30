@@ -478,7 +478,10 @@ fn open_audio_wav(args: &Args) -> Option<(WavCapture, bool)> {
 /// What tells one file from another however its path is spelled: a link, or the name in another
 /// case on a filesystem that ignores it, leads to the same one. `None` if there is no file there.
 #[cfg(unix)]
-fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+type Identity = (u64, u64);
+
+#[cfg(unix)]
+fn file_identity(path: &std::path::Path) -> Option<Identity> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path)
         .ok()
@@ -486,7 +489,10 @@ fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(unix))]
-fn file_identity(path: &std::path::Path) -> Option<PathBuf> {
+type Identity = PathBuf;
+
+#[cfg(not(unix))]
+fn file_identity(path: &std::path::Path) -> Option<Identity> {
     std::fs::canonicalize(path).ok()
 }
 
@@ -518,6 +524,71 @@ fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::P
     }
 }
 
+/// Where writing to a path would put the data, for a file that need not exist yet: links followed,
+/// then the directory's identity and the name, in one case of letters as a filesystem may take two
+/// for the same name. `None` if the directory is not there.
+fn destination(path: &std::path::Path) -> Option<(Identity, String)> {
+    let mut path = path.to_path_buf();
+    // As many links as a system follows before it gives up.
+    for _ in 0..40 {
+        let Ok(link) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = path
+            .parent()
+            .map_or_else(|| link.clone(), |dir| dir.join(&link));
+    }
+    let directory = match path.parent() {
+        Some(directory) if !directory.as_os_str().is_empty() => directory,
+        _ => std::path::Path::new("."),
+    };
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    Some((file_identity(directory)?, name))
+}
+
+/// The output, if any, that would write to the file at `path`.
+fn output_that_is(args: &Args, path: &std::path::Path) -> Option<PathBuf> {
+    let identity = file_identity(path);
+    let target = destination(path);
+    let same = |output: &std::path::Path| {
+        output == path
+            || (identity.is_some() && file_identity(output) == identity)
+            || (target.is_some() && destination(output) == target)
+    };
+    let outputs = args
+        .audio_wav
+        .iter()
+        .chain(args.register_dump_file.iter())
+        .chain(args.dump_segment.iter().map(|segment| &segment.file))
+        .chain(args.trace_dir.iter());
+    #[cfg(feature = "video")]
+    let outputs = outputs.chain(args.frame_dump.iter());
+    if let Some(output) = outputs.into_iter().find(|output| same(output)) {
+        return Some(output.clone());
+    }
+
+    // The files that are named as the run goes: `NNN.trace` and `frame-NNNNNN.ppm`.
+    let (directory, name) = target.as_ref()?;
+    let within = |output: &std::path::Path| file_identity(output).as_ref() == Some(directory);
+    let extension = |wanted: &str| {
+        std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension == wanted)
+    };
+    if let Some(trace_dir) = &args.trace_dir {
+        if extension("trace") && within(trace_dir) {
+            return Some(trace_dir.join(name));
+        }
+    }
+    #[cfg(feature = "video")]
+    if let Some(frame_dir) = &args.frame_dump {
+        if name.starts_with("frame-") && extension("ppm") && within(frame_dir) {
+            return Some(frame_dir.join(name));
+        }
+    }
+    None
+}
+
 /// What the save RAM holds at switch on, if there is one. The file is also written at the end, so
 /// it must be none of the files the VM reads or otherwise writes.
 fn load_save(args: &Args) -> Option<SaveRam> {
@@ -528,19 +599,11 @@ fn load_save(args: &Args) -> Option<SaveRam> {
             .error(clap::error::ErrorKind::ValueValidation, message)
             .exit()
     };
-    let identity = file_identity(&save.path);
-    let outputs = args
-        .audio_wav
-        .iter()
-        .chain(args.register_dump_file.iter())
-        .chain(args.dump_segment.iter().map(|segment| &segment.file));
-    for output in outputs {
-        if *output == save.path || (identity.is_some() && file_identity(output) == identity) {
-            fail(format!(
-                "{} is the save file and cannot be another output as well",
-                output.display()
-            ));
-        }
+    if let Some(output) = output_that_is(args, &save.path) {
+        fail(format!(
+            "{} is the save file and cannot be another output as well",
+            output.display()
+        ));
     }
     Some(SaveRam {
         address: save.address,

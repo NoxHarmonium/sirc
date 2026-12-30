@@ -1,6 +1,8 @@
 //! The file that stands in for the battery of a cartridge's save RAM: what the RAM holds when the
 //! console is switched on, and where it goes when the run ends.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -71,12 +73,11 @@ impl SaveFile {
                 self.words
             )),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let directory = self
-                    .path
-                    .parent()
-                    .filter(|directory| !directory.as_os_str().is_empty())
-                    .unwrap_or_else(|| Path::new("."));
-                if directory.is_dir() {
+                if self.path.is_symlink() {
+                    Err(format!(
+                        "the save file {name} is a link to a file that is not there"
+                    ))
+                } else if directory_of(&self.path).is_dir() {
                     Ok(vec![0; bytes])
                 } else {
                     Err(format!(
@@ -88,28 +89,40 @@ impl SaveFile {
         }
     }
 
-    /// Writes the RAM back. The new contents are written beside the file and moved over it, so
-    /// that a failure part of the way leaves the last save as it was.
+    /// Writes the RAM back. The new contents are written to a new file beside this one and moved
+    /// over it, so that a failure part of the way leaves the last save as it was. A link stays,
+    /// with the file it names changed, and a file that was there keeps its permissions.
     ///
     /// # Errors
-    /// Returns the error from writing or renaming.
+    /// Returns the error from writing or renaming, or if the path has become a link to nothing.
     pub fn store(&self, contents: &[u8]) -> io::Result<()> {
-        // Through a link, so that the link stays and the file it names is what changes.
-        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let mut temporary = target.clone().into_os_string();
-        temporary.push(format!(".{}.tmp", std::process::id()));
-        let temporary = PathBuf::from(temporary);
-        let written = fs::File::create(&temporary)
-            .and_then(|mut file| {
-                io::Write::write_all(&mut file, contents)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temporary, &target));
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
+        let target = match fs::canonicalize(&self.path) {
+            Ok(target) => target,
+            // Moving over it would turn the link into a file.
+            Err(error) if self.path.is_symlink() => return Err(error),
+            Err(_) => self.path.clone(),
+        };
+        let mut builder = tempfile::Builder::new();
+        // What any new file gets, less the umask. A temporary file is otherwise private.
+        #[cfg(unix)]
+        builder.permissions(fs::Permissions::from_mode(0o666));
+        // A name nothing has, and the file is removed if it does not get as far as the rename.
+        let mut temporary = builder.tempfile_in(directory_of(&target))?;
+        io::Write::write_all(&mut temporary, contents)?;
+        if let Ok(old) = fs::metadata(&target) {
+            temporary.as_file().set_permissions(old.permissions())?;
         }
-        written
+        temporary.as_file().sync_all()?;
+        temporary.persist(&target)?;
+        Ok(())
     }
+}
+
+/// The directory a file is in, `.` for a bare name.
+fn directory_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
 #[cfg(test)]
@@ -159,5 +172,51 @@ mod tests {
         }
         let error = save(dir.path().join("no/game.sav")).load().unwrap_err();
         assert!(error.contains("does not exist"), "{error}");
+    }
+
+    #[test]
+    fn storing_leaves_the_files_beside_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = save(dir.path().join("game.sav"));
+        // The name the temporary file once had.
+        let beside = dir
+            .path()
+            .join(format!("game.sav.{}.tmp", std::process::id()));
+        fs::write(&beside, b"mine").unwrap();
+        file.store(&[1, 2, 3, 4]).unwrap();
+        assert_eq!(fs::read(&beside).unwrap(), b"mine");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_and_a_link_to_nothing_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.sav");
+        let file = save(dir.path().join("game.sav"));
+        std::os::unix::fs::symlink(&real, &file.path).unwrap();
+        let error = file.load().unwrap_err();
+        assert!(error.contains("not there"), "{error}");
+        assert!(file.store(&[1, 2, 3, 4]).is_err());
+        assert!(file.path.is_symlink() && !real.exists());
+
+        fs::write(&real, [0; 4]).unwrap();
+        file.store(&[1, 2, 3, 4]).unwrap();
+        assert!(file.path.is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), [1, 2, 3, 4]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_its_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = save(dir.path().join("game.sav"));
+        for mode in [0o600, 0o640] {
+            fs::write(&file.path, [0; 4]).unwrap();
+            fs::set_permissions(&file.path, fs::Permissions::from_mode(mode)).unwrap();
+            file.store(&[1, 2, 3, 4]).unwrap();
+            let kept = fs::metadata(&file.path).unwrap().permissions().mode();
+            assert_eq!(kept & 0o777, mode);
+        }
     }
 }

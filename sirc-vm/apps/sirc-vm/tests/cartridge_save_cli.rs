@@ -148,3 +148,49 @@ fn a_save_that_would_damage_a_file_is_refused_before_the_run() {
     assert!(!output.status.success());
     assert!(!new.exists());
 }
+
+/// Outputs that would land on a save file that is not there yet, however they are spelled.
+#[test]
+fn a_new_save_file_is_no_other_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let cartridge = dir.path().join("cartridge.bin");
+    std::fs::write(&cartridge, counting_cartridge(true)).unwrap();
+    let mut cases = vec![
+        (
+            "game.sav",
+            vec!["--dump-segment", "WORKING_MEMORY:./game.sav"],
+        ),
+        ("game.sav", vec!["--register-dump-file", "GAME.SAV"]),
+        ("traces/001.trace", vec!["--trace-dir", "./traces"]),
+    ];
+    #[cfg(feature = "video")]
+    cases.push((
+        "frames/frame-000000.ppm",
+        vec![
+            "--headless-video",
+            "--frames",
+            "1",
+            "--frame-dump",
+            "frames",
+        ],
+    ));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("game.sav", dir.path().join("link")).unwrap();
+        cases.push(("game.sav", vec!["--register-dump-file", "link"]));
+    }
+    for directory in ["traces", "frames"] {
+        std::fs::create_dir(dir.path().join(directory)).unwrap();
+    }
+    for (save, output) in cases {
+        let result = sirc_vm(&cartridge, &format!("410000:100:{save}"))
+            .current_dir(dir.path())
+            .arg("--dev-devices")
+            .args(&output)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("another output"), "{output:?}: {stderr}");
+        assert!(!dir.path().join(save).exists(), "{output:?}");
+    }
+}
