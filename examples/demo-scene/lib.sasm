@@ -13,7 +13,7 @@
 .INC "hardware.sinc"
 .INC "shared.sinc"
 .INC "../common/debug.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 ;;;;;;; Frames
 

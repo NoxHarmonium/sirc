@@ -10,7 +10,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $SUN_MAP                   #0xF000      ; The same map as the title
 .EQU $SKY_MAP                   #0xE400

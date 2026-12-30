@@ -12,7 +12,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $PCB_CONFIG                #0x3700      ; Mode 1, backgrounds 1 and 4, no sprites
 .EQU $BACKDROP                  #0x6000
