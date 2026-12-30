@@ -11,8 +11,8 @@ use crate::line::Service;
 use crate::link::Message;
 use crate::message::{Reader, Writer};
 use crate::records::{
-    is_name, is_text, Article, Face, Member, Post, Records, Shelf, Topic, ARCHIVE, HANDLE_LENGTH,
-    LINE_WIDTH, TITLE_LENGTH,
+    is_name, is_text, Article, Face, Member, Post, Records, Shelf, Topic, ARCHIVE, BOARDS,
+    HANDLE_LENGTH, LARGEST_MEMBER_ID, LINE_WIDTH, POST_LINES, TITLE_LENGTH,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -35,16 +35,13 @@ pub const TEXT: u8 = 0x45;
 pub const FILE: u8 = 0x46;
 pub const GOODBYE: u8 = 0x47;
 
-const BOARDS: [&str; 4] = ["General", "Games", "Help", "Buy and swap"];
 const MOST_ITEMS: u8 = 20;
 const MOST_POSTS: u8 = 8;
 const MOST_LINES: u8 = 64;
-const MOST_POST_LINES: usize = 20;
 const MOST_PER_TOPIC: usize = 999;
 /// The most that what you add may come to.
 const MOST_ADDED: usize = 1 << 20;
 const FIRST_ADDED_TOPIC: u16 = 1000;
-const LARGEST_ID: u32 = 99_999_999;
 
 /// The status byte of a `RESULT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,10 +127,14 @@ impl Sircnet {
             None => String::new(),
         };
         let mut records = Records::default();
-        for source in [ARCHIVE, &added] {
-            records
-                .load(source)
-                .map_err(|reason| io::Error::new(ErrorKind::InvalidData, reason))?;
+        let named = file.as_deref().map(|path| path.display().to_string());
+        for (name, source) in [
+            ("archive.txt", ARCHIVE),
+            (named.as_deref().unwrap_or_default(), &added),
+        ] {
+            records.load(source).map_err(|reason| {
+                io::Error::new(ErrorKind::InvalidData, format!("{name}: {reason}"))
+            })?;
         }
         Ok(Self {
             records,
@@ -150,7 +151,13 @@ impl Sircnet {
         if self.added.len() + addition.len() > MOST_ADDED {
             return Err(Status::Full);
         }
-        let added = format!("{}{addition}", self.added);
+        // A file edited by hand may not end its last line.
+        let gap = if self.added.is_empty() || self.added.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let added = format!("{}{gap}{addition}", self.added);
         if let Some(path) = &self.file {
             // Written beside the file and renamed, so that a killed run cannot leave half of it.
             let mut beside = path.clone().into_os_string();
@@ -200,7 +207,7 @@ impl Sircnet {
         if version != PROTOCOL_VERSION {
             return Err(Status::BadRequest);
         }
-        if id > LARGEST_ID {
+        if id > LARGEST_MEMBER_ID {
             return Err(Status::BadField);
         }
         self.caller = Some(id);
@@ -413,7 +420,7 @@ impl Sircnet {
         if !self.records.members.contains_key(&caller) {
             return Err(Status::NotRegistered);
         }
-        let fits = (1..=MOST_POST_LINES).contains(&lines.len())
+        let fits = (1..=POST_LINES).contains(&lines.len())
             && lines.iter().all(|line| is_text(line, LINE_WIDTH));
         // Submission 0 marks what came with the archive.
         if !fits || submission == 0 || title.as_ref().is_some_and(|t| !is_name(t, TITLE_LENGTH)) {
