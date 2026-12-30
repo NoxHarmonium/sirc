@@ -4,6 +4,7 @@ resolver = "2"
 
 members = [
     "apps/erence",
+    "apps/sircnet",
     "apps/sirc-vm",
     "apps/toolchain",
     "frontends/frontend-desktop",

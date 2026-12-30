@@ -1,0 +1,9 @@
+[package]
+name = "sircnet"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "The SIRCNET service emulator: a modem and the dial-in service behind it, over TCP"
+
+[dependencies]
+log = "0.4.21"
