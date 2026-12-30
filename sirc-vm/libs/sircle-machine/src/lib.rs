@@ -20,7 +20,8 @@ mod chips;
 pub use chips::{sample_rate_hz, Audio, Chips};
 
 use device_ram::{
-    new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_words,
+    new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_save_ram,
+    new_rom_device_with_words,
 };
 use log::warn;
 use peripheral_bus::{
@@ -52,6 +53,50 @@ pub const DEBUG: &str = "DEBUG";
 
 /// A cartridge fills its region: 2M words, 4 MiB.
 pub const CARTRIDGE_WORDS: u32 = REGION_WORDS;
+/// The first word of the cartridge.
+pub const CARTRIDGE_ADDRESS: u32 = CARTRIDGE_REGION << 21;
+/// The lowest address a save RAM can have. The system ROM's start-up CRC covers the 65,536 words
+/// below it, so data there that changes would fail the check.
+pub const SAVE_RAM_LOWEST_ADDRESS: u32 = CARTRIDGE_ADDRESS + 0x1_0000;
+
+/// A battery-backed RAM on the cartridge, beside its ROM (system manual, "The Cartridge").
+pub struct SaveRam {
+    /// The bus address of its first word, at least `SAVE_RAM_LOWEST_ADDRESS`.
+    pub address: u32,
+    /// What it holds, two bytes a word, big endian. Its length is the size of the RAM.
+    pub contents: Vec<u8>,
+}
+
+/// Checks that a save RAM of `words` words at `address` fits in the cartridge's region, above the
+/// words the system ROM checks.
+///
+/// # Errors
+/// Returns a message saying what is wrong with the place.
+pub fn check_save_ram_place(address: u32, words: u32) -> Result<(), String> {
+    let end = CARTRIDGE_ADDRESS + CARTRIDGE_WORDS;
+    if words == 0
+        || address < SAVE_RAM_LOWEST_ADDRESS
+        || address.checked_add(words).is_none_or(|last| last > end)
+    {
+        return Err(format!(
+            "a save RAM of 0x{words:X} words at 0x{address:06X} is not within 0x{SAVE_RAM_LOWEST_ADDRESS:06X} \
+             to 0x{:06X}",
+            end - 1
+        ));
+    }
+    Ok(())
+}
+
+/// What a mapped machine's save RAM of `words` words at `address` holds now.
+///
+/// # Panics
+/// Will panic if there is no cartridge, or the place is not one `check_save_ram_place` accepts.
+#[must_use]
+pub fn read_save_ram(bus: &mut BusPeripheral, address: u32, words: u32) -> Vec<u8> {
+    let first = (address - CARTRIDGE_ADDRESS) as usize * 2;
+    bus.dump_segment(CARTRIDGE)[first..first + words as usize * 2].to_vec()
+}
+
 /// The system ROM is one 64K-word segment.
 const SEGMENT_BYTES: usize = 0x2_0000;
 pub const SIMULATOR_BASE: u32 = SIMULATOR_REGION << 21;
@@ -88,6 +133,8 @@ pub struct Sircle {
     pub rom: Option<Vec<u8>>,
     /// The contents of the cartridge. With none, region 2 is not mapped (no cartridge is present).
     pub cartridge: Option<Vec<u8>>,
+    /// The cartridge's save RAM. With none, every write to the cartridge is ignored.
+    pub save_ram: Option<SaveRam>,
     pub video: Option<Box<dyn MemoryMappedDevice>>,
     pub audio: Option<Box<dyn MemoryMappedDevice>>,
     pub sircular: Option<Box<dyn MemoryMappedDevice>>,
@@ -210,6 +257,30 @@ impl Sircle {
             }
         }
 
+        // What is loaded into the cartridge and, with a save RAM, which words take writes.
+        let save_words = match &self.save_ram {
+            None => None,
+            Some(save) => {
+                let Some(cartridge) = &self.cartridge else {
+                    return Err("a save RAM is part of a cartridge: give --cartridge".into());
+                };
+                if save.contents.len() % 2 != 0 {
+                    return Err("a save RAM holds whole words".into());
+                }
+                let words = u32::try_from(save.contents.len() / 2).unwrap_or(u32::MAX);
+                check_save_ram_place(save.address, words)?;
+                let first = save.address - CARTRIDGE_ADDRESS;
+                if cartridge.len() > first as usize * 2 {
+                    return Err(format!(
+                        "the CARTRIDGE image is {} bytes and reaches into the save RAM at 0x{:06X}",
+                        cartridge.len(),
+                        save.address
+                    ));
+                }
+                Some(first..first + words)
+            }
+        };
+
         bus.map_region(
             WORKING_MEMORY,
             WORKING_MEMORY_REGION as usize,
@@ -236,14 +307,17 @@ impl Sircle {
             );
             bus.load_binary_data_into_segment(SYSTEM_ROM, rom);
         }
-        if let Some(cartridge) = &self.cartridge {
-            bus.map_region(
-                CARTRIDGE,
-                CARTRIDGE_REGION as usize,
-                true,
-                Box::new(new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS)),
-            );
-            bus.load_binary_data_into_segment(CARTRIDGE, cartridge);
+        if let Some(mut image) = self.cartridge {
+            let device = match (save_words, self.save_ram) {
+                (Some(words), Some(save)) => {
+                    image.resize(words.start as usize * 2, 0);
+                    image.extend_from_slice(&save.contents);
+                    new_rom_device_with_save_ram(CARTRIDGE_CYCLES, CARTRIDGE_WORDS, words)
+                }
+                _ => new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS),
+            };
+            bus.map_region(CARTRIDGE, CARTRIDGE_REGION as usize, true, Box::new(device));
+            bus.load_binary_data_into_segment(CARTRIDGE, &image);
         }
         // While the overlay is set the cartridge answers in region 0, or the ROM if there is none.
         bus.set_boot_overlay(

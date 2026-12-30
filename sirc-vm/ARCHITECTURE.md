@@ -133,6 +133,14 @@ scan (`get_segment_for_address`, issue 93); the two cannot overlap. A write to a
 `apps/sirc-vm/src/main.rs` (`setup_vm`), with `--segment label:offset:length` for extra RAM, and `--preload-segment` and
 `--dump-segment` to put a file into a RAM segment before the first clock and to write one out at the end.
 
+`--cartridge-save ADDRESS:WORDS:FILE` gives the cartridge a battery-backed save RAM: a window of the cartridge's memory
+device that takes writes (`new_rom_device_with_save_ram`), with the same wait states as the ROM beside it. It must be at
+or above `0x41_0000`, past the words the system ROM's CRC covers, and above the end of the image. The file (two bytes a
+word, big endian) is read before the first clock, a missing one being an empty RAM, and written back when the run ends,
+which a window close does; a killed process does not write it. The repeats a real cartridge's partial address decode
+would give are not modelled: for the system manual's save
+cartridge use `500000:8000:game.sav` and address the first copy only.
+
 `set_boot_overlay(replaces, sources, cleared_by_write_to)` sets up a boot overlay, which is generic: until a write to
 the region `cleared_by_write_to`, the region `replaces` is answered by the device of the first of `sources` that is
 mapped (and that device still answers in its own region), and the device of `replaces` does not answer. Resetting the

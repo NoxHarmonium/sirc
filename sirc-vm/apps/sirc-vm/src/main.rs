@@ -47,8 +47,9 @@ use frontend_base::{
 };
 use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
+use sirc_vm::save_file::SaveFile;
 use sirc_vm::utils::join::join_within;
-use sircle_machine::{sample_rate_hz, Audio, Chips, ExtraRam, Sircle};
+use sircle_machine::{read_save_ram, sample_rate_hz, Audio, Chips, ExtraRam, SaveRam, Sircle};
 
 #[cfg(feature = "video")]
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
@@ -166,6 +167,14 @@ pub struct Args {
     /// a write to it clears the boot overlay.
     #[clap(long, value_parser, value_name = "FILE")]
     rom: Option<PathBuf>,
+
+    /// Give the cartridge a battery-backed save RAM of WORDS words at ADDRESS (both hexadecimal),
+    /// for example `500000:8000:game.sav`, the
+    /// system manual's save cartridge. It is loaded from FILE, which need not exist yet, and
+    /// written back when the run ends or the window is closed. A run that is killed does not
+    /// write it.
+    #[clap(long, value_name = "ADDRESS:WORDS:FILE", requires = "cartridge")]
+    cartridge_save: Option<SaveFile>,
 
     /// Map the simulator's own debug device in region 7
     /// .
@@ -382,6 +391,23 @@ fn main() {
         run_vm(&vm, dump_file);
     }
 
+    // Before anything that can end the run early, so that what the program saved is not lost.
+    let mut save_failed = false;
+    if let Some(save) = &args.cartridge_save {
+        let contents = read_save_ram(
+            &mut vm.bus_peripheral.borrow_mut(),
+            save.address,
+            save.words,
+        );
+        if let Err(error) = save.store(&contents) {
+            error!(
+                "Could not write the save file {}: {error}",
+                save.path.display()
+            );
+            save_failed = true;
+        }
+    }
+
     // The serial ends write on threads of their own, which the end of the process would cut short.
     let deadline = Instant::now() + SERIAL_OUTPUT_WAIT;
     for unwritten in serial_output {
@@ -419,6 +445,10 @@ fn main() {
         if !join_within(handle, DEBUGGER_SHUTDOWN_WAIT) {
             info!("The debug client is still connected; exiting without it.");
         }
+    }
+
+    if save_failed {
+        exit(1);
     }
 
     info!("Simulation termination requested. Exiting with code zero; example checks determine success from their output.");
@@ -486,6 +516,36 @@ fn refuse_to_overwrite_an_input(args: &Args, option: &str, output: &std::path::P
                 .exit();
         }
     }
+}
+
+/// What the save RAM holds at switch on, if there is one. The file is also written at the end, so
+/// it must be none of the files the VM reads or otherwise writes.
+fn load_save(args: &Args) -> Option<SaveRam> {
+    let save = args.cartridge_save.as_ref()?;
+    refuse_to_overwrite_an_input(args, "--cartridge-save", &save.path);
+    let fail = |message: String| -> ! {
+        Args::command()
+            .error(clap::error::ErrorKind::ValueValidation, message)
+            .exit()
+    };
+    let identity = file_identity(&save.path);
+    let outputs = args
+        .audio_wav
+        .iter()
+        .chain(args.register_dump_file.iter())
+        .chain(args.dump_segment.iter().map(|segment| &segment.file));
+    for output in outputs {
+        if *output == save.path || (identity.is_some() && file_identity(output) == identity) {
+            fail(format!(
+                "{} is the save file and cannot be another output as well",
+                output.display()
+            ));
+        }
+    }
+    Some(SaveRam {
+        address: save.address,
+        contents: save.load().unwrap_or_else(|message| fail(message)),
+    })
 }
 
 /// The frontend `--headless-video` runs with.
@@ -710,6 +770,8 @@ fn map_sircle(
     }
     let extra_ram = ram.extra_ram;
 
+    let save_ram = load_save(args);
+
     // The WAV file is made only now that the options have been checked, so that a command line that
     // is refused does not leave an empty file behind.
     let opened = open_audio_wav(args);
@@ -738,6 +800,7 @@ fn map_sircle(
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
         cartridge: args.cartridge.as_ref().map(read_image),
+        save_ram,
         extra_ram,
         ..Sircle::with_chips(chips)
     };
