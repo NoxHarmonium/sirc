@@ -567,26 +567,40 @@ fn output_that_is(args: &Args, path: &std::path::Path) -> Option<PathBuf> {
         return Some(output.clone());
     }
 
-    // The files that are named as the run goes: `NNN.trace` and `frame-NNNNNN.ppm`.
+    // The files that are named as the run goes. The save file must not be one of those names, and
+    // none that is there already may lead to it.
     let (directory, name) = target.as_ref()?;
-    let within = |output: &std::path::Path| file_identity(output).as_ref() == Some(directory);
-    let extension = |wanted: &str| {
-        std::path::Path::new(name)
-            .extension()
-            .is_some_and(|extension| extension == wanted)
-    };
-    if let Some(trace_dir) = &args.trace_dir {
-        if extension("trace") && within(trace_dir) {
-            return Some(trace_dir.join(name));
+    for (output_dir, prefix, extension) in generated_outputs(args) {
+        let generated = |name: &str| {
+            let name = name.to_lowercase();
+            name.starts_with(prefix)
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|found| found == extension)
+        };
+        if generated(name) && file_identity(output_dir).as_ref() == Some(directory) {
+            return Some(output_dir.join(name));
         }
-    }
-    #[cfg(feature = "video")]
-    if let Some(frame_dir) = &args.frame_dump {
-        if name.starts_with("frame-") && extension("ppm") && within(frame_dir) {
-            return Some(frame_dir.join(name));
+        // A directory that cannot be listed is reported when the run comes to write into it.
+        let link = std::fs::read_dir(output_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|entry| generated(&entry.file_name().to_string_lossy()) && same(&entry.path()));
+        if let Some(entry) = link {
+            return Some(entry.path());
         }
     }
     None
+}
+
+/// The directories the run puts files of its own naming in, with how those names start and their
+/// extension: `NNN.trace` and `frame-NNNNNN.ppm`.
+fn generated_outputs(args: &Args) -> Vec<(&PathBuf, &'static str, &'static str)> {
+    let traces = args.trace_dir.iter().map(|dir| (dir, "", "trace"));
+    #[cfg(feature = "video")]
+    let traces = traces.chain(args.frame_dump.iter().map(|dir| (dir, "frame-", "ppm")));
+    traces.collect()
 }
 
 /// What the save RAM holds at switch on, if there is one. The file is also written at the end, so
@@ -599,12 +613,22 @@ fn load_save(args: &Args) -> Option<SaveRam> {
             .error(clap::error::ErrorKind::ValueValidation, message)
             .exit()
     };
-    if let Some(output) = output_that_is(args, &save.path) {
-        fail(format!(
-            "{} is the save file and cannot be another output as well",
-            output.display()
-        ));
+    let check = || {
+        if let Some(output) = output_that_is(args, &save.path) {
+            fail(format!(
+                "{} is the save file and cannot be another output as well",
+                output.display()
+            ));
+        }
+    };
+    check();
+    // A path through a directory that the run has yet to make, such as `new/../game.sav`, cannot
+    // be followed until it is there. So the directories are made now and the outputs looked at
+    // again. One that cannot be made is reported when the run comes to use it.
+    for (directory, ..) in generated_outputs(args) {
+        let _ = std::fs::create_dir_all(directory);
     }
+    check();
     Some(SaveRam {
         address: save.address,
         contents: save.load().unwrap_or_else(|message| fail(message)),

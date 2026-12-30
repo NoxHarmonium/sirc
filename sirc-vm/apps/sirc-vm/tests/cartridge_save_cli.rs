@@ -194,3 +194,55 @@ fn a_new_save_file_is_no_other_output() {
         assert!(!dir.path().join(save).exists(), "{output:?}");
     }
 }
+
+/// The outputs can only be followed once the directories the run makes are there, and a file
+/// already under a name the run would use may be a link to the save.
+#[test]
+fn an_output_cannot_reach_the_save_through_a_new_directory_or_a_link() {
+    // The save, whether it is there already, a link to it, and the output options.
+    let dump = [
+        "--trace-dir",
+        "new",
+        "--dump-segment",
+        "WORKING_MEMORY:new/../game.sav",
+    ];
+    let mut cases = vec![(false, None, dump.to_vec()), (true, None, dump.to_vec())];
+    #[cfg(unix)]
+    {
+        let trace = vec!["--trace-dir", "out"];
+        cases.push((false, Some("out/001.trace"), trace));
+        #[cfg(feature = "video")]
+        {
+            let frames = vec!["--headless-video", "--frames", "1", "--frame-dump", "out"];
+            cases.push((true, Some("out/frame-000000.ppm"), frames.clone()));
+            cases.push((false, Some("out/frame-000000.ppm"), frames));
+        }
+    }
+    for (exists, link, output) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let cartridge = dir.path().join("cartridge.bin");
+        std::fs::write(&cartridge, counting_cartridge(true)).unwrap();
+        let save = dir.path().join("game.sav");
+        if exists {
+            std::fs::write(&save, [7; 0x200]).unwrap();
+        }
+        #[cfg(unix)]
+        if let Some(link) = link {
+            std::fs::create_dir(dir.path().join("out")).unwrap();
+            std::os::unix::fs::symlink("../game.sav", dir.path().join(link)).unwrap();
+        }
+        let result = sirc_vm(&cartridge, "410000:100:game.sav")
+            .current_dir(dir.path())
+            .arg("--dev-devices")
+            .args(&output)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("another output"), "{output:?}: {stderr}");
+        if exists {
+            assert_eq!(std::fs::read(&save).unwrap(), [7; 0x200], "{link:?}");
+        } else {
+            assert!(!save.exists(), "{output:?}");
+        }
+    }
+}
