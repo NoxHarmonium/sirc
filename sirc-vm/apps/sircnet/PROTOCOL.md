@@ -41,7 +41,7 @@ Several may share a line (`ATE0V1`), but `ATA` and `ATO` must be last, and `ATS0
 Each reply is CR LF, the text, CR LF. The texts are `OK`, `ERROR`, `CONNECT 2400`, `NO CARRIER`, `BUSY`, `NO DIALTONE`,
 `NO ANSWER` and `RING`.
 
-**Dialling.** Only the digits of the number are compared. SIRCNET is `555-0142` _(lore)_. After a few seconds of
+**Dialling.** Only the digits of the number are compared. SIRCNET is `555-7472` (`555-SIRC`) _(lore)_. After a few seconds of
 "dialling and training" the reply is `CONNECT 2400` and the modem is in **data mode**. Any other number gives
 `NO ANSWER`. A character sent while dialling stops the call with `NO CARRIER`, except LF, so a command may end CR LF.
 

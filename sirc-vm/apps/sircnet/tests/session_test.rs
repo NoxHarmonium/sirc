@@ -121,7 +121,7 @@ impl Console {
     }
 
     fn dial(&mut self) {
-        self.write(b"ATDT555-0142\r");
+        self.write(b"ATDT555-7472\r");
         self.expect(b"\r\nCONNECT 2400\r\n");
         self.seq = 0;
     }
