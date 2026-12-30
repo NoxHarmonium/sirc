@@ -16,8 +16,11 @@
 //! The SIRCNET service emulator: it plays both the modem and the dead dial-in service, so that the
 //! access cartridge works again. `PROTOCOL.md`, beside this crate, says what goes over the line.
 //!
-//! Nothing here reads a clock or a socket: bytes and the time in milliseconds are handed
+//! Nothing below [`server`] reads a clock or a socket: bytes and the time in milliseconds are handed
 //! in, so a test can run a call without waiting for it.
 
+pub mod line;
 pub mod link;
+pub mod modem;
 pub mod packet;
+pub mod server;
