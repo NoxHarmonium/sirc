@@ -56,6 +56,9 @@ impl Drop for Emulator {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = fs::remove_file(&self.data);
+        let mut lock = self.data.clone().into_os_string();
+        lock.push(".lock");
+        let _ = fs::remove_file(lock);
     }
 }
 
