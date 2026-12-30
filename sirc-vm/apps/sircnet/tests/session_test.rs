@@ -3,12 +3,14 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use sircnet::packet::{Packet, Parser, Received, ACK, MORE, NAK, SOH, SYN};
+use sircnet::message::{Reader, Writer};
+use sircnet::packet::{Packet, Parser, Received, ACK, MAX_PAYLOAD, MORE, NAK, SOH, SYN};
 use sircnet::service::{
     BYE, GOODBYE, HELLO, ITEMS, LIST, NEWTOPIC, POSTS, PROFILE, READ, RESULT, TEXT, WELCOME,
 };
@@ -16,49 +18,64 @@ use sircnet::service::{
 const PATIENCE: Duration = Duration::from_secs(10);
 const NO_CARRIER: &[u8] = b"\r\nNO CARRIER\r\n";
 
-/// The program, stopped and its file removed when dropped.
-struct Emulator {
-    child: Child,
-    address: String,
-    data: PathBuf,
-}
+/// The program, stopped when dropped.
+struct Running(Child);
 
-impl Emulator {
-    fn start(name: &str, options: &[&str]) -> Self {
-        let data = std::env::temp_dir().join(format!("sircnet-{name}-{}.txt", std::process::id()));
-        let _ = fs::remove_file(&data);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sircnet"))
-            .args(["--listen", "127.0.0.1:0", "--dial-delay-ms", "0", "--data"])
-            .arg(&data)
-            .args(options)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the program starts");
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().expect("piped above"))
-            .read_line(&mut line)
-            .expect("it says where it listens");
-        let address = line
-            .trim()
-            .strip_prefix("Listening on ")
-            .unwrap_or_else(|| panic!("unexpected: {line}"))
-            .to_string();
-        Self {
-            child,
-            address,
-            data,
-        }
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_file(&self.data);
-        let mut lock = self.data.clone().into_os_string();
-        lock.push(".lock");
-        let _ = fs::remove_file(lock);
+struct Emulator {
+    // Declared first, so that the program has stopped before its directory goes.
+    _program: Running,
+    address: SocketAddr,
+    data: PathBuf,
+    _directory: tempfile::TempDir,
+}
+
+impl Emulator {
+    fn start(options: &[&str]) -> Self {
+        let directory = tempfile::tempdir().expect("a directory can be made");
+        let data = directory.path().join("data.txt");
+        let mut program = Running(
+            Command::new(env!("CARGO_BIN_EXE_sircnet"))
+                .args(["--listen", "127.0.0.1:0", "--dial-delay-ms", "0", "--data"])
+                .arg(&data)
+                .args(options)
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("the program starts"),
+        );
+        let stdout = program.0.stdout.take().expect("piped above");
+        // Reading a pipe has no time limit, so it is left to a thread that can be given up on.
+        let (send, banner) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(stdout).read_line(&mut line);
+            let _ = send.send(read.map(|_| line));
+        });
+        let line = banner
+            .recv_timeout(PATIENCE)
+            .expect("it says where it listens in time")
+            .expect("its output can be read");
+        let address = line
+            .trim()
+            .strip_prefix("Listening on ")
+            .and_then(|address| address.parse().ok())
+            .unwrap_or_else(|| panic!("unexpected: {line}"));
+        Self {
+            _program: program,
+            address,
+            data,
+            _directory: directory,
+        }
+    }
+
+    fn kept(&self) -> String {
+        fs::read_to_string(&self.data).expect("something has been kept")
     }
 }
 
@@ -71,9 +88,11 @@ struct Console {
 impl Console {
     /// Plugs into the modem and turns echo off.
     fn plug_in(emulator: &Emulator) -> Self {
-        let stream = TcpStream::connect(&emulator.address).expect("it is listening");
+        let stream =
+            TcpStream::connect_timeout(&emulator.address, PATIENCE).expect("it is listening");
         stream
             .set_read_timeout(Some(PATIENCE))
+            .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
             .expect("a timeout can be set");
         let mut console = Self { stream, seq: 0 };
         console.write(b"ATE0\r");
@@ -107,15 +126,23 @@ impl Console {
         self.seq = 0;
     }
 
-    /// The next good packet.
-    fn packet(&mut self) -> Packet {
+    /// The next packet, damaged or not.
+    fn arrival(&mut self) -> Received {
         let deadline = Instant::now() + PATIENCE;
         let mut parser = Parser::default();
         loop {
             assert!(Instant::now() < deadline, "no packet came");
-            if let Some(Received::Packet(packet)) = parser.push(self.byte()) {
-                return packet;
+            if let Some(received) = parser.push(self.byte()) {
+                return received;
             }
+        }
+    }
+
+    /// The next packet, which must be a good one.
+    fn packet(&mut self) -> Packet {
+        match self.arrival() {
+            Received::Packet(packet) => packet,
+            Received::Damaged(seq) => panic!("packet {seq} is damaged"),
         }
     }
 
@@ -128,21 +155,21 @@ impl Console {
         self.write(&packet.encode());
     }
 
-    /// Sends a request of one packet, again if it is refused.
-    fn send(&mut self, kind: u8, body: &[u8]) {
+    /// Sends a request of one packet, again if it is refused. Returns how often it was.
+    fn send(&mut self, kind: u8, body: &[u8]) -> u32 {
         let bytes = Packet {
             kind,
             seq: self.seq,
             payload: body.to_vec(),
         }
         .encode();
-        for _ in 0..4 {
+        for refusals in 0..4 {
             self.write(&bytes);
             let answer = self.packet();
             assert_eq!(answer.seq, self.seq);
             if answer.kind == ACK {
                 self.seq = self.seq.wrapping_add(1);
-                return;
+                return refusals;
             }
             assert_eq!(answer.kind, NAK);
         }
@@ -151,9 +178,11 @@ impl Console {
 
     /// Takes a whole reply, acknowledging it.
     fn receive(&mut self) -> (u8, Vec<u8>) {
+        let deadline = Instant::now() + PATIENCE;
         let mut body = Vec::new();
         let mut last = None;
         loop {
+            assert!(Instant::now() < deadline, "the reply never ended");
             let packet = self.packet();
             self.control(ACK, packet.seq);
             if last == Some(packet.seq) {
@@ -184,10 +213,13 @@ impl Console {
         );
     }
 
+    /// Reads an announcement, found by its title in the list as the cartridge finds one.
     fn read_bulletin(&mut self) {
         let (kind, body) = self.ask(LIST, &[3, 0, 0, 0, 0, 20]);
-        assert_eq!((kind, body[0]), (ITEMS, 3));
-        let (kind, body) = self.ask(READ, &[2, 0, 1, 0, 0, 64]);
+        assert_eq!(kind, ITEMS);
+        let id = listed(&body, "Welcome to SIRCNET").expect("the welcome is listed");
+        let [high, low] = id.to_be_bytes();
+        let (kind, body) = self.ask(READ, &[2, high, low, 0, 0, 64]);
         assert_eq!(kind, TEXT);
         assert!(body.ends_with(b"(Placeholder announcement.)"));
     }
@@ -198,26 +230,49 @@ impl Console {
     }
 }
 
-/// A new topic on board 1, long enough to need its own lines in the reply.
+/// The ID of the item of `ITEMS` with `title`.
+fn listed(items: &[u8], title: &str) -> Option<u16> {
+    let mut items = Reader::new(items);
+    let _list = (items.u8()?, items.u16()?, items.u16()?, items.u16()?);
+    for _ in 0..items.u8()? {
+        let (id, _extra, name) = (items.u16()?, items.u16()?, items.string()?);
+        if name == title {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// Long enough that the topic read back takes two packets, though posting it takes one.
+const TITLE: &str = "A title of 24 characters";
+const LINE: &str = "abcdefghijklmnopqrstuvwxyz0123";
+
+/// A new topic on board 1.
 fn new_topic() -> Vec<u8> {
-    let mut body = vec![0, 0, 0, 1, 0, 1, 5];
-    body.extend(b"Hello");
-    body.extend([1, 9]);
-    body.extend(b"Anyone in");
-    body
+    let mut body = Writer::default();
+    body.u32(1);
+    body.u16(1);
+    body.string(TITLE);
+    body.lines(&[LINE, LINE, LINE].map(str::to_string));
+    body.0
+}
+
+/// The reply to a new topic that was kept, which is the first a caller starts.
+fn posted() -> (u8, Vec<u8>) {
+    (RESULT, vec![NEWTOPIC, 0, 0x03, 0xE8])
 }
 
 fn post(console: &mut Console) {
-    let posted = (RESULT, vec![NEWTOPIC, 0, 0x03, 0xE8]);
-    assert_eq!(console.ask(NEWTOPIC, &new_topic()), posted);
+    assert_eq!(console.ask(NEWTOPIC, &new_topic()), posted());
     let (kind, body) = console.ask(READ, &[0, 0x03, 0xE8, 0, 0, 8]);
     assert_eq!(kind, POSTS);
-    assert!(body.ends_with(b"Anyone in"));
+    assert!(body.len() > MAX_PAYLOAD, "it came in one packet");
+    assert!(body.ends_with(LINE.as_bytes()));
 }
 
 #[test]
 fn dial_log_in_read_post_and_hang_up() {
-    let emulator = Emulator::start("call", &[]);
+    let emulator = Emulator::start(&[]);
     let mut console = Console::plug_in(&emulator);
     console.dial();
     console.log_in();
@@ -225,14 +280,12 @@ fn dial_log_in_read_post_and_hang_up() {
     post(&mut console);
     console.log_off();
     // What was posted is in the file.
-    assert!(fs::read_to_string(&emulator.data)
-        .unwrap()
-        .contains("|Anyone in"));
+    assert!(emulator.kept().contains(LINE));
 }
 
 #[test]
 fn the_console_can_escape_and_hang_up() {
-    let emulator = Emulator::start("escape", &[]);
+    let emulator = Emulator::start(&[]);
     let mut console = Console::plug_in(&emulator);
     console.dial();
     console.log_in();
@@ -247,7 +300,7 @@ fn the_console_can_escape_and_hang_up() {
 
 #[test]
 fn line_noise_is_refused_and_the_call_goes_on() {
-    let emulator = Emulator::start("noise", &[]);
+    let emulator = Emulator::start(&[]);
     let mut console = Console::plug_in(&emulator);
     console.dial();
     console.write(b"~~ junk ~~");
@@ -278,40 +331,44 @@ fn line_noise_is_refused_and_the_call_goes_on() {
 
 #[test]
 fn damaged_packets_both_ways_are_sent_again() {
-    let emulator = Emulator::start("corrupt", &["--corrupt-every", "3"]);
+    // The third data packet each way is damaged.
+    let emulator = Emulator::start(&["--corrupt-every", "3"]);
     let mut console = Console::plug_in(&emulator);
     console.dial();
-    // A damaged reply fails its CRC here, and the NAK brings another.
-    let nak_damaged = |console: &mut Console, kind, body: &[u8]| {
-        console.send(kind, body);
-        let mut parser = Parser::default();
-        loop {
-            match parser.push(console.byte()) {
-                Some(Received::Damaged(seq)) => console.control(NAK, seq),
-                Some(Received::Packet(packet)) => {
-                    console.control(ACK, packet.seq);
-                    return packet.kind;
-                }
-                None => {}
-            }
-        }
-    };
     let hello = [1, 1, 0, 0, 0, 0, 1];
-    for _ in 0..4 {
-        assert_eq!(nak_damaged(&mut console, HELLO, &hello), WELCOME);
+    for _ in 0..2 {
+        assert_eq!(console.send(HELLO, &hello), 0);
+        assert_eq!(console.receive().0, WELCOME);
     }
+
+    // The third request is refused once, and the third reply fails its CRC.
+    assert_eq!(console.send(HELLO, &hello), 1);
+    let Received::Damaged(seq) = console.arrival() else {
+        panic!("the reply was not damaged");
+    };
+    console.control(NAK, seq);
+    let again = console.packet();
+    assert_eq!((again.kind, again.seq), (WELCOME, seq));
+    console.control(ACK, seq);
+
+    assert_eq!(console.send(HELLO, &hello), 0);
+    assert_eq!(console.receive().0, WELCOME);
 }
 
 #[test]
 fn a_dropped_call_can_be_redialled_without_posting_twice() {
     // The third packet the service sends is the reply to the post.
-    let emulator = Emulator::start("drop", &["--drop-after", "3"]);
+    let emulator = Emulator::start(&["--drop-after", "3"]);
     let mut console = Console::plug_in(&emulator);
     console.dial();
     console.log_in();
     console.send(NEWTOPIC, &new_topic());
+    // It was kept, and the reply saying so is the last thing before the line goes.
     let reply = console.packet();
+    assert_eq!((reply.kind, reply.payload), posted());
     console.expect(NO_CARRIER);
+    let kept = emulator.kept();
+    assert_eq!(kept.matches("topic ").count(), 1);
     // An acknowledgement that was already on its way must not spoil the redial.
     console.control(ACK, reply.seq);
 
@@ -319,6 +376,6 @@ fn a_dropped_call_can_be_redialled_without_posting_twice() {
     console.log_in();
     post(&mut console);
     console.log_off();
-    let kept = fs::read_to_string(&emulator.data).unwrap();
-    assert_eq!(kept.matches("|Anyone in").count(), 1);
+    // Posting it again changed nothing.
+    assert_eq!(emulator.kept(), kept);
 }
