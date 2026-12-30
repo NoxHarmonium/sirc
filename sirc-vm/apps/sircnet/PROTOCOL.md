@@ -36,7 +36,7 @@ the next command. An unknown command, or more than 40 characters from `AT` on, i
 | `ATO` | Return to the call | `CONNECT 2400`, or `NO CARRIER` with no call |
 | `ATDT number`, `ATDP number` | Dial by tone or pulse. Must be last on the line | see below |
 
-Several may share a line (`ATE0V1`). `ATDT` or `ATDP` during a call is `ERROR`.
+Several may share a line (`ATE0V1`), but `ATA` and `ATO` must be last, and `ATS0=` needs a digit after it. `ATDT` or `ATDP` during a call is `ERROR`.
 
 Each reply is CR LF, the text, CR LF. The texts are `OK`, `ERROR`, `CONNECT 2400`, `NO CARRIER`, `BUSY`, `NO DIALTONE`,
 `NO ANSWER` and `RING`.
