@@ -18,20 +18,41 @@ const STICK_THRESHOLD = 0.5;
 const canvas = document.getElementById("screen");
 const context = canvas.getContext("2d");
 const status = document.getElementById("status");
-const startButton = document.getElementById("start");
+const powerButton = document.getElementById("power");
+const fullscreenButton = document.getElementById("fullscreen");
+const tube = document.getElementById("tube");
+const choice = document.getElementById("choice");
+const cartridgeFile = document.getElementById("cartridge");
+const romFile = document.getElementById("rom");
+
+// The console while it is switched on. Switching it off drops this, which ends its frame loop.
+let session = null;
 
 // `tapped` keeps a key that went down and up again between two frames until a frame has seen it.
 let keys = 0, tapped = 0;
-for (const [type, pressed] of [["keydown", true], ["keyup", false]]) {
-  window.addEventListener(type, (event) => {
-    const bit = KEYS[event.code];
-    if (bit === undefined) return;
-    event.preventDefault();
-    keys = pressed ? keys | bit : keys & ~bit;
-    if (pressed) tapped |= bit;
-  });
+
+// Whether a key is meant for a control of the page's: Enter presses whichever has the focus, and a
+// list or a file picker takes the arrows too.
+function forThePage(event) {
+  const control = event.target.closest?.("button, summary, a, select, input");
+  return Boolean(control) && (event.code === "Enter" || control.matches("select, input"));
 }
-window.addEventListener("blur", () => { keys = 0; tapped = 0; });
+
+window.addEventListener("keydown", (event) => {
+  const bit = KEYS[event.code];
+  // While the console is off the keys work the page.
+  if (bit === undefined || !session || forThePage(event)) return;
+  event.preventDefault();
+  // A key still held from pressing a button is not a press on the pad.
+  if (event.repeat && !(keys & bit)) return;
+  keys |= bit;
+  tapped |= bit;
+});
+// A release always counts, wherever the focus has gone, so that no key sticks.
+window.addEventListener("keyup", (event) => { keys &= ~(KEYS[event.code] ?? 0); });
+
+const releaseKeys = () => { keys = 0; tapped = 0; };
+window.addEventListener("blur", releaseKeys);
 
 function gamepadBits(gamepad) {
   let bits = 0;
@@ -54,24 +75,27 @@ function ports() {
   return [keyboard | (first ? gamepadBits(first) : 0), second ? gamepadBits(second) : -1];
 }
 
-const loadModule = async () => {
-  const response = await fetch("sircle.wasm");
-  if (!response.ok) throw new Error("sircle.wasm is missing: run `make serve`");
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
-  return instance.exports;
+const fetchBytes = async (name) => {
+  const response = await fetch(name, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`${name} is missing`);
+  return new Uint8Array(await response.arrayBuffer());
 };
 
-// An image next to the page, if `make serve` was given one.
-const fetchImage = async (name) => {
-  const response = await fetch(name, { cache: "no-store" });
-  return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+const fileBytes = async (input) => {
+  const file = input.files[0];
+  return file ? new Uint8Array(await file.arrayBuffer()) : null;
 };
 
-let images = { rom: null, cartridge: null };
-
-function ready() {
-  startButton.disabled = !(images.rom || images.cartridge);
-  status.textContent = startButton.disabled ? "Choose a ROM and a cartridge." : "Ready.";
+// The system ROM and the cartridge the page is set to, either of which can be a file of the user's.
+async function chosenImages() {
+  const rom = await fileBytes(romFile) ?? await fetchBytes("system-rom.bin");
+  let cartridge = null;
+  if (choice.value === "file") {
+    cartridge = await fileBytes(cartridgeFile);
+    if (!cartridge) throw new Error("Choose a cartridge file first, or pick another cartridge.");
+  }
+  else if (choice.value) cartridge = await fetchBytes(choice.value);
+  return { rom, cartridge };
 }
 
 async function startAudio(sampleRate) {
@@ -80,10 +104,10 @@ async function startAudio(sampleRate) {
   const node = new AudioWorkletNode(audio, "sircle", { outputChannelCount: [2] });
   node.connect(audio.destination);
   await audio.resume();
-  return node.port;
+  return { port: node.port, close: () => audio.close() };
 }
 
-async function run(wasm) {
+async function run(wasm, images, current) {
   const text = () => new TextDecoder().decode(
     new Uint8Array(wasm.memory.buffer, wasm.sirc_error(), wasm.sirc_error_length()));
   for (const [image, buffer] of [[images.rom, wasm.sirc_rom_buffer], [images.cartridge, wasm.sirc_cartridge_buffer]]) {
@@ -93,11 +117,12 @@ async function run(wasm) {
   }
   if (!wasm.sirc_start()) throw new Error(text());
 
-  const speaker = await startAudio(wasm.sirc_sample_rate());
+  current.speaker = await startAudio(wasm.sirc_sample_rate());
   let due = performance.now();
   let shown = 0, spent = 0, since = due;
 
   const tick = (now) => {
+    if (session !== current) return;
     // Real time sets the pace, not the display's refresh rate. After a long gap (a hidden tab), or
     // on a computer that cannot keep up, the console slows down and does not race to catch up.
     const period = 1000 / (wasm.sirc_frame_rate() || 60);
@@ -112,14 +137,14 @@ async function run(wasm) {
         due += period;
         ran = true;
         const sound = new Int16Array(wasm.memory.buffer, wasm.sirc_sound(), wasm.sirc_sound_length()).slice();
-        speaker.postMessage(sound, [sound.buffer]);
+        current.speaker.port.postMessage(sound, [sound.buffer]);
         if (!running) {
-          status.textContent = "The program stopped the console.";
+          halt(current, "The program stopped the console. Power off to start again.");
           return;
         }
       }
     } catch (error) {
-      status.textContent = `The simulator stopped: ${text() || error.message}`;
+      halt(current, `The simulator stopped: ${text() || error.message}`);
       return;
     }
     const [width, height] = [wasm.sirc_width(), wasm.sirc_height()];
@@ -138,27 +163,83 @@ async function run(wasm) {
   requestAnimationFrame(tick);
 }
 
-async function main() {
-  const wasm = await loadModule();
-  images = { rom: await fetchImage("rom.bin"), cartridge: await fetchImage("cartridge.bin") };
-  for (const name of ["rom", "cartridge"]) {
-    document.getElementById(name).addEventListener("change", async (event) => {
-      const file = event.target.files[0];
-      images[name] = file ? new Uint8Array(await file.arrayBuffer()) : null;
-      ready();
-    });
+function leaveFullScreen() {
+  fullscreenButton.disabled = true;
+  if (document.fullscreenElement) document.exitFullscreen();
+}
+
+// The console has stopped by itself. Its last picture stays, and the page comes back with the reason,
+// which is not on show in full screen.
+function halt(current, message) {
+  current.speaker.close();
+  current.speaker = null;
+  releaseKeys();
+  leaveFullScreen();
+  status.textContent = message;
+}
+
+function powerOff() {
+  session.speaker?.close();
+  session = null;
+  releaseKeys();
+  leaveFullScreen();
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  document.body.classList.remove("on");
+  powerButton.textContent = "Power on";
+  choice.disabled = cartridgeFile.disabled = romFile.disabled = false;
+  status.textContent = "Off.";
+}
+
+// A new instance of the module each time, so nothing is left over from the last run.
+async function powerOn(module) {
+  const current = {};
+  session = current;
+  powerButton.textContent = "Power off";
+  powerButton.disabled = true;
+  choice.disabled = cartridgeFile.disabled = romFile.disabled = true;
+  status.textContent = "Loading...";
+  try {
+    const { exports } = await WebAssembly.instantiate(module, {});
+    const images = await chosenImages();
+    await run(exports, images, current);
+    document.body.classList.add("on");
+    fullscreenButton.disabled = false;
+  } catch (error) {
+    powerOff();
+    status.textContent = error.message;
   }
-  startButton.addEventListener("click", async () => {
-    startButton.disabled = true;
-    startButton.blur();
-    document.getElementById("pickers").hidden = true;
-    try {
-      await run(wasm);
-    } catch (error) {
-      status.textContent = error.message;
-    }
+  powerButton.disabled = false;
+}
+
+async function main() {
+  const module = await WebAssembly.compile(await fetchBytes("sircle.wasm"));
+
+  // `make serve CARTRIDGE=path` puts one more beside the page.
+  // It is optional, so no answer at all counts as not there.
+  if (await fetch("cartridge.bin", { method: "HEAD" }).then((response) => response.ok, () => false)) {
+    choice.add(new Option("Local cartridge", "cartridge.bin"), 0);
+    choice.selectedIndex = 0;
+  }
+  const showFilePicker = () => { cartridgeFile.hidden = choice.value !== "file"; };
+  choice.addEventListener("change", showFilePicker);
+  showFilePicker();
+
+  // Clicked with the mouse, it should not keep Enter from the console.
+  const summary = document.querySelector("summary");
+  summary.addEventListener("click", (event) => { if (event.detail) summary.blur(); });
+
+  powerButton.addEventListener("click", () => {
+    powerButton.blur();
+    if (session) powerOff();
+    else powerOn(module);
   });
-  ready();
+  fullscreenButton.hidden = !document.fullscreenEnabled;
+  fullscreenButton.addEventListener("click", () => {
+    fullscreenButton.blur();
+    tube.requestFullscreen();
+  });
+  powerButton.disabled = false;
+  status.textContent = "Ready.";
 }
 
 main().catch((error) => { status.textContent = error.message; });
