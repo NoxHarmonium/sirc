@@ -23,4 +23,5 @@ pub mod line;
 pub mod link;
 pub mod modem;
 pub mod packet;
+pub mod records;
 pub mod server;
