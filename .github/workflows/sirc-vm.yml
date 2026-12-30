@@ -121,13 +121,22 @@ jobs:
         run: |
           export DISPLAY=:99
           sudo Xvfb -ac :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &
-          source <(cargo llvm-cov --manifest-path=../sirc-vm/Cargo.toml show-env --export-prefix)
           failed=()
+          run_example() {
+            echo "::group::$1"
+            make -C "$1" clean check || failed+=("$1")
+            echo "::endgroup::"
+          }
+          # These spend minutes in the simulator, which coverage instrumentation slows down a lot, so
+          # they run first, without it. What they cover is left out of the report.
+          slow="crash-menu demo-scene serial-fractal"
+          for example in $slow; do run_example "$example"; done
+          # The instrumented build comes second, so that its binaries are there for the report
+          source <(cargo llvm-cov --manifest-path=../sirc-vm/Cargo.toml show-env --export-prefix)
           for makefile in */Makefile; do
             example="$(dirname "$makefile")"
-            echo "::group::$example"
-            make -C "$example" clean check || failed+=("$example")
-            echo "::endgroup::"
+            case " $slow " in *" $example "*) continue ;; esac
+            run_example "$example"
           done
           cargo llvm-cov --manifest-path=../sirc-vm/Cargo.toml report --codecov --output-path codecov-examples.json
           if [ "${#failed[@]}" -gt 0 ]; then

@@ -10,7 +10,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $STAR_MAP                  #0xF000      ; Background 4's map is the title's
 .EQU $RAIN_MAP                  #0xF400

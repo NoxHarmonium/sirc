@@ -178,7 +178,17 @@ impl Link {
         );
     }
 
+    /// Drops a part packet that has stalled. Looked at before a byte is taken as well as on a tick,
+    /// so that a late byte cannot finish one however seldom the ticks come.
+    fn expire_partial(&mut self, now: u64) {
+        if self.parser.mid_packet() && now >= self.last_byte + STALL_MS {
+            let seq = self.parser.abandon();
+            self.reply(NAK, seq);
+        }
+    }
+
     pub fn receive(&mut self, byte: u8, now: u64) -> Event {
+        self.expire_partial(now);
         self.last_byte = now;
         let event = match self.parser.push(byte) {
             None => Event::Nothing,
@@ -192,10 +202,7 @@ impl Link {
     }
 
     pub fn tick(&mut self, now: u64) -> Event {
-        if self.parser.mid_packet() && now >= self.last_byte + STALL_MS {
-            let seq = self.parser.abandon();
-            self.reply(NAK, seq);
-        }
+        self.expire_partial(now);
         let due = self.in_flight.as_ref().is_some_and(|f| now >= f.deadline);
         let event = if due {
             self.resend(now)
@@ -219,6 +226,11 @@ impl Link {
     }
 
     fn packet(&mut self, packet: Packet, now: u64) -> Event {
+        // An ACK or NAK has no payload and no more bit. One that has is ignored, and is never data.
+        let control = matches!(packet.kind & !MORE, ACK | NAK);
+        if control && (packet.kind & MORE != 0 || !packet.payload.is_empty()) {
+            return Event::Nothing;
+        }
         let awaited = self.in_flight.as_ref().map(|f| f.packet.seq);
         match packet.kind {
             ACK if awaited == Some(packet.seq) => {
@@ -238,6 +250,20 @@ impl Link {
         }
     }
 
+    /// Whether a new data packet can be the next part of a message.
+    fn fits(&self, packet: &Packet) -> bool {
+        let so_far = self
+            .incoming
+            .as_ref()
+            .map_or(0, |message| message.body.len());
+        let same_type = self
+            .incoming
+            .as_ref()
+            .is_none_or(|message| message.kind == packet.kind & !MORE);
+        let empty_fragment = packet.kind & MORE != 0 && packet.payload.is_empty();
+        same_type && !empty_fragment && so_far + packet.payload.len() <= MAX_MESSAGE
+    }
+
     fn data(&mut self, packet: Packet) -> Event {
         self.data_received += 1;
         if self.faults.corrupts(self.data_received) {
@@ -245,25 +271,28 @@ impl Link {
             self.reply(NAK, packet.seq);
             return Event::Nothing;
         }
-        self.reply(ACK, packet.seq);
         if self.accepted == Some(packet.seq) {
+            self.reply(ACK, packet.seq);
             return Event::Nothing;
         }
+        // Refused before anything changes, so that what has arrived of a message is kept.
+        if !self.fits(&packet) {
+            debug!("Refusing a fragment that cannot belong to a message");
+            self.reply(NAK, packet.seq);
+            return Event::Nothing;
+        }
+        self.reply(ACK, packet.seq);
         self.accepted = Some(packet.seq);
         // The other end has moved on, so what was being sent to it is of no use.
         self.in_flight = None;
         self.queue.clear();
         self.hang_up_when_sent = false;
         let kind = packet.kind & !MORE;
-        let mut message = match self.incoming.take() {
-            Some(message) if message.kind == kind => message,
-            _ => Message {
-                kind,
-                body: Vec::new(),
-            },
-        };
+        let mut message = self.incoming.take().unwrap_or_else(|| Message {
+            kind,
+            body: Vec::new(),
+        });
         message.body.extend(packet.payload);
-        message.body.truncate(MAX_MESSAGE);
         if packet.kind & MORE == 0 {
             Event::Message(message)
         } else {
@@ -382,6 +411,79 @@ mod tests {
         assert_eq!(link.take_output(), [0u8; 0]);
         link.tick(STALL_MS);
         assert_eq!(packets(&link.take_output()), [control(NAK, 5)]);
+    }
+
+    fn data_packet(kind: u8, seq: u8, payload: &[u8]) -> Packet {
+        Packet {
+            kind,
+            seq,
+            payload: payload.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_malformed_acknowledgement_changes_nothing() {
+        let mut link = Link::default();
+        link.send(&long_message(), false, 0);
+        link.take_output();
+        for bad in [
+            data_packet(ACK, 0, b"x"),
+            data_packet(NAK, 0, b"x"),
+            data_packet(ACK | MORE, 0, b""),
+            data_packet(NAK | MORE, 0, b""),
+        ] {
+            assert_eq!(feed(&mut link, &bad, 0), Event::Nothing);
+            assert_eq!(link.take_output(), [0u8; 0]);
+        }
+        // The reply is still waiting for its first ACK.
+        feed(&mut link, &control(ACK, 0), 0);
+        assert_eq!(packets(&link.take_output())[0].seq, 1);
+    }
+
+    #[test]
+    fn a_late_byte_does_not_finish_a_stalled_packet() {
+        let mut link = Link::default();
+        let bytes = data_packet(1, 0, b"hello").encode();
+        for &byte in &bytes[..5] {
+            link.receive(byte, 0);
+        }
+        for &byte in &bytes[5..] {
+            assert_eq!(link.receive(byte, STALL_MS + 1), Event::Nothing);
+        }
+        assert_eq!(packets(&link.take_output()), [control(NAK, 0)]);
+    }
+
+    #[test]
+    fn a_fragment_that_does_not_belong_is_refused_and_the_rest_kept() {
+        let mut link = Link::default();
+        feed(&mut link, &data_packet(6 | MORE, 0, b"ab"), 0);
+        for bad in [data_packet(8, 1, b""), data_packet(6 | MORE, 1, b"")] {
+            assert_eq!(feed(&mut link, &bad, 0), Event::Nothing);
+        }
+        assert_eq!(
+            packets(&link.take_output()),
+            [control(ACK, 0), control(NAK, 1), control(NAK, 1)]
+        );
+        let Event::Message(message) = feed(&mut link, &data_packet(6, 1, b"cd"), 0) else {
+            panic!("no message");
+        };
+        assert_eq!(message.body, b"abcd");
+    }
+
+    #[test]
+    fn a_message_too_long_is_refused_and_not_cut_short() {
+        let mut link = Link::default();
+        let full = [b'a'; MAX_PAYLOAD];
+        let whole = u8::try_from(MAX_MESSAGE / MAX_PAYLOAD).unwrap();
+        for seq in 0..whole {
+            feed(&mut link, &data_packet(6 | MORE, seq, &full), 0);
+        }
+        link.take_output();
+        assert_eq!(
+            feed(&mut link, &data_packet(6, whole, b"x"), 0),
+            Event::Nothing
+        );
+        assert_eq!(packets(&link.take_output()), [control(NAK, whole)]);
     }
 
     #[test]
