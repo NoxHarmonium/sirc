@@ -1,12 +1,21 @@
-; The system ROM's routines that the demo calls. Entry n of its jump table is at 0x0020_0210 + 2n.
+; The system ROM's routines that the examples call. Entry n of its jump table is at 0x0020_0210 + 2n.
+; (rom.sasm, beside this file, is something else: the minimal ROM most examples run on.)
 .EQU $ROM_MEM_COPY              #0x0220
 .EQU $ROM_MEM_FILL              #0x0224
 .EQU $ROM_VID_INIT              #0x022A
+.EQU $ROM_VID_FILL_MAP         #0x022E
+.EQU $ROM_TXT_INIT             #0x0232
+.EQU $ROM_TXT_AT               #0x0234
+.EQU $ROM_TXT_PUTS             #0x0238
 .EQU $ROM_SPR_CLEAR             #0x023E
 .EQU $ROM_SND_INIT              #0x0250
 .EQU $ROM_PAD_READ              #0x0254
 .EQU $ROM_PAD_HELD              #0x0256
 .EQU $ROM_PAD_PRESSED           #0x0258
+.EQU $ROM_SER_INIT             #0x025E
+.EQU $ROM_SER_PUTC             #0x0260
+.EQU $ROM_SER_POLL             #0x0264
+.EQU $ROM_MATH_FIXMUL          #0x0278
 .EQU $ROM_RAND                  #0x027C
 .EQU $ROM_VID_UPLOAD_LIST       #0x02B2
 .EQU $ROM_SND_STOP_ALL          #0x02BE ; The last two came in ROM 0.2.0

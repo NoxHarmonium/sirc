@@ -5,7 +5,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $SWELL_WINDOW              #0xD800      ; music.py's bases, seen through the window
 .EQU $CITY_WINDOW               #0xC800

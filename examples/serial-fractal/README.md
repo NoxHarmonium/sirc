@@ -29,7 +29,7 @@ computer only). `make play` opens both windows at once. **Start** (Enter) quits,
 | --- | --- |
 | `make play-listen`, `make play-connect` | One console each, in a window |
 | `make play` | Both, from one terminal |
-| `make check` | Both with no window; fails unless each ends with the whole, expected picture and both drew some of it |
+| `make check` | Both with no window; fails unless each ends with the whole, expected picture and both drew some of it and heard the other's last word |
 
 The programs start through the released system ROM in `roms/`, or `SYSTEM_ROM=path`. The ROM plays its jingle at
 start-up, so the simulator needs `--enable-audio`.
@@ -39,16 +39,18 @@ start-up, so the simulator needs `--enable-audio`.
 Both consoles run the same cartridge.
 
 1. Each sends `H` twice a second until it hears the other. Then each draws a number from how long it has been
-   waiting, and the higher one leads.
+   waiting, and the higher one leads. If the numbers tie, both draw again. Each number is sent with its round, so a
+   repeat of a tied one cannot be mistaken for the new one.
 2. The follower asks for a band (a row of tiles, four dot rows). The leader hands out the next one, and takes one
    itself whenever it has nothing to do, so whichever console is quicker draws more.
 3. Every dot row is sent as soon as it is drawn, 64 bytes, two dots a byte, and appears on the other screen.
-4. The leader says it has everything, the follower answers, and both stop.
+4. The leader says it has everything, the follower answers, and both stop. One that waits a minute for the other's
+   last word says that the other stopped.
 
 | Message | From | Meaning |
 | --- | --- | --- |
 | `H` | either | Is anyone there? |
-| `N` hi lo | either | My number in the draw for leader |
+| `N` round, hi, lo | either | My number in this round of the draw for leader |
 | `A` | follower | Give me a band |
 | `W` band | leader | Draw this one |
 | `D` row, 64 bytes | either | A finished dot row |
@@ -62,7 +64,8 @@ What it uses:
 - **Serial channel B** at 38,400 baud. It has its pins only while `PORT_MODE` has port 2 in serial mode. Received
   characters raise IRQ2, and the handler puts them in a ring that the program empties between dots.
 - **ROM routines**: `SER_INIT`, `SER_PUTC`, `SER_POLL`, `MATH_FIXMUL` (16.16, so a dot is up to 96 calls),
-  `VID_INIT`, `TXT_*`, `PAD_*` and `MEM_COPY`.
+  `VID_INIT`, `VID_FILL_MAP`, `TXT_*`, `PAD_*`, `MEM_COPY`
+  and `MEM_FILL`. `SER_INIT` also switches port 2 to serial mode.
 - **Video**: the picture is one layer of 896 different tiles, kept in working memory and copied a band a frame in
   vertical blanking. A band's palette says who drew it.
 

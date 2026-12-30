@@ -12,7 +12,7 @@
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
-.INC "rom.sinc"
+.INC "../common/rom.sinc"
 
 .EQU $CUTOFF                    #20          ; About 400 Hz
 .EQU $TICK                      #8
