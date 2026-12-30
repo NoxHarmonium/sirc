@@ -1,0 +1,43 @@
+# The service as it was on the day it closed. Everything here is a placeholder, to be replaced with the
+# real lore.
+#
+#   member <id> <face> <handle>                 face: six digits, 0 to 7
+#   topic <id> <board> <title>                  boards: 1 General, 2 Games, 3 Help, 4 Buy and swap
+#   post <topic> <mm-dd> <member> <number>      number is 0 in this file
+#   news <id> <mm-dd> <title>                   world news
+#   page <id> <mm-dd> <title>                   SIRCNET news and tips
+#   download <id> <title>
+#   |text                                       a line of the record above, at most 30 characters
+#
+# Titles are at most 24 characters. Oldest comes first.
+
+member 19930001 120340 OWNER
+member 19930002 301052 MEMBER2
+
+topic 1 1 Placeholder topic
+post 1 01-01 19930002 0
+|(Placeholder post.)
+post 1 01-02 19930001 0
+|(Placeholder reply.)
+topic 2 2 Placeholder game talk
+post 2 01-03 19930001 0
+|(Placeholder post.)
+topic 3 3 Placeholder question
+post 3 01-04 19930002 0
+|(Placeholder post.)
+topic 4 4 Placeholder swap
+post 4 01-05 19930002 0
+|(Placeholder post.)
+
+news 1 01-01 Placeholder headline
+|(Placeholder story.)
+
+page 1 01-01 Welcome to SIRCNET
+|(Placeholder announcement.)
+page 2 01-02 Placeholder tip
+|(Placeholder tip.)
+page 3 01-03 Closing notice
+|(Placeholder closing notice.)
+
+download 1 Placeholder download
+|(Placeholder file.)
