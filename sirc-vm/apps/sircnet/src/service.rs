@@ -1,18 +1,18 @@
 //! The service: what each request gets back, and keeping what you add.
 
 use std::fmt::Write as _;
-use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::PathBuf;
+use std::path::Path;
 
 use log::warn;
 
+use crate::data_file::DataFile;
 use crate::line::Service;
 use crate::link::Message;
 use crate::message::{Reader, Writer};
 use crate::records::{
     is_name, is_text, Article, Face, Member, Post, Records, Shelf, Topic, ARCHIVE, BOARDS,
-    HANDLE_LENGTH, LARGEST_MEMBER_ID, LINE_WIDTH, POST_LINES, TITLE_LENGTH,
+    FIRST_ADDED_TOPIC, HANDLE_LENGTH, LARGEST_MEMBER_ID, LINE_WIDTH, POST_LINES, TITLE_LENGTH,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -41,7 +41,6 @@ const MOST_LINES: u8 = 64;
 const MOST_PER_TOPIC: usize = 999;
 /// The most that what you add may come to.
 const MOST_ADDED: usize = 1 << 20;
-const FIRST_ADDED_TOPIC: u16 = 1000;
 
 /// The status byte of a `RESULT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +86,7 @@ pub struct Sircnet {
     records: Records,
     /// What has been added, as it is written in the file.
     added: String,
-    file: Option<PathBuf>,
+    file: Option<DataFile>,
     clock: Box<dyn Fn() -> Stamp>,
     /// The member on the line, once `HELLO` has said.
     caller: Option<u32>,
@@ -117,17 +116,13 @@ fn page<T>(all: &[T], start: u16, count: u8, most: u8) -> &[T] {
 impl Sircnet {
     /// Opens the archive, with what `file` holds added to it. Nothing is kept between runs without
     /// a file.
-    pub fn open(file: Option<PathBuf>, clock: Box<dyn Fn() -> Stamp>) -> io::Result<Self> {
-        let added = match &file {
-            Some(path) => match fs::read_to_string(path) {
-                Ok(added) => added,
-                Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-                Err(error) => return Err(error),
-            },
-            None => String::new(),
-        };
+    pub fn open(path: Option<&Path>, clock: Box<dyn Fn() -> Stamp>) -> io::Result<Self> {
+        let file = path.map(DataFile::open).transpose()?;
+        let added = file
+            .as_ref()
+            .map_or_else(|| Ok(String::new()), DataFile::read)?;
         let mut records = Records::default();
-        let named = file.as_deref().map(|path| path.display().to_string());
+        let named = path.map(|path| path.display().to_string());
         for (name, source) in [
             ("archive.txt", ARCHIVE),
             (named.as_deref().unwrap_or_default(), &added),
@@ -148,9 +143,6 @@ impl Sircnet {
     /// Writes `addition` to the file and then takes it in, so that nothing is said to be done that
     /// has not been kept.
     fn add(&mut self, addition: &str) -> Result<(), Status> {
-        if self.added.len() + addition.len() > MOST_ADDED {
-            return Err(Status::Full);
-        }
         // A file edited by hand may not end its last line.
         let gap = if self.added.is_empty() || self.added.ends_with('\n') {
             ""
@@ -158,16 +150,14 @@ impl Sircnet {
             "\n"
         };
         let added = format!("{}{gap}{addition}", self.added);
-        if let Some(path) = &self.file {
-            // Written beside the file and renamed, so that a killed run cannot leave half of it.
-            let mut beside = path.clone().into_os_string();
-            beside.push(".new");
-            fs::write(&beside, &added)
-                .and_then(|()| fs::rename(&beside, path))
-                .map_err(|error| {
-                    warn!("Cannot keep what was posted: {error}");
-                    Status::Full
-                })?;
+        if added.len() > MOST_ADDED {
+            return Err(Status::Full);
+        }
+        if let Some(file) = &self.file {
+            file.replace(&self.added, &added).map_err(|error| {
+                warn!("Cannot keep what was posted: {error}");
+                Status::Full
+            })?;
         }
         self.records.load(addition).map_err(|_| Status::BadField)?;
         self.added = added;
@@ -296,6 +286,10 @@ impl Sircnet {
             Some(asked)
         };
         let (kind, board, start, count) = read().ok_or(Status::BadRequest)?;
+        // Only topics are listed by board.
+        if kind != 1 && board != 0 {
+            return Err(Status::BadRequest);
+        }
         let items = self.items(kind, board)?;
         let wanted = page(&items, start, count, MOST_ITEMS);
         let mut body = Writer::default();

@@ -9,7 +9,8 @@
 #   download <id> <title>
 #   |text                                       a line of the record above, at most 30 characters
 #
-# Titles are at most 24 characters. Oldest comes first.
+# Titles are at most 24 characters. Oldest comes first. A topic numbered 1000 or above was started by a
+# caller and must have a post; number your own below that.
 
 member 19930001 120340 OWNER
 member 19930002 301052 MEMBER2
