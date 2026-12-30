@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Runs two simulators with their serial channel B joined over TCP on this computer.
 
-    run.py --check VM [ARGS...]     no windows; fails unless both drew the same, right picture
+    run.py --check VM [ARGS...]     no windows; fails unless both drew the same, right picture, and a
+                                    repeated number from a tied draw does not choose the leader
     run.py --windows VM [ARGS...]   a window each; Enter in a window quits that console
 
 VM [ARGS...] is the simulator's command with everything both consoles share.
 """
 
 import hashlib
+import re
 import socket
 import struct
 import subprocess
@@ -21,7 +23,7 @@ from pathlib import Path
 TIMEOUT = 240
 
 # Word addresses in working memory, as in serial-fractal.sasm
-ROLE, ROWS_HAD, ALONE, BAND_OWNER, PICTURE = 0x0203, 0x020B, 0x020C, 0x0240, 0x4000
+ROLE, ROWS_HAD, ALONE, GOODBYE, BAND_OWNER, PICTURE = 0x0203, 0x020B, 0x020C, 0x020D, 0x0240, 0x4000
 BANDS, DOT_ROWS, PICTURE_WORDS = 28, 112, 0x3800
 
 
@@ -45,16 +47,21 @@ def listening(port):
     return False
 
 
+def wait_listening(console, port):
+    """Until the console has its port, or has ended. One that takes a minute is stopped."""
+    deadline = time.monotonic() + 60
+    while not listening(port) and console.poll() is None:
+        if time.monotonic() > deadline:
+            console.kill()
+            break
+        time.sleep(0.1)
+
+
 def start_both(command, extras, logs):
     """The listener, then the other once it can connect."""
     port = free_port()
     listener = start(command, f"tcp:{port}", extras[0], logs[0])
-    deadline = time.monotonic() + 60
-    while not listening(port) and listener.poll() is None:
-        if time.monotonic() > deadline:
-            listener.kill()
-            break
-        time.sleep(0.1)
+    wait_listening(listener, port)
     # If the listener never got that far, the other is refused, which the caller reports
     return listener, start(command, f"tcp-connect:127.0.0.1:{port}", extras[1], logs[1])
 
@@ -85,6 +92,7 @@ def read_result(directory):
         "role": words[ROLE],
         "rows": words[ROWS_HAD],
         "alone": words[ALONE],
+        "goodbye": words[GOODBYE],
         "owners": words[BAND_OWNER : BAND_OWNER + BANDS],
         "picture": ram[PICTURE * 2 : (PICTURE + PICTURE_WORDS) * 2],
         "finished": "r7: 0x1," in (directory / "registers").read_text(),
@@ -99,6 +107,8 @@ def problems(results, expected):
             yield f"the {name} has {result['rows']} of {DOT_ROWS} rows"
         if result["alone"]:
             yield f"the {name} gave up on the other console"
+        if not result["goodbye"]:
+            yield f"the {name} never heard the other's last word"
     if sorted(result["role"] for result in results) != [1, 2]:
         yield "there is not one leader and one follower"
     if results[0]["owners"] != results[1]["owners"]:
@@ -112,7 +122,87 @@ def problems(results, expected):
         yield f"the picture is not the expected one (SHA-256 {digest})"
 
 
+def read_until(link, pattern, repeat=b""):
+    """Reads until the pattern turns up, sending `repeat` meanwhile. Gives up after 30 seconds."""
+    deadline = time.monotonic() + 30
+    seen = b""
+    link.settimeout(0.2)
+    while time.monotonic() < deadline:
+        link.sendall(repeat)
+        time.sleep(0.1)
+        try:
+            chunk = link.recv(4096)
+            if not chunk:
+                break
+            seen += chunk
+        except socket.timeout:
+            pass
+        match = re.search(pattern, seen, re.DOTALL)
+        if match:
+            return match
+    raise OSError(f"the console never sent {pattern!r}")
+
+
+def replay_tie(link):
+    """Stands in for the other console: ties the draw, then says the tied number again."""
+    tied = b"N\x00" + read_until(link, rb"N\x00(..)", repeat=b"H")[1]
+    link.sendall(tied)
+    read_until(link, rb"N\x01..")  # A new number, for round 1
+    link.sendall(tied)
+    # Let what was already on its way arrive. Only a console with no leader yet still says 'H'.
+    end = time.monotonic() + 1
+    while time.monotonic() < end:
+        try:
+            link.recv(4096)
+        except socket.timeout:
+            pass
+    read_until(link, rb"H")
+    link.sendall(b"N\x01\xff\xff")  # Higher than the console's, so it follows, and asks for work
+    read_until(link, rb"A")
+
+
+def election_problem(command):
+    """Two real consoles hardly ever tie, so the draw is tried with one and a stand-in."""
+    port = free_port()
+    with tempfile.TemporaryFile("w+", errors="replace") as log:
+        console = start(command, f"tcp:{port}", [], log)
+        try:
+            wait_listening(console, port)
+            with socket.create_connection(("127.0.0.1", port), timeout=30) as link:
+                replay_tie(link)
+            return None
+        except OSError as error:
+            log.seek(0)
+            print(log.read()[-2000:])
+            return f"after a tied draw, {error}"
+        finally:
+            console.kill()
+            console.wait()
+
+
+def show(logs):
+    """The end of what each console wrote."""
+    for name, log in zip(("listener", "connector"), logs):
+        log.seek(0)
+        print(f"--- {name} ---")
+        print(log.read()[-2000:])
+
+
+def play(command):
+    logs = [tempfile.TemporaryFile("w+", errors="replace") for _ in range(2)]
+    # Quitting one console leaves the other to finish by itself; one that fails stops both
+    if wait_for(start_both(command, [[], []], logs), None):
+        return 0
+    show(logs)
+    print("serial-fractal: a simulator failed")
+    return 1
+
+
 def check(command):
+    problem = election_problem(command)
+    if problem:
+        print(f"serial-fractal: {problem}")
+        return 1
     expected = Path("serial-fractal.expected").read_text().split()[0]
     with tempfile.TemporaryDirectory() as temporary:
         directories = [Path(temporary) / name for name in ("listener", "connector")]
@@ -130,10 +220,9 @@ def check(command):
             found = list(problems(results, expected))
         else:
             found = ["a simulator failed"]
+        if found:
+            show(logs)
         for log in logs:
-            if found:
-                log.seek(0)
-                print(log.read()[-2000:])
             log.close()
     for problem in found:
         print(f"serial-fractal: {problem}")
@@ -145,11 +234,7 @@ def main():
     if mode == "--check":
         return check(command)
     if mode == "--windows":
-        consoles = start_both(command, [[], []], [tempfile.TemporaryFile("w+") for _ in range(2)])
-        # Closing one window leaves the other to finish by itself
-        for console in consoles:
-            console.wait()
-        return 0
+        return play(command)
     print(__doc__)
     return 2
 
