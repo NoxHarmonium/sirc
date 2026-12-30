@@ -18,6 +18,7 @@
 //!
 //! The modem and link read no clock or socket: bytes and the time in milliseconds are handed in, so a test can run a call without waiting for it.
 
+pub mod data_file;
 pub mod line;
 pub mod link;
 pub mod message;

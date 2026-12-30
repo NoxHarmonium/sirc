@@ -67,7 +67,7 @@ fn main() -> ExitCode {
         corrupt_every: args.corrupt_every,
         drop_after: args.drop_after,
     };
-    let mut service = match Sircnet::open(Some(args.data.clone()), Box::new(local_time)) {
+    let mut service = match Sircnet::open(Some(&args.data), Box::new(local_time)) {
         Ok(service) => service,
         Err(failure) => {
             error!("Cannot read {}: {failure}", args.data.display());

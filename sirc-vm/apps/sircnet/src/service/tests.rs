@@ -1,3 +1,6 @@
+use std::fs;
+use std::path::PathBuf;
+
 use super::*;
 
 const ME: u32 = 12_345_678;
@@ -11,7 +14,7 @@ fn clock() -> Stamp {
     }
 }
 
-fn open(file: Option<PathBuf>) -> Sircnet {
+fn open(file: Option<&Path>) -> Sircnet {
     Sircnet::open(file, Box::new(clock)).unwrap()
 }
 
@@ -172,32 +175,86 @@ fn articles_and_downloads_can_be_had() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
 
+/// A data file in a directory of its own, which goes when dropped.
+fn scratch() -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("data.txt");
+    (directory, path)
+}
+
+fn join(service: &mut Sircnet, id: u32, handle: &str) -> (u8, u16) {
+    ask(service, HELLO, &hello(id));
+    status(service, PROFILE, &profile(handle))
+}
+
 #[test]
 fn what_is_added_is_there_next_time() {
-    let path = std::env::temp_dir().join(format!("sircnet-{}.txt", std::process::id()));
-    let _ = fs::remove_file(&path);
-    let mut service = open(Some(path.clone()));
-    ask(&mut service, HELLO, &hello(ME));
-    status(&mut service, PROFILE, &profile("Sam"));
+    let (_directory, path) = scratch();
+    let mut service = open(Some(&path));
+    join(&mut service, ME, "Sam");
     status(&mut service, NEWTOPIC, &new_topic(1, "Kept", " spaced "));
+    drop(service);
 
-    let service = open(Some(path.clone()));
+    let service = open(Some(&path));
     let topic = service.records.topics.last().unwrap();
     assert_eq!(
         (topic.title.as_str(), topic.posts[0].lines[0].as_str()),
         ("Kept", " spaced ")
     );
     assert_eq!(service.records.members[&ME].handle, "Sam");
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
 fn a_file_with_no_last_newline_can_still_be_added_to() {
-    let path = std::env::temp_dir().join(format!("sircnet-hand-{}.txt", std::process::id()));
+    let (_directory, path) = scratch();
     fs::write(&path, "member 9 000000 Alice").unwrap();
-    let mut service = open(Some(path.clone()));
-    ask(&mut service, HELLO, &hello(9));
-    assert_eq!(status(&mut service, PROFILE, &profile("Bob")), (0, 0));
-    assert_eq!(open(Some(path.clone())).records.members[&9].handle, "Bob");
-    fs::remove_file(path).unwrap();
+    assert_eq!(join(&mut open(Some(&path)), 9, "Bob"), (0, 0));
+    assert_eq!(open(Some(&path)).records.members[&9].handle, "Bob");
+}
+
+#[test]
+fn one_service_holds_a_file_and_a_change_by_hand_is_kept() {
+    let (_directory, path) = scratch();
+    let mut service = open(Some(&path));
+    let second = Sircnet::open(Some(&path), Box::new(clock));
+    assert_eq!(second.err().unwrap().kind(), ErrorKind::WouldBlock);
+    join(&mut service, ME, "Sam");
+    let edited = fs::read_to_string(&path).unwrap() + "# mine\n";
+    fs::write(&path, &edited).unwrap();
+    assert_eq!(status(&mut service, PROFILE, &profile("Max")), (6, 0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_leaves_a_link_and_the_files_beside_it_alone() {
+    let (directory, path) = scratch();
+    let real = directory.path().join("real.txt");
+    let beside = directory.path().join("real.txt.new");
+    fs::write(&real, "").unwrap();
+    fs::write(&beside, "mine").unwrap();
+    std::os::unix::fs::symlink(&real, &path).unwrap();
+    assert_eq!(join(&mut open(Some(&path)), ME, "Sam"), (0, 0));
+    assert!(path.is_symlink());
+    assert!(fs::read_to_string(&real).unwrap().contains("Sam"));
+    assert_eq!(fs::read_to_string(&beside).unwrap(), "mine");
+}
+
+#[test]
+fn the_newline_that_is_added_counts_towards_the_limit() {
+    let (_directory, path) = scratch();
+    let addition = "member 9 000000 Bob\n";
+    // A comment, with no newline, that leaves room for the addition and nothing else.
+    let held = "#".repeat(MOST_ADDED - addition.len());
+    fs::write(&path, &held).unwrap();
+    assert_eq!(join(&mut open(Some(&path)), 9, "Bob"), (6, 0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), held);
+}
+
+#[test]
+fn only_topics_are_listed_by_board() {
+    let mut service = registered();
+    for kind in [0, 2, 3, 4] {
+        assert_eq!(status(&mut service, LIST, &asking(kind, 1, 0, 1)), (7, 0));
+    }
 }

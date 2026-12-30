@@ -17,6 +17,8 @@ pub const FACE_PARTS: usize = 6;
 pub const POST_LINES: usize = 20;
 /// The largest member ID, eight digits.
 pub const LARGEST_MEMBER_ID: u32 = 99_999_999;
+/// Topics numbered from here up were started by a caller, so each has the post that opened it.
+pub const FIRST_ADDED_TOPIC: u16 = 1000;
 /// The boards, numbered from 1.
 pub const BOARDS: [&str; 4] = ["General", "Games", "Help", "Buy and swap"];
 /// The largest download, which one copy of the cartridge's save memory has room for.
@@ -163,6 +165,10 @@ impl Records {
             self.record(header, lines)
                 .map_err(|reason| format!("line {at}: {reason}"))?;
         }
+        let unopened = |topic: &&Topic| topic.id >= FIRST_ADDED_TOPIC && topic.posts.is_empty();
+        if let Some(topic) = self.topics.iter().find(unopened) {
+            return Err(format!("topic {} has no opening post", topic.id));
+        }
         Ok(())
     }
 
@@ -265,6 +271,10 @@ impl Records {
         if self.articles.iter().any(|a| a.shelf == kind && a.id == id) {
             return Err(format!("duplicate ID {id}"));
         }
+        // A reply counts and numbers lines in 16 bits.
+        if lines.len() > usize::from(u16::MAX) {
+            return Err(format!("an article is at most {} lines", u16::MAX));
+        }
         // A download is its lines with a newline between each.
         let bytes: usize = lines.iter().map(|line| line.len() + 1).sum();
         if kind == Shelf::Downloads && bytes > DOWNLOAD_BYTES + 1 {
@@ -321,6 +331,7 @@ mod tests {
             "topic 1 2 Again",
             "topic 2 5 No board",
             "topic 2 1 Title\n|text",
+            "topic 1000 1 Nothing posted",
             "post 9 01-01 1 0\n|x",
             "post 1 01-01 5 0\n|x",
             "post 1 01-01 1 0 more\n|x",
@@ -342,6 +353,13 @@ mod tests {
             assert!(records.load(bad).is_err(), "{bad}");
         }
         assert!(Records::default().load("|text on its own").is_err());
+    }
+
+    #[test]
+    fn an_article_longer_than_a_reply_can_count_is_refused() {
+        let most = format!("news 1 01-01 Long\n{}", "|\n".repeat(usize::from(u16::MAX)));
+        assert!(Records::default().load(&most).is_ok());
+        assert!(Records::default().load(&(most + "|\n")).is_err());
     }
 
     #[test]
