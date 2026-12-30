@@ -9,7 +9,10 @@ pub mod exports;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use device_cpu::new_cpu_peripheral;
+use device_cpu::{
+    coprocessors::{dma::DmaCoprocessor, maths::MathsCoprocessor},
+    new_cpu_peripheral_with_config, CpuConfig,
+};
 use device_debug::new_debug_device;
 use frontend_base::pad::{PadButtons, SharedPad};
 use frontend_base::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
@@ -102,7 +105,13 @@ impl Console {
             debug: Some(Box::new(new_debug_device())),
             ..Sircle::with_chips(chips)
         };
-        let mut cpu = new_cpu_peripheral();
+        // The console's SIRC-1 has both (system manual, "System ROM").
+        let mut cpu = new_cpu_peripheral_with_config(CpuConfig {
+            optional_coprocessors: vec![
+                Box::new(DmaCoprocessor::default()),
+                Box::new(MathsCoprocessor::default()),
+            ],
+        })?;
         cpu.reset();
         let mut bus = new_bus_peripheral(Box::new(cpu));
         machine.map_onto(&mut bus)?;
@@ -184,6 +193,26 @@ mod tests {
             2.0f64.mul_add(-samples, values).abs() <= 4.0,
             "{values} values for {samples} samples a frame"
         );
+    }
+
+    #[test]
+    fn the_cpu_has_its_dma_and_maths_units() {
+        // Reset to 0x40_0200, move a word with `DMAT a, l, #1`, `MULU`, then ask the debug device
+        // to stop. Without either unit the call faults and the program never gets that far.
+        const CODE: [u16; 22] = [
+            0x1E80, 0x1010, 0x1EC0, 0x0010, 0x1E00, 0x0010, 0x1E40, 0xC010, // MOVI a, l
+            0x3C0A, 0x8040, // DMAT a, l, #1
+            0x3C0C, 0x0000, // MULU
+            0x1E80, 0x3850, 0x1EC0, 0x01D0, 0x1D80, 0x0050, 0x4180, 0x0010, // exit
+            0x60C0, 0x0030, // BRAN to itself
+        ];
+        let mut words = vec![0u16; 0x200];
+        words[..2].copy_from_slice(&[0x0040, 0x0200]);
+        words.extend_from_slice(&CODE);
+        let image = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let mut console = Console::new(None, Some(image)).unwrap();
+        // The first frame is cut short by the start of the run.
+        assert!((0..3).any(|_| !console.run_frame([None, None])));
     }
 
     #[test]
