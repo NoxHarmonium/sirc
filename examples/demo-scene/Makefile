@@ -68,7 +68,16 @@ play: demo-scene.bin $(SYSTEM_ROM)
 # 0x48C1 the sequences that ended in it, each taken by the IRQ3 handler: three, so all had a turn
 check:
 	$(MAKE) check-region REGION=ntsc
-	$(MAKE) check-region REGION=pal
+	$(MAKE) check-pal
+
+# PAL only has to start and draw, so it goes one scene and quits. pal.input presses A once, then holds Start.
+check-pal: demo-scene.bin $(SYSTEM_ROM)
+	cargo run ${CARGO_ARGS} --bin sirc_vm -- $(RUN_ARGS) --headless-video --input-script pal.input --frames 600 \
+		--region pal \
+		--dump-segment WORKING_MEMORY:demo-scene.ram
+	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 1]))' \
+		|| { echo "demo-scene (pal): A did not move on to the second scene"; exit 1; }
+	@grep -q 'r5: 0x0,' demo-scene.register-dump && grep -q 'r7: 0x1,' demo-scene.register-dump || { echo "demo-scene (pal): faulted or did not finish (see demo-scene.register-dump)"; exit 1; }
 
 check-region: run
 	@python3 -c 'import sys; ram = open("demo-scene.ram", "rb").read(); sys.exit(ram[0x636:0x638] != bytes([0, 5]))' \
