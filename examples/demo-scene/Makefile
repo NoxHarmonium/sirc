@@ -11,7 +11,7 @@
 # SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o quake_art.o water.o quake_song.o
+EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o
 
 SYSTEM_ROM ?= ../../roms/system-rom.bin
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
@@ -33,10 +33,11 @@ $(SYSTEM_ROM):
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 # The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
-$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py $(wildcard pcb-*.png)
+$(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py segments.py $(wildcard pcb-*.png)
 	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
 	python3 -B pcb.py append $@
 	python3 -B header.py $@
+	python3 -B segments.py $@ || { rm $@; false; }
 
 # The main file is demo.sasm, not the $(NAME).sasm that sircle.mk expects
 demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)

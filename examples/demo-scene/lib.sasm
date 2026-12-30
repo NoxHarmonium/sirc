@@ -62,8 +62,39 @@ RETS
 
 ; Copies words (MEM_COPY, which uses the DMA unit).
 ; In: r2:r1 = source (high, low), r4:r3 = destination (high, low), r5 = words.
-; Source and destination must not run over the end of a 64K-word segment.
+; The destination must not run over the end of a 64K-word segment. The source may run over one, as the
+; linker puts data wherever it falls: the ROM's routine would wrap, so the copy is made in two parts.
 :lib_memcpy
+STOR -(s), lh
+STOR -(s), ll
+STOR -(s), r6
+MOVI    r6, #0
+SUBR    r6, r1                  ; The words to the end of the source's segment, 0 for all 65536
+CMPI    r1, #0
+BRAN|== @.whole
+CMPR    r6, r5
+BRAN|HS @.whole
+STOR -(s), r2
+STOR -(s), r3
+STOR -(s), r4
+SUBR    r5, r6
+STOR -(s), r5                   ; The words left for the second part
+MOVR    r5, r6
+BRSR    @.copy
+LOAD r5, (s)+
+LOAD r4, (s)+
+LOAD r3, (s)+
+LOAD r2, (s)+
+ADDR    r3, r6
+ADDI    r2, #1
+MOVI    r1, #0
+:.whole
+BRSR    @.copy
+LOAD r6, (s)+
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
+:.copy
 STOR -(s), lh
 STOR -(s), ll
 MOVR    ah, r2

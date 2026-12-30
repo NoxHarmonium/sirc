@@ -83,6 +83,7 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `sound.sasm` | The ray tracer's sound chip load |
 | `quake.sasm`, `quake.py`, `quake_art.sasm` | The earthquake, what draws its terrain, and the art |
 | `water.erence`, `quake.erence`, `sounds.py` | The ocean's and the earthquake's songs and the script that makes their samples; `make water` and `make quake-song` export them to `water.sasm` and `quake_song.sasm` |
+| `segments.py` | Fails the build if data that must not straddles a 64K-word segment |
 | `ambient.sasm` | The sea and rain noise |
 | `music.sasm`, `music.py` | The player for the two songs and the gulls, and what makes a song's data from an ERENCE export |
 | `pcb.sasm`, `pcb.py`, `pcb_art.sasm`, `pcb-*.png` | The board's scene: the program, the script that makes its camera path, tile loop and textures, what the script made, and the pictures |
