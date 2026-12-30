@@ -9,7 +9,7 @@ routines, most of which call the system ROM.
 | Command | What it does |
 | --- | --- |
 | `make play` | Runs in a window with sound |
-| `make check` | A short run with no window as an NTSC console, then as a PAL one; fails if either faults |
+| `make check` | A short run with no window as an NTSC console, then then briefly as a PAL one; fails if either faults |
 | `make song SONG=path.erence` | Puts an edited ERENCE song into the night scene |
 | `make swell` | Puts an edit of `swell.erence` into the sunrise scene |
 | `make bench` | Times the simulator on the ray tracer, in frames a second (a console draws 60.1) |
@@ -88,11 +88,11 @@ blanking ended. The blank runs from line 240 to line 261, so a bottom number bel
 | `gull.py`, `gull.sasm` | Synthesises the gull's cry, and the cry |
 | `ride.py` | Synthesises the song's ride cymbal |
 | `hardware.sinc`, `shared.sinc` | The registers, and the constants the files share |
-| `rom.sinc` | Where the system ROM's routines are in its jump table |
+| `../common/rom.sinc` | Where the system ROM's routines are in its jump table |
 | `lib.sasm` | General routines, most of them calls into the system ROM: copying, set-up, controllers, sine, random numbers |
 | `header.py` | Fills in the cartridge header's check length and CRC |
 | `font.sasm` | The title letters, rendered from a font that is not in the repository (see below) |
-| `start.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
+| `start.input`, `pal.input`, `bench.input` | Controller scripts for `make check` and `make bench` |
 
 The registers and memory map are in `hardware.sinc`, and the constants that more than one file needs are in
 `shared.sinc`. A file declares its own constants itself.

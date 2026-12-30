@@ -12,35 +12,22 @@
 ;
 ; The messages, one byte of kind and then its operands:
 ;   'H'              is anyone there? Sent twice a second until the roles are agreed
-;   'N' hi lo        my number in the draw for leader: the higher one leads
+;   'N' round hi lo  my number in the draw for leader: the higher one leads. A tie starts a new
+;                    round. Only numbers from this round or the next are taken
 ;   'A'              follower: give me a band
 ;   'W' band         leader: draw this one
 ;   'D' row 64bytes  a finished dot row, two dots a byte, the left one in the high nibble
 ;   'F'              leader: you have everything
 ;   'K'              follower: so do I, goodbye
+;
+; A console whose last word goes unanswered for a minute counts the other one as gone.
 
 .INC "../demo-scene/hardware.sinc"
 .INC "../common/debug.sinc"
-
-;;;;;;; System ROM jump table (SIRCLE system manual, "ROM Routines")
-
-.EQU $ROM_MEM_COPY              #0x0220
-.EQU $ROM_MEM_FILL              #0x0224
-.EQU $ROM_VID_INIT              #0x022A
-.EQU $ROM_TXT_INIT              #0x0232
-.EQU $ROM_TXT_AT                #0x0234
-.EQU $ROM_TXT_PUTS              #0x0238
-.EQU $ROM_PAD_READ              #0x0254
-.EQU $ROM_PAD_HELD              #0x0256
-.EQU $ROM_SER_INIT              #0x025E
-.EQU $ROM_SER_PUTC              #0x0260
-.EQU $ROM_SER_POLL              #0x0264
-.EQU $ROM_MATH_FIXMUL           #0x0278
+.INC "../common/rom.sinc"             ; The system ROM's routines
 
 ;;;;;;; SIRCULAR
 
-.EQU $PORT_MODE                 #18
-.EQU $PORT_2_IS_SERIAL          #0x0001
 .EQU $B_IMASK                   #15
 .EQU $RXINT                     #0x0001
 .EQU $CHANNEL_B                 #1
@@ -72,6 +59,8 @@
 .EQU $SHOW_CONFIG               #0x1878     ; Mode 1, full brightness, backgrounds 1 and 2
 
 .EQU $WHITE_COLOUR              #0x7FFF
+.EQU $BLANK_TILE                #896        ; The first after the picture's, left empty
+.EQU $BACKGROUND_2              #2          ; As the ROM numbers them
 
 ;;;;;;; Timing, in frames
 
@@ -97,6 +86,7 @@
 .EQU $FINISHED                  #0x020D     ; The other console has said goodbye, or said 'F'
 .EQU $MESSAGE                   #0x020E     ; The kind being received, 0 between messages
 .EQU $MESSAGE_AT                #0x020F     ; Operand bytes received
+.EQU $ROUND                     #0x0210     ; Of the draw
 .EQU $DOT_X                     #0x0211
 .EQU $ITERATION                 #0x0212
 .EQU $CX                        #0x0214     ; The dot's point, 16.16: high word, low word
@@ -113,7 +103,6 @@
 .EQU $INCOMING                  #0x0340     ; The operands of the message being received
 .EQU $INCOMING_ROW              #0x0341     ; The 64 bytes of a 'D', after its row number
 .EQU $RX_RING                   #0x0400     ; 256 words
-.EQU $MAP_SHADOW                #0x0500     ; 32 words: one row of the picture's map
 .EQU $PICTURE                   #0x4000     ; 0x3800 words, laid out as the tiles are
 .EQU $STACK_TOP                 #0xF000
 
@@ -167,11 +156,18 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $FRAMES
 MOVI    r1, #0
 MOVI    r2, #0x0200
-BRSR    @fill
+MOVI    r3, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MEM_FILL
+LJSR    l
+MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $PICTURE
 MOVI    r1, #0
 MOVI    r2, #0x3800
-BRSR    @fill
+MOVI    r3, #0
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_MEM_FILL
+LJSR    l
 
 BRSR    @video_init
 BRSR    @serial_init
@@ -334,6 +330,11 @@ BRSR    @wait_finished
 BRAN    @.said
 :.follower
 BRSR    @wait_finished
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ALONE
+LOAD    r1, (a)
+CMPI    r1, #0
+BRAN|!= @.said                  ; No 'F' came, so there is nothing to answer
 MOVI    r1, #0x4B               ; 'K'
 BRSR    @send
 :.said
@@ -383,6 +384,10 @@ LOAD    r2, (a)
 SUBR    r1, r2
 CMPI    r1, $PARTNER_LOST
 BRAN|LO @.wait
+; It never came: the other console has gone, even if every row got here
+MOVI    al, $ALONE
+MOVI    r1, #1
+STOR    (a), r1
 :.done
 LOAD    ll, (s)+
 LOAD    lh, (s)+
@@ -416,7 +421,7 @@ MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $BAND_DIRTY
 ADDR    al, r1
 MOVI    r2, #1
-STOR    (a), r2                 ; So that the colour of the band shows who has it
+STOR    (a), r2                 ; Its map entries then point at its own tiles, empty so far
 SHFT    r1, LSL #2
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $MY_ROW
@@ -692,14 +697,10 @@ RETS
 
 ;;;;;;; Talking
 
-; Channel B on port 2, 38,400 baud, interrupting when a character arrives
+; Channel B on port 2 (SER_INIT switches the port over), 38,400 baud, interrupting when a character arrives
 :serial_init
 STOR    -(s), lh
 STOR    -(s), ll
-MOVI    ah, $IO_SEGMENT
-MOVI    al, $PORT_MODE
-MOVI    r1, $PORT_2_IS_SERIAL
-STOR    (a), r1
 MOVI    r1, $CHANNEL_B
 MOVI    r2, $BAUD_38400
 MOVI    lh, $ROM_SEGMENT
@@ -730,6 +731,10 @@ RETS
 STOR    -(s), lh
 STOR    -(s), ll
 MOVI    r1, #0x4E               ; 'N'
+BRSR    @send
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROUND
+LOAD    r1, (a)
 BRSR    @send
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $NUMBER
@@ -903,7 +908,7 @@ LOAD    r2, (s)+
 RETS
 
 :heard_number
-CMPI    r3, #2
+CMPI    r3, #3
 BRAN|!= @character_done
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $MESSAGE
@@ -914,18 +919,30 @@ MOVI    al, $ROLE
 LOAD    r1, (a)
 CMPI    r1, #0
 BRAN|!= @character_done
+MOVI    al, $INCOMING
+LOAD    r2, (a)                 ; Their round
+MOVI    al, $ROUND
+LOAD    r1, (a)
+CMPR    r2, r1
+BRAN|== @.this_round
+ADDI    r1, #1
+ANDI    r1, #0x00FF
+CMPR    r2, r1
+BRAN|!= @character_done         ; Said again from a round that was tied
+STOR    (a), r2                 ; They are one ahead: join them, with a new number
+BRSR    @draw_number
+BRAN    @.compare
+:.this_round
 MOVI    al, $NUMBER
 LOAD    r1, (a)
 CMPI    r1, #0
-BRAN|!= @.compare
-BRSR    @draw_number
-BRSR    @send_number
+BRSR|== @draw_number
 :.compare
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $INCOMING
-LOAD    r2, (a)
+LOAD    r2, (#1, a)
 SHFT    r2, LSL #8
-LOAD    r3, (#1, a)
+LOAD    r3, (#2, a)
 ORRR    r2, r3                  ; Theirs
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $NUMBER
@@ -945,6 +962,12 @@ MOVI    al, $ROLE
 STOR    (a), r3
 BRAN    @character_done
 :.tie
+MOVI    ah, $WRAM_SEGMENT
+MOVI    al, $ROUND
+LOAD    r1, (a)
+ADDI    r1, #1
+ANDI    r1, #0x00FF             ; One byte of it is sent
+STOR    (a), r1
 BRSR    @draw_number
 BRSR    @send_number
 BRAN    @character_done
@@ -962,7 +985,7 @@ BRAN|HS @character_done
 MOVR    r1, r6
 ADDI    r1, #1
 STOR    (a), r1
-; Theirs now: show it
+; Theirs now
 MOVI    ah, $WRAM_SEGMENT
 MOVI    al, $BAND_OWNER
 ADDR    al, r6
@@ -1146,14 +1169,6 @@ RETE
 
 ;;;;;;; Screen
 
-; In: a = start (working memory), r1 = value, r2 = words
-:fill
-STOR    (a), r1
-ADDI    al, #1
-SUBI    r2, #1
-BRAN|!= @fill
-RETS
-
 ; Picture off, palettes and the text layer set up, then on. Called before the vertical sync handler
 ; has anything to do.
 :video_init
@@ -1204,6 +1219,12 @@ MOVI    r2, #0                  ; From tile 0, so that an empty map is spaces
 MOVI    r3, #0
 MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_TXT_INIT
+LJSR    l
+; Bands nobody has drawn show an empty tile, not the picture's first
+MOVI    r1, $BACKGROUND_2
+MOVI    r2, $BLANK_TILE
+MOVI    lh, $ROM_SEGMENT
+MOVI    ll, $ROM_VID_FILL_MAP
 LJSR    l
 MOVI    r1, @text_waiting
 MOVI    r2, @text_waiting.u
