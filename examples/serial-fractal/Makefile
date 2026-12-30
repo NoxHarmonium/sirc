@@ -23,7 +23,7 @@ all: $(NAME).bin
 # header.py changes the cartridge in place, so a half-made one must not be left behind
 .DELETE_ON_ERROR:
 
-$(NAME).o: $(NAME).sasm ../demo-scene/hardware.sinc ../common/debug.sinc
+$(NAME).o: $(NAME).sasm ../demo-scene/hardware.sinc ../common/debug.sinc ../common/rom.sinc
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 $(NAME).bin: $(NAME).o ../demo-scene/header.py

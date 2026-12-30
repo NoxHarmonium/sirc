@@ -2,7 +2,8 @@
 #
 #   make play         a release build in a window: a fault shows the ROM's error screen
 #   make play-debug   a development build: a fault goes to the monitor, in this terminal
-#   make check        every fault both ways, with no window
+#   make check        the first fault both ways, and the known ROM bug, with no window (CI runs this)
+#   make check-all    every fault both ways
 #
 # The system ROM is the released image in roms/ unless another is given as SYSTEM_ROM.
 
@@ -12,7 +13,7 @@ CARTRIDGE_OFFSET=4194304
 VM_ARGS=--rom $(SYSTEM_ROM) --optional-coprocessors dma,math --enable-audio
 .DEFAULT_GOAL := all
 
-# The check boots the console a dozen times, too slow unoptimised. CI's examples job sets the same.
+# The checks boot the console many times, too slow unoptimised. CI's examples job sets the same.
 export CARGO_PROFILE_DEV_OPT_LEVEL ?= 2
 
 all: crash-menu.bin crash-menu-debug.bin
@@ -42,12 +43,13 @@ play-debug: crash-menu-debug.bin $(SYSTEM_ROM)
 	cargo run --release ${CARGO_ARGS} --bin sirc_vm -- $(VM_ARGS) --cartridge ./crash-menu-debug.bin --enable-video --play-audio --serial-a stdio
 
 # check.py starts the simulator itself, many times, so it is built once and run directly
-check: all $(SYSTEM_ROM)
+check: CHECK_ARGS=--quick
+check check-all: all $(SYSTEM_ROM)
 	cargo build ${CARGO_ARGS} --bin sirc_vm
-	python3 -B check.py --rom $(SYSTEM_ROM) -- cargo run -q ${CARGO_ARGS} --bin sirc_vm --
+	python3 -B check.py $(CHECK_ARGS) --rom $(SYSTEM_ROM) -- cargo run -q ${CARGO_ARGS} --bin sirc_vm --
 
 clean:
 	rm -f crash.o crash-menu.bin crash-menu.bin.dbg crash-menu-debug.bin crash-menu-debug.bin.dbg
 	rm -rf out
 
-.PHONY: all play play-debug check clean
+.PHONY: all play play-debug check check-all clean
