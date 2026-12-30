@@ -40,9 +40,19 @@ struct Args {
     /// Drop the call once, after sending this many data packets
     #[arg(long)]
     drop_after: Option<u32>,
+    /// Offer a file as a download, at most 16 KB (repeat for more)
+    #[arg(long, value_name = "TITLE=FILE")]
+    download: Vec<String>,
     /// Say more (repeat for yet more)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
+}
+
+/// Offers the file that a `TITLE=FILE` argument names.
+fn offer(service: &mut Sircnet, download: &str) -> Result<(), String> {
+    let (title, path) = download.split_once('=').ok_or("expected TITLE=FILE")?;
+    let file = std::fs::read(path).map_err(|error| error.to_string())?;
+    service.offer(title, file)
 }
 
 fn main() -> ExitCode {
@@ -74,6 +84,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    for download in &args.download {
+        if let Err(failure) = offer(&mut service, download) {
+            error!("Cannot offer {download}: {failure}");
+            return ExitCode::FAILURE;
+        }
+    }
     let served = TcpListener::bind(args.listen).and_then(|listener| {
         // Port 0 takes any free port, so whoever started this is told which.
         println!("Listening on {}", listener.local_addr()?);

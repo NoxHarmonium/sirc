@@ -140,6 +140,11 @@ impl Sircnet {
         })
     }
 
+    /// Offers `file` as a download. It is not kept in the data file.
+    pub fn offer(&mut self, title: &str, file: Vec<u8>) -> Result<(), String> {
+        self.records.offer(title, file)
+    }
+
     /// Writes `addition` to the file and then takes it in, so that nothing is said to be done that
     /// has not been kept.
     fn add(&mut self, addition: &str) -> Result<(), Status> {
@@ -483,7 +488,8 @@ impl Sircnet {
 
 /// The bytes of a download.
 fn file_of(article: &Article) -> Vec<u8> {
-    article.lines.join("\n").into_bytes()
+    let text = || article.lines.join("\n").into_bytes();
+    article.file.clone().unwrap_or_else(text)
 }
 
 /// The CRC-32 that zlib computes.
