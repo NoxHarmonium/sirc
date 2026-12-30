@@ -4,6 +4,8 @@
 use std::cell::RefCell;
 
 use frontend_base::pad::PadButtons;
+use peripheral_bus::clock::Region;
+use sircle_machine::sample_rate_hz;
 
 use crate::Console;
 
@@ -110,9 +112,11 @@ pub extern "C" fn sirc_sound_length() -> usize {
     console(|c| c.sound().1)
 }
 
+/// The rate of the sound, which the page may ask for before [`sirc_start`]: the console is an NTSC
+/// one.
 #[no_mangle]
-pub extern "C" fn sirc_sample_rate() -> u32 {
-    console(Console::sample_rate_hz)
+pub const extern "C" fn sirc_sample_rate() -> u32 {
+    sample_rate_hz(Region::Ntsc)
 }
 
 #[no_mangle]
