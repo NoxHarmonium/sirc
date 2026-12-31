@@ -1,5 +1,6 @@
 
 #include <imageloader.hpp>
+#include <notimplemented.hpp>
 
 #include <png.h>
 
@@ -18,6 +19,10 @@ RgbaPixelData ImageLoader::loadImageFromPng(const char *filename) {
   RgbaPixelData output = {};
 
   FILE *fp = fopen(filename, "rb");
+  if (fp == nullptr) {
+    throw std::runtime_error(std::string(filename) +
+                             ": could not open the file");
+  }
 
   // ====
   // This section is just initialisation and housekeeping
@@ -57,6 +62,14 @@ RgbaPixelData ImageLoader::loadImageFromPng(const char *filename) {
   const auto height = png_get_image_height(png, info);
   const auto color_type = png_get_color_type(png, info);
   const auto bit_depth = png_get_bit_depth(png, info);
+
+  // TODO: Images bigger than one tilemap. The pixel array is a fixed size, so
+  // carrying on would write past the end of it
+  if (width > WIDTH_PIXELS || height > HEIGHT_PIXELS) {
+    cleanup();
+    throw NotImplementedError(std::string(filename) +
+                              " is bigger than 256x256");
+  }
 
   // Read any color_type into 8bit depth, RGBA format.
   // See http://www.libpng.org/pub/png/libpng-manual.txt

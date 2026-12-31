@@ -79,6 +79,7 @@ shared_library_source_files = [
     'libs/shared/src/mediancutquantizer.cpp',
     'libs/shared/src/miscadapter.cpp',
     'libs/shared/src/rgbaadapter.cpp',
+    'libs/shared/src/generatetiles.cpp',
 ]
 shared_library_include_files = [include_directories('libs/shared/include'), libsirc_inc]
 shared_library_dependencies = [dependency('libpng'), libsirc_dep]
@@ -105,6 +106,16 @@ executable(
     gui_source_files,
     compiled_ui_files,
     dependencies : gui_project_dependencies,
+    include_directories : shared_library_include_files,
+    link_with : shared_lib,
+    cpp_args : cpp_args
+)
+
+executable(
+    meson.project_name(),
+    'libs/cli/src/main.cpp',
+    dependencies : dependency('CLI11', include_type : 'system',
+                              default_options : ['tests=disabled']),
     include_directories : shared_library_include_files,
     link_with : shared_lib,
     cpp_args : cpp_args
