@@ -27,7 +27,7 @@ ifeq ($(WASM_OPT),)
 	@echo "No wasm-opt (Binaryen), so the page will run 5 to 10% slower than the published one."
 	cp $(WASM) $(DIST)/sircle.wasm
 else
-	$(WASM_OPT) -O3 $(WASM) -o $(DIST)/sircle.wasm
+	"$(WASM_OPT)" -O3 $(WASM) -o $(DIST)/sircle.wasm
 endif
 	cp "$(ROM)" $(DIST)/system-rom.bin
 	cp $(ROMS)/diag.bin $(DEMO)/demo-scene.bin $(DIST)/

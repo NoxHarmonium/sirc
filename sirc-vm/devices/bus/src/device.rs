@@ -356,10 +356,12 @@ pub trait Device {
     /// on, as the bits of `BusAssertions::interrupt_assertion`. The bus will OR these into the
     /// cycles it skips. The default is none.
     ///
-    /// Only an interrupt line is a level a device can hold while it is left alone: every other pin
-    /// answers an access or is a pulse, and the device is polled on the cycle it drives one. These
-    /// must be the same lines that `poll` returns while the device is holding them, so that a held
-    /// level looks the same on a polled cycle and on a skipped one.
+    /// These must be the same lines that `poll` returns while the device is holding them, so that a
+    /// held level looks the same on a polled cycle and on a skipped one.
+    ///
+    /// Interrupt lines are the only pins the bus holds for a skipped device. A device that drives
+    /// any other signal for longer than the poll that returns it, such as HALT or TRCE, must ask to
+    /// be polled ([`Self::next_event_cycle`]) on every cycle that the signal is asserted.
     fn held_interrupts(&self) -> u8 {
         0
     }

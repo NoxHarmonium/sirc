@@ -169,7 +169,7 @@ pub struct BusPeripheral {
     /// behaviour that the lazy path must reproduce (see the equivalence test).
     force_eager: bool,
     /// Until this cycle no device is due, so a clock with no access strobe and no reset can leave
-    /// the devices alone and drive `quiet_outputs` for all of them. `Cycle(0)` means not known,
+    /// the devices alone and drive `quiet_interrupts` for all of them. `Cycle(0)` means not known,
     /// which anything that can change a device's schedule must go back to.
     quiet_until: Cycle,
     /// The interrupt lines all the devices hold, while `quiet_until` is in the future.
