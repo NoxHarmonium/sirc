@@ -338,7 +338,7 @@ fn an_idle_chip_asks_for_no_clock_and_a_busy_one_asks_for_every_cycle() {
         None,
         "idle: wait to be addressed"
     );
-    assert_eq!(device.held_outputs().interrupt_assertion, 0);
+    assert_eq!(device.held_interrupts(), 0);
 
     // A running sequencer that cannot interrupt has nothing to tell the bus: it is caught up when
     // the program next looks.

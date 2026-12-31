@@ -70,8 +70,8 @@ pub struct Segment {
     /// The next cycle on which the device must be polled even if it is not selected. `None` means
     /// not until it is accessed.
     next_event_cycle: Option<Cycle>,
-    /// What the device holds asserted until its next event, as of the last time it ran.
-    held_outputs: BusAssertions,
+    /// The interrupt lines the device holds until its next event, as of the last time it ran.
+    held_interrupts: u8,
 }
 
 impl Segment {
@@ -172,8 +172,8 @@ pub struct BusPeripheral {
     /// the devices alone and drive `quiet_outputs` for all of them. `Cycle(0)` means not known,
     /// which anything that can change a device's schedule must go back to.
     quiet_until: Cycle,
-    /// What all the devices hold asserted, while `quiet_until` is in the future.
-    quiet_outputs: BusAssertions,
+    /// The interrupt lines all the devices hold, while `quiet_until` is in the future.
+    quiet_interrupts: u8,
 }
 
 #[must_use]
@@ -187,7 +187,7 @@ pub fn new_bus_peripheral(bus_master: Box<dyn Device>) -> BusPeripheral {
         cycle: Cycle(0),
         force_eager: false,
         quiet_until: Cycle(0),
-        quiet_outputs: BusAssertions::default(),
+        quiet_interrupts: 0,
     }
 }
 
@@ -384,7 +384,7 @@ impl BusPeripheral {
             caught_up_to: self.cycle,
             // Poll on the next cycle so the device can report its first event.
             next_event_cycle: Some(self.cycle),
-            held_outputs: BusAssertions::default(),
+            held_interrupts: 0,
         });
     }
 
@@ -591,7 +591,10 @@ impl BusPeripheral {
             && !master_assertions.reset_devices_on_bus
             && !self.force_eager
         {
-            return master_assertions | self.quiet_outputs;
+            return BusAssertions {
+                interrupt_assertion: master_assertions.interrupt_assertion | self.quiet_interrupts,
+                ..master_assertions
+            };
         }
         // A reset sets the overlay before the cycle's devices are selected, so the reset vector is
         // fetched through it. A write to the clearing region clears it once the cycle is over.
@@ -631,7 +634,7 @@ impl BusPeripheral {
                 || (selected && master_assertions.bus_access_strobe)
                 || master_assertions.reset_devices_on_bus)
             {
-                out = out | segment.held_outputs;
+                out.interrupt_assertion |= segment.held_interrupts;
                 continue;
             }
             polled = true;
@@ -659,7 +662,7 @@ impl BusPeripheral {
             };
             segment.caught_up_to = now + 1;
             segment.next_event_cycle = segment.device.next_event_cycle(now);
-            segment.held_outputs = segment.device.held_outputs();
+            segment.held_interrupts = segment.device.held_interrupts();
             out = out | response;
         }
         self.remember_quiet(polled);
@@ -691,12 +694,10 @@ impl BusPeripheral {
             .filter_map(|segment| segment.next_event_cycle)
             .min()
             .unwrap_or(Cycle(u64::MAX));
-        self.quiet_outputs = self
+        self.quiet_interrupts = self
             .segments
             .iter()
-            .fold(BusAssertions::default(), |held, segment| {
-                held | segment.held_outputs
-            });
+            .fold(0, |held, segment| held | segment.held_interrupts);
     }
 
     /// Runs the CPU for six cycles. Only to keep tests functioning at the moment. Will be removed

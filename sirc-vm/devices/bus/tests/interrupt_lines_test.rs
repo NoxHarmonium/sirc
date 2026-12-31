@@ -63,11 +63,8 @@ impl Device for LazySource {
     fn next_event_cycle(&self, _: Cycle) -> Option<Cycle> {
         None
     }
-    fn held_outputs(&self) -> BusAssertions {
-        BusAssertions {
-            interrupt_assertion: self.pins.get(),
-            ..BusAssertions::default()
-        }
+    fn held_interrupts(&self) -> u8 {
+        self.pins.get()
     }
     fn as_any(&mut self) -> &mut dyn Any {
         self

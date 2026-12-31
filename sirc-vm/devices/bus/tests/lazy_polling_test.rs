@@ -64,8 +64,8 @@ impl Device for ProbeDevice {
             probe.next_event_cycle
         }
     }
-    fn held_outputs(&self) -> BusAssertions {
-        self.0.borrow().held
+    fn held_interrupts(&self) -> u8 {
+        self.0.borrow().held.interrupt_assertion
     }
     fn as_any(&mut self) -> &mut dyn Any {
         self

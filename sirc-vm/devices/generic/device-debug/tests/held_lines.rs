@@ -33,7 +33,7 @@ fn a_held_line_stays_asserted_until_the_program_clears_it() {
         assert_eq!(device.poll(idle(), false).interrupt_assertion, both);
     }
     // What a lazy bus holds up between polls is the same.
-    assert_eq!(device.held_outputs().interrupt_assertion, both);
+    assert_eq!(device.held_interrupts(), both);
     assert_eq!(device.read_address(HELD_INTERRUPT_LINES_REGISTER), 0b1010);
 
     // A handler clears its cause and the other line stays.
@@ -44,7 +44,7 @@ fn a_held_line_stays_asserted_until_the_program_clears_it() {
     );
     let _ = device.poll(write(HELD_INTERRUPT_LINES_REGISTER, 0), true);
     assert_eq!(device.poll(idle(), false).interrupt_assertion, 0);
-    assert_eq!(device.held_outputs().interrupt_assertion, 0);
+    assert_eq!(device.held_interrupts(), 0);
 }
 
 #[test]
@@ -81,5 +81,5 @@ fn a_reset_releases_every_line() {
     };
     assert_eq!(device.poll(reset, false).interrupt_assertion, 0);
     assert_eq!(device.poll(idle(), false).interrupt_assertion, 0);
-    assert_eq!(device.held_outputs().interrupt_assertion, 0);
+    assert_eq!(device.held_interrupts(), 0);
 }
