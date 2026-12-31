@@ -352,13 +352,18 @@ pub trait Device {
     fn next_event_cycle(&self, now: Cycle) -> Option<Cycle> {
         Some(now + 1)
     }
-    /// The pins this device holds asserted until its next event, for the cycles it is not polled
-    /// on. The bus will OR these into the cycles it skips. The default is none.
+    /// The interrupt lines this device holds until its next event, for the cycles it is not polled
+    /// on, as the bits of `BusAssertions::interrupt_assertion`. The bus will OR these into the
+    /// cycles it skips. The default is none.
     ///
-    /// These must be the same pins that `poll` returns while the device is holding them, so that a
+    /// These must be the same lines that `poll` returns while the device is holding them, so that a
     /// held level looks the same on a polled cycle and on a skipped one.
-    fn held_outputs(&self) -> BusAssertions {
-        BusAssertions::default()
+    ///
+    /// Interrupt lines are the only pins the bus holds for a skipped device. A device that drives
+    /// any other signal for longer than the poll that returns it, such as HALT or TRCE, must ask to
+    /// be polled ([`Self::next_event_cycle`]) on every cycle that the signal is asserted.
+    fn held_interrupts(&self) -> u8 {
+        0
     }
     fn dump_diagnostic(&self) -> String {
         String::from("TODO")

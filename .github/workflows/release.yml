@@ -56,7 +56,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: sirc-vm
-      - run: make -C sirc-vm/frontends/frontend-web build
+      - run: .github/scripts/install-wasm-opt.sh
+      - run: make -C sirc-vm/frontends/frontend-web build WASM_OPT=wasm-opt
       - uses: actions/upload-pages-artifact@v5
         with:
           path: sirc-vm/frontends/frontend-web/dist

@@ -253,8 +253,8 @@ impl Device for SircularDevice {
             .map(|at| Cycle(at.max(now.0 + 1)))
     }
 
-    fn held_outputs(&self) -> BusAssertions {
-        self.interrupt()
+    fn held_interrupts(&self) -> u8 {
+        self.interrupt().interrupt_assertion
     }
 
     fn as_any(&mut self) -> &mut dyn Any {

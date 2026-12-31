@@ -180,7 +180,7 @@ impl Device for RamDevice {
         self.active_request.map(|_| now + 1)
     }
 
-    // An idle RAM asserts nothing, which is what the default `held_outputs` returns.
+    // An idle RAM asserts nothing, and holds no interrupt line, as the default `held_interrupts` says.
 
     fn as_any(&mut self) -> &mut dyn Any {
         self

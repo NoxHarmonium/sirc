@@ -64,8 +64,8 @@ impl Device for ProbeDevice {
             probe.next_event_cycle
         }
     }
-    fn held_outputs(&self) -> BusAssertions {
-        self.0.borrow().held
+    fn held_interrupts(&self) -> u8 {
+        self.0.borrow().held.interrupt_assertion
     }
     fn as_any(&mut self) -> &mut dyn Any {
         self
@@ -156,7 +156,7 @@ fn a_device_is_polled_on_the_cycle_its_event_is_due_and_not_before() {
 }
 
 #[test]
-fn held_outputs_look_the_same_whether_the_cycle_was_polled_or_skipped() {
+fn held_interrupts_look_the_same_whether_the_cycle_was_polled_or_skipped() {
     let held = BusAssertions {
         interrupt_assertion: 0x2,
         ..BusAssertions::default()

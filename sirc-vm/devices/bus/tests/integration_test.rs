@@ -394,7 +394,7 @@ fn devices_are_polled_every_cycle_unless_they_opt_out() {
     let device = new_stub_device();
     let now = Cycle(40);
     assert_eq!(device.next_event_cycle(now), Some(Cycle(41)));
-    assert!(!device.held_outputs().bus_error);
+    assert_eq!(device.held_interrupts(), 0);
     assert_eq!(Cycle(41) - now, 1);
 }
 

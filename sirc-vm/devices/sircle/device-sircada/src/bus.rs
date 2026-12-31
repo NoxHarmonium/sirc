@@ -136,12 +136,12 @@ impl Device for VideoDevice {
     }
 
     /// The line compare is a level. The vertical sync is a pulse, on a cycle that is an event.
-    fn held_outputs(&self) -> BusAssertions {
-        let mut held = BusAssertions::default();
+    fn held_interrupts(&self) -> u8 {
         if self.ppu_registers.status.line_interrupt_pending() == 1 {
-            held.interrupt_assertion = InterruptLine::Irq4.pin();
+            InterruptLine::Irq4.pin()
+        } else {
+            0
         }
-        held
     }
 
     // A reset puts the registers back as they are at power on: blank, with every writable register
