@@ -100,3 +100,18 @@ test(
     ),
     env : test_env
 )
+
+test(
+    'GenerateTiles',
+    executable(
+        'test_generatetiles',
+        'generatetiles.test.cpp',
+        shared_test_source_files,
+        include_directories : shared_library_include_files,
+        link_with : shared_lib,
+        dependencies : dependency('libpng'),
+        cpp_args : cpp_args
+
+    ),
+    env : test_env
+)

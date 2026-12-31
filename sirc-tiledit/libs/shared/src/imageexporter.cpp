@@ -20,6 +20,11 @@ std::string ImageExporter::exportToAsm(
   std::vector<std::unique_ptr<std::string>>
       stringStorage; // Store strings to keep them alive
 
+  // TODO: Still missing from the export:
+  //  - the palette number in each tilemap entry, so only palette 0 works
+  //  - labels named after the images, instead of tilemap__0_0
+  //  - an empty tile at number 0
+  //  - tiles shared between images, and reused by flipping them
   uint16_t currentPaletteIndex = 0;
   // Currently all tilemaps share the same tileset base address
   // so this index has to be in the outer scope

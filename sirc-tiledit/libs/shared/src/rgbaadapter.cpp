@@ -11,6 +11,8 @@ SircColor sircColorFromRgba(const RgbaPixel rgbaColor) {
   const RgbaComponent b = rgbaColor >> 8 & 0xFF;
   const RgbaComponent a = rgbaColor & 0xFF;
   // Any pixel less than 100% alpha is ignored and counted as black
+  // TODO: That makes opaque black transparent too, and hides partly transparent
+  // pixels instead of reporting them
   if (a < RGBA_COMPONENT_MAX) {
     return 0x0;
   }
