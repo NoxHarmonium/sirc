@@ -153,7 +153,6 @@ const LABELS = {
   "demo-scene.bin": "labels/demo-scene.svg",
   "sircnet.bin": "labels/sircnet.svg",
   "diag.bin": "labels/diag.svg",
-  "": "labels/none.svg",
 };
 // For a cartridge of the player's own.
 const OTHER_LABEL = "labels/homebrew.svg";
@@ -404,9 +403,13 @@ async function main() {
     choice.selectedIndex = 0;
   }
   const label = document.getElementById("label");
+  const empty = document.getElementById("empty");
   const showFilePicker = () => {
     cartridgeFile.hidden = choice.value !== "file";
-    label.src = LABELS[choice.value] ?? OTHER_LABEL;
+    // With no cartridge, a patch of the room with the slot empty goes over the one painted there.
+    empty.classList.toggle("shown", !choice.value);
+    label.hidden = !choice.value;
+    if (choice.value) label.src = LABELS[choice.value] ?? OTHER_LABEL;
   };
   choice.addEventListener("change", showFilePicker);
   showFilePicker();
