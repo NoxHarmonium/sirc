@@ -55,25 +55,15 @@ The menu says which way it got back, and so does the terminal (`SKIPPED 1`, `REC
 suits a fault like these, where the program can go on without the instruction. Plain `GO` runs the instruction
 again, which faults again.
 
-## Known ROM bug: segment overflow
-
-With the released ROM (0.3.0), row 3 reaches neither the error screen nor the monitor: the CPU double faults for
-ever. `SR.A` stays set in a fault handler (CPU architecture reference, "Exception Entry"), and the ROM's handler
-reaches its variables, at `0xF000` and up, as negative displacements from 0. Each of those wraps, so each one is
-another segment overflow. Clearing bit 14 of `SR` at the start of the fault handler fixes all three ways, tried with
-a ROM built from the 0.2.0 sources. The ROM's other handlers and routines reach the same variables, so a program
-that calls them with `SR.A` set is likely to fault too.
-
 ## The check
 
 `make check-all` runs `check.py`, with no window. It takes about two minutes, and builds the simulator optimised, as CI
-does. `make check`, which CI runs, causes only the first fault and row 3, as a boot of the console is slow in CI. For
-each fault it:
+does. `make check`, which CI runs, causes only the first fault and row 3, as a boot of the console is slow in CI. Row 3 is
+segment overflow, which system ROMs before 0.3.1 could not report. For each fault it:
 
 - runs the release build, and compares the last picture with the expected error screen (`screens.sha256-expected`
   holds a SHA-256 of each);
-- runs the debug build twice, typing at the monitor over the simulator's standard input, to get back each way;
-- for row 3, only checks that the ROM still double faults, so that a fixed ROM fails the check until this is updated.
+- runs the debug build twice, typing at the monitor over the simulator's standard input, to get back each way.
 
 If the ROM's screens change, look at the pictures in `out/` and then write the new hashes with
 `python3 check.py --rom ../../roms/system-rom.bin --update -- ../../sirc-vm/target/debug/sirc_vm`.
