@@ -7,14 +7,9 @@
 #include "./ui_mainwindow.h"
 
 #include "aboutdialog.hpp"
-#include "imagemerger.hpp"
 #include "inputimage.hpp"
 #include "mainwindow.hpp"
 #include "pixmapadapter.hpp"
-
-#include <imageexporter.hpp>
-#include <mediancutquantizer.hpp>
-#include <utils.hpp>
 
 constexpr int PALLETE_VIEW_ITEM_HEIGHT = 40;
 
@@ -41,49 +36,38 @@ PaletteReductionBpp MainWindow::getPaletteSize() const {
   return currentItem.value<PaletteReductionBpp>();
 }
 
-std::unordered_map<InputImageId, SircImage>
-MainWindow::getOpenedImagesQuantizedById() const {
-  std::unordered_map<InputImageId, SircImage> quantizedImagesById;
-
-  // Step 1: Group up images by palettes
-  std::unordered_map<size_t, std::vector<InputImage>> paletteGroups;
-  for (const auto &openedImage : openedImages | std::views::values) {
-    auto &imagesInPaletteGroup = paletteGroups[openedImage->getPaletteIndex()];
-    // Future work: Can we avoid this copy?
-    imagesInPaletteGroup.push_back(*openedImage);
-  }
-
-  // Step 2: Quantize images that share a palette
-  for (const auto &paletteGroup : paletteGroups | std::views::values) {
-    std::vector<SircImage> imagesToQuantize;
-    // TODO: Validate that the palette reduction is the same for the whole
-    // group? Does it make sense for different members of the group to have a
-    // different reduction value?
-    const auto paletteReduction =
-        paletteGroup.at(0).getOutputPaletteReduction();
-    for (const auto &selectedImage : paletteGroup) {
-      const auto openedSourceFilename = selectedImage.getFileInfo().filePath();
-      auto reader = QImageReader(openedSourceFilename);
-      const auto pixmap = QPixmap::fromImageReader(&reader);
-
-      const auto scaledPixmap =
-          pixmap.scaled(WIDTH_PIXELS, HEIGHT_PIXELS,
-                        Qt::KeepAspectRatioByExpanding, Qt::FastTransformation);
-
-      const auto sircImage = PixmapAdapter::pixmapToSircImage(scaledPixmap);
-      imagesToQuantize.push_back(sircImage);
+std::vector<tilegen::Input>
+MainWindow::getInputs(const std::set<int> &paletteIndexes) const {
+  std::vector<tilegen::Input> inputs;
+  for (int row = 0; row < ui->fileList->count(); ++row) {
+    const auto id =
+        ui->fileList->item(row)->data(Qt::UserRole).value<InputImageId>();
+    const auto &image = *openedImages.at(id);
+    if (!paletteIndexes.empty() &&
+        !paletteIndexes.contains(image.getPaletteIndex())) {
+      continue;
     }
 
-    const auto quantizer = MedianCutQuantizer();
-    const auto quantizedImages =
-        quantizer.quantizeAll(imagesToQuantize, paletteReduction);
-
-    for (auto const [index, quantizedImage] : enumerate(quantizedImages)) {
-      const auto selectedImage = paletteGroup.at(index);
-      quantizedImagesById[selectedImage.id()] = quantizedImage;
+    const auto path = image.getFileInfo().filePath();
+    const auto loaded = QImageReader(path).read();
+    if (loaded.isNull()) {
+      throw std::runtime_error(
+          QString("%1: could not read the image").arg(path).toStdString());
     }
+
+    const auto reduction = image.getOutputPaletteReduction();
+    const int size = reduction == PaletteReductionBpp::None      ? 0
+                     : reduction == PaletteReductionBpp::FourBpp ? 16
+                                                                 : 4;
+    inputs.push_back(
+        {.spec = {.path = path.toStdString(),
+                  .palette =
+                      "palette" + std::to_string(image.getPaletteIndex()),
+                  .paletteSize = size},
+         .picture = PixmapAdapter::pictureFromImage(loaded),
+         .reduceColours = reduction != PaletteReductionBpp::None});
   }
-  return quantizedImagesById;
+  return inputs;
 }
 
 // UI Setup
@@ -103,14 +87,13 @@ void MainWindow::setupSourceImageView(const QPixmap &scaledPixmap) const {
   sourceScene->addPixmap(scaledPixmap);
   ui->sourceImageGraphicsView->setScene(sourceScene);
 }
-void MainWindow::setupTargetImageView(const SircImage &sircImage) const {
-  const auto targetPixmap = PixmapAdapter::sircImageToPixmap(sircImage);
+void MainWindow::setupTargetImageView(const QPixmap &pixmap) const {
   auto *targetScene = new QGraphicsScene();
-  targetScene->addPixmap(targetPixmap);
+  targetScene->addPixmap(pixmap);
   ui->targetImageGraphicsView->setScene(targetScene);
 }
 
-void MainWindow::setupPaletteView(const SircImage &sircImage) const {
+void MainWindow::setupPaletteView(const std::vector<SircColor> &colours) const {
   // TODO: Why can't I set this alignment in the UI?
   ui->paletteScrollLayout->setAlignment(Qt::AlignTop);
   for (auto children = ui->paletteScrollContents->findChildren<QWidget *>();
@@ -119,7 +102,7 @@ void MainWindow::setupPaletteView(const SircImage &sircImage) const {
   }
 
   int paletteIndex = 0;
-  for (auto color : PixmapAdapter::getPaletteColors(sircImage)) {
+  for (const auto colour : colours) {
     auto *hWidget = new QWidget();
     hWidget->setMaximumHeight(PALLETE_VIEW_ITEM_HEIGHT);
 
@@ -130,7 +113,7 @@ void MainWindow::setupPaletteView(const SircImage &sircImage) const {
     auto *colorIndicator = new QFrame();
 
     auto pal = QPalette();
-    pal.setColor(QPalette::Window, color);
+    pal.setColor(QPalette::Window, PixmapAdapter::colorFromSircColor(colour));
     colorIndicator->setAutoFillBackground(true);
     colorIndicator->setPalette(pal);
 
@@ -140,18 +123,47 @@ void MainWindow::setupPaletteView(const SircImage &sircImage) const {
   }
 }
 
+// Shows the selected images as the chip would draw them, the first one on top
 void MainWindow::loadCurrentImages() const {
-  auto const quantizedImagesById = this->getOpenedImagesQuantizedById();
-
-  std::vector<SircImage> selectedQuantizedImages;
-  selectedQuantizedImages.reserve(selectedImages.size());
-  for (const auto &selectedImage : selectedImages) {
-    selectedQuantizedImages.push_back(quantizedImagesById.at(selectedImage));
+  std::set<int> paletteIndexes;
+  for (const auto &id : selectedImages) {
+    paletteIndexes.insert(openedImages.at(id)->getPaletteIndex());
   }
-  const auto mergedImage = ImageMerger::merge(selectedQuantizedImages);
 
-  setupTargetImageView(mergedImage);
-  setupPaletteView(mergedImage);
+  QImage preview;
+  std::vector<SircColor> colours;
+  ui->statusbar->clearMessage();
+  try {
+    if (!selectedImages.empty()) {
+      const auto inputs = getInputs(paletteIndexes);
+      const auto result = tilegen::generateTiles(inputs, {.name = "preview"});
+      for (const auto &palette : result.palettes) {
+        colours.insert(colours.end(), palette.colours.begin(),
+                       palette.colours.end());
+      }
+
+      for (size_t i = inputs.size(); i-- > 0;) {
+        const auto id = InputImage::generateHash(
+            QFileInfo(QString::fromStdString(inputs[i].spec.path)));
+        if (std::ranges::find(selectedImages, id) == selectedImages.end()) {
+          continue;
+        }
+        const auto layer =
+            PixmapAdapter::imageFromPicture(tilegen::renderPreview(result, i));
+        if (preview.isNull()) {
+          preview = QImage(tilegen::MAX_IMAGE_SIZE, tilegen::MAX_IMAGE_SIZE,
+                           QImage::Format_ARGB32);
+          preview.fill(Qt::transparent);
+        }
+        QPainter(&preview).drawImage(0, 0, layer);
+      }
+    }
+  } catch (const std::exception &error) {
+    ui->statusbar->showMessage(error.what());
+  }
+
+  setupTargetImageView(QPixmap::fromImage(preview));
+  setupPaletteView(colours);
 }
 
 // UI Manipulation
@@ -221,33 +233,32 @@ void MainWindow::on_actionAbout_triggered() {
 }
 
 void MainWindow::on_actionExportAsm_triggered() {
-  const auto quantizedImagesById = this->getOpenedImagesQuantizedById();
-  std::unordered_map<SircPalette,
-                     std::vector<std::pair<std::string, SircImage>>>
-      quantizedImagesByPalette;
-  for (const auto &[id, quantizedImage] : quantizedImagesById) {
-    const auto &image = this->openedImages.at(id);
-    const std::string name = image->getFileInfo().fileName().toStdString();
-    quantizedImagesByPalette[quantizedImage.palette].emplace_back(
-        name, quantizedImage);
-  }
-
-  const auto asmOutputStr =
-      ImageExporter::exportToAsm(quantizedImagesByPalette);
-
-  auto filenameToSave = QFileDialog::getSaveFileName(
+  const auto filename = QFileDialog::getSaveFileName(
       this, tr("Save file"), "/home", tr("Assembly File (*.sasm)"));
-
-  QFile file(filenameToSave);
-  // TODO: Error handling
-  if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-    QTextStream stream(&file);
-    stream << QString(
-                  ";; Warning: Exported by sirc-tiledit. Don't edit manually.")
-           << Qt::endl
-           << QString::fromStdString(asmOutputStr) << Qt::endl;
+  if (filename.isEmpty()) {
+    return;
   }
-  file.close();
+
+  const auto write = [](const QString &path, const std::string &text) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        file.write(text.data(), static_cast<qint64>(text.size())) < 0) {
+      throw std::runtime_error(
+          QString("%1: %2").arg(path, file.errorString()).toStdString());
+    }
+  };
+
+  try {
+    const auto result = tilegen::generateTiles(
+        getInputs({}),
+        {.name = tilegen::identifierFromPath(filename.toStdString())});
+    const QFileInfo output(filename);
+    write(filename, tilegen::toAsm(result));
+    write(output.dir().filePath(output.completeBaseName() + ".sinc"),
+          tilegen::toInclude(result));
+  } catch (const std::exception &error) {
+    QMessageBox::warning(this, tr("Export failed"), error.what());
+  }
 }
 
 // Input Image Configuration

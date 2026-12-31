@@ -1,77 +1,38 @@
-
 #include "pixmapadapter.hpp"
-#include "sircimage.hpp"
 
-#include <miscadapter.hpp>
-
-SircColor sircColorFromQRgb(const QColor qColor) {
-  const unsigned int r = qColor.red() / Q_TO_SIRC_COLOR_RATIO;
-  const unsigned int g = qColor.green() / Q_TO_SIRC_COLOR_RATIO;
-  const unsigned int b = qColor.blue() / Q_TO_SIRC_COLOR_RATIO;
-
-  return r << SIRC_COLOR_COMPONENT_BITS * 2 | g << SIRC_COLOR_COMPONENT_BITS |
-         b;
-}
-
-QColor qRgbFromSircColor(const SircColor sircColor) {
-  const unsigned int sircR =
-      sircColor >> SIRC_COLOR_COMPONENT_BITS * 2 & SIRC_COLOR_RANGE;
-  const unsigned int sircG =
-      sircColor >> SIRC_COLOR_COMPONENT_BITS & SIRC_COLOR_RANGE;
-  const unsigned int sircB = sircColor & SIRC_COLOR_RANGE;
-
-  QColor qColor;
-
-  qColor.setRed(static_cast<int>(sircR * Q_TO_SIRC_COLOR_RATIO));
-  qColor.setGreen(static_cast<int>(sircG * Q_TO_SIRC_COLOR_RATIO));
-  qColor.setBlue(static_cast<int>(sircB * Q_TO_SIRC_COLOR_RATIO));
-
-  return qColor;
-}
-
-SircImage PixmapAdapter::pixmapToSircImage(const QPixmap &qPixmap) {
-  const auto image = qPixmap.toImage();
-  PackedSircPixelData pixelData;
-  assert(image.width() >= WIDTH_PIXELS && image.height() >= HEIGHT_PIXELS);
-
-  for (int x = 0; x < WIDTH_PIXELS; x++) {
-    for (int y = 0; y < HEIGHT_PIXELS; y++) {
+tilegen::Picture PixmapAdapter::pictureFromImage(const QImage &image) {
+  tilegen::Picture picture{
+      .width = image.width(), .height = image.height(), .pixels = {}};
+  picture.pixels.reserve(static_cast<size_t>(image.width()) * image.height());
+  for (int y = 0; y < image.height(); y++) {
+    for (int x = 0; x < image.width(); x++) {
       const auto pixel = image.pixelColor(x, y);
-      const auto convertedPixel = sircColorFromQRgb(pixel);
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-      pixelData[x][y] = convertedPixel;
+      picture.pixels.push_back({.r = static_cast<uint8_t>(pixel.red()),
+                                .g = static_cast<uint8_t>(pixel.green()),
+                                .b = static_cast<uint8_t>(pixel.blue()),
+                                .a = static_cast<uint8_t>(pixel.alpha())});
     }
   }
-  auto sircImage = MiscAdapter::packedSircPixelDataToSircImage(pixelData);
-
-  return sircImage;
+  return picture;
 }
 
-QPixmap PixmapAdapter::sircImageToPixmap(const SircImage &sircImage) {
-  auto image = QImage(WIDTH_PIXELS, HEIGHT_PIXELS, QImage::Format_RGB32);
-  auto [palette, pixelData] = sircImage;
-
-  for (int x = 0; x < WIDTH_PIXELS; x++) {
-    for (int y = 0; y < HEIGHT_PIXELS; y++) {
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-      const auto paletteColor = pixelData[y * WIDTH_PIXELS + x];
-      assert(paletteColor <= palette->size());
-      const auto sircColor = palette->empty() ? 0 : palette->at(paletteColor);
-
-      image.setPixelColor(x, y, qRgbFromSircColor(sircColor));
+QImage PixmapAdapter::imageFromPicture(const tilegen::Picture &picture) {
+  auto image = QImage(picture.width, picture.height, QImage::Format_ARGB32);
+  for (int y = 0; y < picture.height; y++) {
+    for (int x = 0; x < picture.width; x++) {
+      const auto &pixel = picture.pixels[y * picture.width + x];
+      image.setPixelColor(x, y, QColor(pixel.r, pixel.g, pixel.b, pixel.a));
     }
   }
-  return QPixmap::fromImage(image);
+  return image;
 }
 
-std::vector<QColor>
-PixmapAdapter::getPaletteColors(const SircImage &sircImage) {
-  auto convertedPalette = std::vector<QColor>();
-  const auto [palette, pixelData] = sircImage;
-
-  std::vector<QColor> output;
-  std::ranges::transform(
-      *palette, std::back_inserter(output),
-      [](const SircColor c) { return qRgbFromSircColor(c); });
-  return output;
+QColor PixmapAdapter::colorFromSircColor(const SircColor sircColor) {
+  const auto expand = [sircColor](const unsigned int shift) {
+    return static_cast<int>(
+        (((static_cast<unsigned int>(sircColor) >> shift) & 0x1FU) * 527U +
+         23U) >>
+        6U);
+  };
+  return {expand(10), expand(5), expand(0)};
 }

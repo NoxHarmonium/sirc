@@ -1,12 +1,15 @@
 #ifndef INPUTIMAGE_HPP
 #define INPUTIMAGE_HPP
 
-#include "quantizer.hpp"
-
+#include <QMetaType>
 #include <QString>
 #include <qfileinfo.h>
 
 using InputImageId = size_t;
+
+// None keeps every colour, and it is an error if they do not fit
+enum class PaletteReductionBpp : std::uint8_t { None, FourBpp, TwoBpp };
+Q_DECLARE_METATYPE(PaletteReductionBpp)
 
 class InputImage {
 public:

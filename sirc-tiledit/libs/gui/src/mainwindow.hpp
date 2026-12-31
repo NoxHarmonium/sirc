@@ -5,8 +5,8 @@
 
 #include <QListWidgetItem>
 #include <QMainWindow>
-#include <quantizer.hpp>
-#include <sircimage.hpp>
+#include <set>
+#include <tilegen.hpp>
 #include <vector>
 
 QT_BEGIN_NAMESPACE
@@ -49,14 +49,16 @@ private slots:
 
 private:
   [[nodiscard]] PaletteReductionBpp getPaletteSize() const;
-  [[nodiscard]] std::unordered_map<InputImageId, SircImage>
-  getOpenedImagesQuantizedById() const;
+  // The images that use any of the given palettes, or all of them if none are
+  // given, in the order of the file list
+  [[nodiscard]] std::vector<tilegen::Input>
+  getInputs(const std::set<int> &paletteIndexes) const;
 
   // UI Setup
   void setupPaletteReductionOptions() const;
   void setupSourceImageView(const QPixmap &scaledPixmap) const;
-  void setupTargetImageView(const SircImage &sircImage) const;
-  void setupPaletteView(const SircImage &sircImage) const;
+  void setupTargetImageView(const QPixmap &pixmap) const;
+  void setupPaletteView(const std::vector<SircColor> &colours) const;
   void loadCurrentImages() const;
 
   // UI Manipulation

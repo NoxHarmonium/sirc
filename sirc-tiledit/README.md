@@ -1,7 +1,7 @@
 # SIRC Tiledit
 
-A command line tool that makes SIRCLE graphics data from images, and a QT
-based GUI for manipulating tile data.
+Makes SIRCLE graphics data from images: a command line tool for builds and a
+Qt editor. Both use the same conversion code.
 
 ## Command line
 
@@ -88,7 +88,7 @@ sirc-tiledit-gui will need:
 
 `DYLD_LIBRARY_PATH=../third-party/libsirc/lib/;LD_LIBRARY_PATH=../third-party/libsirc/lib/`
 
-but test_integration will need:
+but test_tilegen will need:
 
 `DYLD_LIBRARY_PATH=../../../../third-party/libsirc/lib/;LD_LIBRARY_PATH=../../../../third-party/libsirc/lib/`
 
@@ -96,6 +96,6 @@ but test_integration will need:
 
 - [x] Get a boilerplate QT app running
 - [x] Get some quantization working to reduce palette size for tile data
-- [ ] Export tile data as assembly files for import into projects
+- [x] Export tile data as assembly files for import into projects
 - [ ] Manage tilemap data
 - [ ] Manage sprite data
