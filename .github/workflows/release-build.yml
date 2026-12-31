@@ -9,6 +9,7 @@ on:
       - "sirc-vm/**"
       - "!sirc-vm/**/*.md"
       - ".github/workflows/release-build.yml"
+      - ".github/scripts/install-wasm-opt.sh"
   workflow_dispatch:
 
 permissions:
@@ -45,5 +46,8 @@ jobs:
         run: cargo build --release --workspace
 
       # Sets its own RUSTFLAGS (for SIMD), so it is built as a person would build it.
+      - name: Install wasm-opt
+        run: ../.github/scripts/install-wasm-opt.sh
+
       - name: Build the web page
-        run: make -C frontends/frontend-web build
+        run: make -C frontends/frontend-web build WASM_OPT=wasm-opt

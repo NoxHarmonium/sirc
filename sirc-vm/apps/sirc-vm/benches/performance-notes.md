@@ -98,6 +98,22 @@ page is not included.
 
 The native figures are one run each of `sirc_vm --release` with no window, so read them more loosely.
 
+**`wasm-opt -O3`** (Binaryen 134) on top of that, measured the same way and at the same time as a second run of both
+builds above, which is why their figures differ a little from the first table. The module is 28% smaller too. `-O4` was
+no better.
+
+| Scene | Before | Bus change | With `wasm-opt` |
+| --- | --- | --- | --- |
+| Towers | 19.2 ms | 16.8 ms | 16.1 ms |
+| Swarm | 19.0 ms | 17.3 ms | 16.1 ms |
+| Shadows | 16.0 ms | 14.7 ms | 13.8 ms |
+| Sunrise | 16.5 ms | 14.9 ms | 14.1 ms |
+| Night | 10.9 ms | 10.5 ms | 9.9 ms |
+| Ray tracer | 27.7 ms | 23.9 ms | 22.1 ms |
+| Ocean | 14.5 ms | 13.6 ms | 12.9 ms |
+| Quake | 16.9 ms | 15.7 ms | 14.8 ms |
+| Board | 19.3 ms | 17.6 ms | 16.7 ms |
+
 The change: the bus merged all 18 pins of what each idle device held, on every clock with an access. Only interrupt lines
 can be held, so it now ORs one byte a device.
 
@@ -115,7 +131,6 @@ RAM and the sound chip at 3 to 5% each. No one function is left that is obviousl
 
 **Not tried.**
 
-- `wasm-opt` (Binaryen), a new build tool.
 - Profile-guided optimisation. Natively it gave 17 to 30% (below), but the toolchain ships no profiler runtime for
   `wasm32-unknown-unknown`.
 - Packing `BusAssertions` into a few words, so that returning and merging it costs less. It touches every device.
