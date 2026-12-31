@@ -3,10 +3,13 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::{self, ErrorKind};
+#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 
+#[cfg(not(target_family = "wasm"))]
 use log::warn;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::data_file::DataFile;
 use crate::line::Service;
 use crate::link::Message;
@@ -67,6 +70,7 @@ pub struct Stamp {
 }
 
 /// The computer's month, day and time.
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub fn local_time() -> Stamp {
     use chrono::{Datelike, Local, Timelike};
@@ -87,6 +91,7 @@ pub struct Sircnet {
     records: Records,
     /// What has been added, as it is written in the file.
     added: String,
+    #[cfg(not(target_family = "wasm"))]
     file: Option<DataFile>,
     clock: Box<dyn Fn() -> Stamp>,
     /// The member on the line, once `HELLO` has said.
@@ -117,17 +122,27 @@ fn page<T>(all: &[T], start: u16, count: u8, most: u8) -> &[T] {
 impl Sircnet {
     /// Opens the archive, with what `file` holds added to it. Nothing is kept between runs without
     /// a file.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open(path: Option<&Path>, clock: Box<dyn Fn() -> Stamp>) -> io::Result<Self> {
         let file = path.map(DataFile::open).transpose()?;
         let added = file
             .as_ref()
             .map_or_else(|| Ok(String::new()), DataFile::read)?;
+        let named = path.map_or_else(String::new, |path| path.display().to_string());
+        let mut service = Self::with_added(&named, added, clock)?;
+        service.file = file;
+        Ok(service)
+    }
+
+    /// The archive with `added` on top of it, for a caller that keeps that text itself: it is what
+    /// [`Sircnet::added`] last gave. `name` says where it came from, if it cannot be read.
+    pub fn with_added(
+        name: &str,
+        added: String,
+        clock: Box<dyn Fn() -> Stamp>,
+    ) -> io::Result<Self> {
         let mut records = Records::default();
-        let named = path.map(|path| path.display().to_string());
-        for (name, source) in [
-            ("archive.txt", ARCHIVE),
-            (named.as_deref().unwrap_or_default(), &added),
-        ] {
+        for (name, source) in [("archive.txt", ARCHIVE), (name, &added)] {
             records.load(source).map_err(|reason| {
                 io::Error::new(ErrorKind::InvalidData, format!("{name}: {reason}"))
             })?;
@@ -135,10 +150,17 @@ impl Sircnet {
         Ok(Self {
             records,
             added,
-            file,
+            #[cfg(not(target_family = "wasm"))]
+            file: None,
             clock,
             caller: None,
         })
+    }
+
+    /// Everything that has been added to the archive, as it is written in the data file.
+    #[must_use]
+    pub fn added(&self) -> &str {
+        &self.added
     }
 
     /// Offers `file` as a download. It is not kept in the data file.
@@ -159,6 +181,7 @@ impl Sircnet {
         if added.len() > MOST_ADDED {
             return Err(Status::Full);
         }
+        #[cfg(not(target_family = "wasm"))]
         if let Some(file) = &self.file {
             file.replace(&self.added, &added).map_err(|error| {
                 warn!("Cannot keep what was posted: {error}");

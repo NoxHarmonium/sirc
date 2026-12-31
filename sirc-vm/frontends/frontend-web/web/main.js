@@ -64,6 +64,52 @@ function openSave(wasm, name) {
   };
 }
 
+// What has been posted to SIRCNET, one record for every visit.
+const POSTED_KEY = "sircle.sircnet.posted";
+
+// Plugs SIRCNET into the console, with what was posted before and the program it offers. Returns a
+// function that keeps what has been posted, and returns a note when it cannot.
+function openSircnet(wasm, download) {
+  let held = "", note = "";
+  try {
+    held = localStorage.getItem(POSTED_KEY) ?? "";
+  } catch {
+    note = "What you post is not kept: the browser's storage cannot be used.";
+  }
+  const fill = (buffer, bytes) => {
+    const at = buffer(bytes.length);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+  };
+  fill(wasm.sirc_download_buffer, download);
+  fill(wasm.sirc_posted_buffer, new TextEncoder().encode(held));
+  if (!wasm.sirc_plug_in_sircnet()) {
+    // Start without it, and leave what is stored for whoever wants to rescue it.
+    fill(wasm.sirc_posted_buffer, new Uint8Array());
+    if (!wasm.sirc_plug_in_sircnet()) return () => "SIRCNET could not be started.";
+    note = "Your old posts cannot be read, so new ones are not kept.";
+  }
+  return () => {
+    const now = new Date();
+    wasm.sirc_clock(now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
+    if (note) return note;
+    const at = wasm.sirc_posted();
+    const posted = new TextDecoder().decode(
+      new Uint8Array(wasm.memory.buffer, at, wasm.sirc_posted_length()));
+    if (posted === held) return "";
+    try {
+      // Another tab has posted since: writing over it would lose that.
+      if ((localStorage.getItem(POSTED_KEY) ?? "") !== held) {
+        return "Posts from this tab are not kept: another tab has posted since.";
+      }
+      localStorage.setItem(POSTED_KEY, posted);
+    } catch {
+      return "Your post could not be kept: the browser's storage is full or blocked.";
+    }
+    held = posted;
+    return "";
+  };
+}
+
 // The console while it is switched on. Switching it off drops this, which ends its frame loop.
 let session = null;
 
@@ -135,7 +181,8 @@ async function chosenImages() {
     name = `file.${cartridgeFile.files[0].name}`;
   }
   else if (choice.value) cartridge = await fetchBytes(choice.value);
-  return { rom, cartridge, name };
+  const download = name === "sircnet.bin" ? await fetchBytes("line-noise.sgm") : null;
+  return { rom, cartridge, name, download };
 }
 
 // Sound, or why there will be none. Call it straight from the click: a phone starts audio only for one.
@@ -175,7 +222,10 @@ async function run(wasm, images, current) {
   if (!wasm.sirc_start()) throw new Error(text());
   let saveNote = "";
   // A module that has stopped with a panic may not answer.
-  current.keep = () => { try { saveNote = keep(); } catch { /* nothing to keep */ } };
+  const keepPosted = images.download ? openSircnet(wasm, images.download) : () => "";
+  current.keep = () => {
+    try { saveNote = [keep(), keepPosted()].filter(Boolean).join(" "); } catch { /* nothing to keep */ }
+  };
   current.keep();
 
   await current.speaker.ready;
