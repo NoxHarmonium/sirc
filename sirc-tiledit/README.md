@@ -1,6 +1,32 @@
 # SIRC Tiledit
 
-A QT based GUI for manipulating tile data.
+A command line tool that makes SIRCLE graphics data from images, and a QT
+based GUI for manipulating tile data.
+
+## Command line
+
+```shell
+sirc-tiledit generate tiles level1.png:world level2.png:world hud.png:text:4 -o art.sasm
+```
+
+This writes `art.sasm` (tiles, a tilemap for each image and the palettes) and
+`art.sinc` (constants). Run `sirc-tiledit generate tiles --help` for the options.
+
+Each image is given as `image.png[:palette[:size]]`. The palette is `main` and
+its size 16 colours unless given. One colour of each palette is transparent, so a
+palette of 16 holds 15.
+
+- Images are not rescaled. Width and height must be multiples of 8, up to 256.
+- A pixel is opaque or fully transparent (alpha). Anything between is an error.
+- Too many colours for a palette is an error unless `--reduce-colours` is given.
+- Palette size is a setting of a background layer, so images shown together on
+  one layer need palettes of the same size.
+
+| Label in the `.sasm` file | Loaded to |
+| --- | --- |
+| `<output>_tiles` | The layer's tile data address, plus 16 words for each tile before `--first-tile` |
+| `<image>_map` | The layer's tilemap address (32 by 32 entries) |
+| `<output>_palettes_<size>` | The palette, at the layer's palette offset |
 
 ## Building
 
@@ -10,7 +36,7 @@ support clangd (although you wouldn't get the
 UI editor)
 
 ```
-$ meson setup build
+$ meson setup build            # -Dgui=disabled builds without Qt
 
 $ cd build
 $ meson compile

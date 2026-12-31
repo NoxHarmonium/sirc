@@ -37,8 +37,8 @@ if (cc.has_argument ('-Wno-error=#warnings'))
     add_global_arguments(['-Wno-error=#warnings'], language : ['cpp'])
 endif
 
-qt6 = import('qt6')
-qt6_dep = dependency('qt6', modules : ['Core', 'Gui', 'Widgets'], include_type : 'system')
+qt6_dep = dependency('qt6', modules : ['Core', 'Gui', 'Widgets'], include_type : 'system',
+                     required : get_option('gui'))
 
 # TODO: If libsirc isn't found, should it disable any related features but still build?
 libsirc_inc = []
@@ -79,16 +79,11 @@ shared_library_source_files = [
     'libs/shared/src/mediancutquantizer.cpp',
     'libs/shared/src/miscadapter.cpp',
     'libs/shared/src/rgbaadapter.cpp',
+    'libs/shared/src/pngio.cpp',
+    'libs/shared/src/tilegen.cpp',
 ]
 shared_library_include_files = [include_directories('libs/shared/include'), libsirc_inc]
 shared_library_dependencies = [dependency('libpng'), libsirc_dep]
-
-moc_files = qt6.compile_moc(
-    headers : ['libs/gui/src/mainwindow.hpp', 'libs/gui/src/aboutdialog.hpp'],
-    dependencies : qt6_dep,
-)
-
-compiled_ui_files = qt6.compile_ui(sources : ['libs/gui/ui/mainwindow.ui', 'libs/gui/ui/aboutdialog.ui'])
 
 shared_lib = library(
     meson.project_name() + '-shared',
@@ -99,16 +94,38 @@ shared_lib = library(
     cpp_args : cpp_args
 )
 
+# The command line tool needs no Qt
 executable(
-    meson.project_name() + '-gui',
-    moc_files,
-    gui_source_files,
-    compiled_ui_files,
-    dependencies : gui_project_dependencies,
+    meson.project_name(),
+    'libs/cli/src/main.cpp',
+    dependencies : dependency('CLI11', include_type : 'system',
+                              default_options : ['tests=disabled']),
     include_directories : shared_library_include_files,
     link_with : shared_lib,
-    cpp_args : cpp_args
+    cpp_args : cpp_args + ['-DPROJECT_VERSION_STRING="' + meson.project_version() + '"']
 )
+
+if qt6_dep.found()
+    qt6 = import('qt6')
+
+    moc_files = qt6.compile_moc(
+        headers : ['libs/gui/src/mainwindow.hpp', 'libs/gui/src/aboutdialog.hpp'],
+        dependencies : qt6_dep,
+    )
+
+    compiled_ui_files = qt6.compile_ui(sources : ['libs/gui/ui/mainwindow.ui', 'libs/gui/ui/aboutdialog.ui'])
+
+    executable(
+        meson.project_name() + '-gui',
+        moc_files,
+        gui_source_files,
+        compiled_ui_files,
+        dependencies : gui_project_dependencies,
+        include_directories : shared_library_include_files,
+        link_with : shared_lib,
+        cpp_args : cpp_args
+    )
+endif
 
 subdir('libs/shared/tests')
 subdir('libs/shared/benchmarks')
