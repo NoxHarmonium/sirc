@@ -2,7 +2,7 @@
 #
 #   make play         a release build in a window: a fault shows the ROM's error screen
 #   make play-debug   a development build: a fault goes to the monitor, in this terminal
-#   make check        the first fault both ways, and the known ROM bug, with no window (CI runs this)
+#   make check        the first fault and segment overflow, with no window (CI runs this)
 #   make check-all    every fault both ways
 #
 # The system ROM is the released image in roms/ unless another is given as SYSTEM_ROM.
