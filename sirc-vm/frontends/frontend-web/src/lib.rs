@@ -332,6 +332,33 @@ mod tests {
     }
 
     #[test]
+    fn a_program_talks_through_serial_channel_b() {
+        // Makes port 2 the serial channel, enables it, then sends back each byte it receives.
+        const ECHO: [u16; 30] = [
+            0x1E80, 0x2810, 0x1EC0, 0x0010, // MOVI ah, al: SIRCULAR
+            0x1C00, 0x0050, 0x4000, 0x0490, // PORT_MODE = 1
+            0x1C00, 0x01D0, 0x4000, 0x0390, // B_CTRL = receive, transmit, request to send
+            0x5000, 0x0350, 0x1000, 0x0050, 0x60FF, 0xFF31, // wait for RXRDY
+            0x5040, 0x0310, // read B_DATA
+            0x5000, 0x0350, 0x1000, 0x0090, 0x60FF, 0xFF31, // wait for TXRDY
+            0x4040, 0x0310, // write B_DATA
+            0x60FF, 0xFC30, // and again
+        ];
+        let mut words = vec![0u16; 0x200];
+        words[..2].copy_from_slice(&[0x0040, 0x0200]);
+        words.extend_from_slice(&ECHO);
+        let image = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let mut console = Console::new(None, Some(image), None).unwrap();
+        console.serial_receive(b"OK");
+        let mut sent = Vec::new();
+        for _ in 0..30 {
+            console.run_frame([None, None]);
+            sent.extend(console.serial_sent());
+        }
+        assert_eq!(sent, b"OK");
+    }
+
+    #[test]
     fn a_console_with_nothing_in_it_says_why() {
         let error = Console::new(None, None, None).err().unwrap();
         assert!(error.contains("reset vector"), "{error}");
