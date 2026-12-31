@@ -1,6 +1,6 @@
 # The simulator as a web page. `make serve` builds it and serves it on this computer only. `dist/` is
-# what GitHub Pages serves: the page, the released system ROM and diagnostics from `roms/`, and the
-# demo scene, built from its example.
+# what GitHub Pages serves: the page, the released system ROM, diagnostics, SIRCNET cartridge and its
+# download from `roms/`, and the demo scene, built from its example.
 # `ROM=path` replaces the system ROM, and `CARTRIDGE=path` adds one more cartridge to the page.
 
 PORT ?= 8000
@@ -30,7 +30,7 @@ else
 	"$(WASM_OPT)" -O3 $(WASM) -o $(DIST)/sircle.wasm
 endif
 	cp "$(ROM)" $(DIST)/system-rom.bin
-	cp $(ROMS)/diag.bin $(DEMO)/demo-scene.bin $(DIST)/
+	cp $(ROMS)/diag.bin $(ROMS)/sircnet.bin $(ROMS)/line-noise.sgm $(DEMO)/demo-scene.bin $(DIST)/
 	$(if $(CARTRIDGE),cp "$(CARTRIDGE)" $(DIST)/cartridge.bin)
 
 serve: build

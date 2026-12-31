@@ -33,14 +33,15 @@ const SAVE_ROOM = (SAVE.address - 0x400000) * 2;
 // Everything on the site shares the browser's storage, so the keys say whose they are.
 const SAVE_PREFIX = "sircle.save.";
 // The page's own cartridges keep their saves from one version to the next, so go by name.
-const BUNDLED = ["demo-scene.bin", "diag.bin"];
+const BUNDLED = ["demo-scene.bin", "diag.bin", "sircnet.bin"];
 
 const toText = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
 const fromText = (text) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 
 // Fits the save memory with what was kept for this cartridge. Returns a function that keeps what it
-// holds now, if that has changed, and returns a warning when it cannot.
-function openSave(wasm, name) {
+// holds now, if that has changed, and returns a warning when it cannot. With a reason in `refused`,
+// nothing is written and that is the warning.
+function openSave(wasm, name, refused) {
   const key = SAVE_PREFIX + name;
   let held = new Uint8Array(SAVE.bytes);
   let unreadable = "";
@@ -56,7 +57,7 @@ function openSave(wasm, name) {
   }
   const at = wasm.sirc_save_buffer(SAVE.address, SAVE.bytes);
   new Uint8Array(wasm.memory.buffer, at, SAVE.bytes).set(held);
-  if (unreadable) return () => unreadable;
+  if (unreadable || refused) return () => unreadable || refused;
   return () => {
     const from = wasm.sirc_save();
     const now = new Uint8Array(wasm.memory.buffer, from, SAVE.bytes);
@@ -67,6 +68,63 @@ function openSave(wasm, name) {
       return "The save could not be kept: the browser's storage is full or blocked.";
     }
     held = now.slice();
+    return "";
+  };
+}
+
+// What has been posted to SIRCNET, one record for every visit.
+const POSTED_KEY = "sircle.sircnet.posted";
+
+// SIRCNET's cartridge save holds a member ID, and the posts say whose it is, so only one tab at a
+// time may write them. Returns `release` to give them up, or why this tab has not got them.
+function claimSircnet() {
+  const temporary = (why) => ({ refused: `Nothing from SIRCNET is kept: ${why}`, release: () => {} });
+  // Browsers offer locks only to secure pages.
+  if (!navigator.locks) return temporary("open this page with https.");
+  return new Promise((resolve) => {
+    navigator.locks.request("sircle.sircnet", { ifAvailable: true }, (lock) => {
+      if (!lock) return resolve(temporary("it is open in another tab."));
+      // The lock is held until this promise is settled.
+      return new Promise((release) => resolve({ refused: "", release }));
+    }).catch(() => resolve(temporary("the browser would not lock its storage.")));
+  });
+}
+
+// Plugs SIRCNET into the console, with what was posted before and the program it offers. Returns a
+// function that keeps what has been posted, and returns a note when it cannot.
+function openSircnet(wasm, download, refused) {
+  let held = "", note = refused;
+  try {
+    held = localStorage.getItem(POSTED_KEY) ?? "";
+  } catch {
+    note = "What you post is not kept: the browser's storage cannot be used.";
+  }
+  const fill = (buffer, bytes) => {
+    const at = buffer(bytes.length);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+  };
+  fill(wasm.sirc_download_buffer, download);
+  fill(wasm.sirc_posted_buffer, new TextEncoder().encode(held));
+  if (!wasm.sirc_plug_in_sircnet()) {
+    // Start without it, and leave what is stored for whoever wants to rescue it.
+    fill(wasm.sirc_posted_buffer, new Uint8Array());
+    if (!wasm.sirc_plug_in_sircnet()) return () => "SIRCNET could not be started.";
+    note = "Your old posts cannot be read, so new ones are not kept.";
+  }
+  return () => {
+    const now = new Date();
+    wasm.sirc_clock(now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
+    if (note) return note;
+    const at = wasm.sirc_posted();
+    const posted = new TextDecoder().decode(
+      new Uint8Array(wasm.memory.buffer, at, wasm.sirc_posted_length()));
+    if (posted === held) return "";
+    try {
+      localStorage.setItem(POSTED_KEY, posted);
+    } catch {
+      return "Your post could not be kept: the browser's storage is full or blocked.";
+    }
+    held = posted;
     return "";
   };
 }
@@ -159,8 +217,11 @@ async function chosenImages() {
     if (!cartridge) throw new Error("Choose a cartridge file first, or pick another cartridge.");
   }
   else if (choice.value) cartridge = await fetchBytes(choice.value);
+  // SIRCNET works without its download, so a missing one is only a warning.
+  const download = name === "sircnet.bin"
+    ? await fetchBytes("line-noise.sgm").catch(() => new Uint8Array()) : null;
   if (cartridge && !BUNDLED.includes(name)) name = `image.${fingerprint(cartridge)}`;
-  return { rom, cartridge, name };
+  return { rom, cartridge, name, download };
 }
 
 // Sound, or why there will be none. Call it straight from the click: a phone starts audio only for one.
@@ -196,10 +257,19 @@ async function run(wasm, images, current) {
     if (length) new Uint8Array(wasm.memory.buffer, at, length).set(image);
   }
   const fitsSave = images.cartridge && images.cartridge.length <= SAVE_ROOM;
-  const keep = fitsSave ? openSave(wasm, images.name) : () => "";
+  // Claimed before anything stored is read, so that no other tab is still writing it.
+  const claim = images.download ? await claimSircnet() : { refused: "", release: () => {} };
+  current.release = claim.release;
+  const keep = fitsSave ? openSave(wasm, images.name, claim.refused) : () => "";
   if (!wasm.sirc_start()) throw new Error(text());
   // A module that has stopped with a panic may not answer.
-  current.keep = () => { try { warn(keep()); } catch { /* nothing to keep */ } };
+  const keepPosted = images.download ? openSircnet(wasm, images.download, claim.refused) : () => "";
+  const missing = images.download?.length === 0 ? "SIRCNET's download is not available." : "";
+  current.keep = () => {
+    try {
+      warn([...new Set([keep(), keepPosted(), missing])].filter(Boolean).join(" "));
+    } catch { /* nothing to keep */ }
+  };
   current.keep();
 
   await current.speaker.ready;
@@ -256,8 +326,15 @@ function leaveFullScreen() {
 
 // The console has stopped by itself. Its last picture stays, and the page comes back with the reason,
 // which is not on show in full screen.
-function halt(current, message) {
+// Keeps what there is for the last time, then lets another tab have SIRCNET.
+function finish(current) {
   current.keep?.();
+  current.keep = null;
+  current.release?.();
+}
+
+function halt(current, message) {
+  finish(current);
   current.speaker.close();
   current.speaker = null;
   releaseKeys();
@@ -266,7 +343,7 @@ function halt(current, message) {
 }
 
 function powerOff() {
-  session.keep?.();
+  finish(session);
   session.speaker?.close();
   session = null;
   releaseKeys();

@@ -5,6 +5,7 @@
 #![deny(warnings)]
 
 pub mod exports;
+pub mod sircnet_line;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -21,6 +22,7 @@ use frontend_base::{AudioSink, Frame, Frontend, FrontendError, InputState, Stere
 use peripheral_bus::{clock::Region, device::BusAssertions, new_bus_peripheral, BusPeripheral};
 pub use sircle_machine::SaveRam;
 use sircle_machine::{read_save_ram, sample_rate_hz, Audio, Chips, Sircle};
+use sircnet_line::SircnetLine;
 
 /// What the console has made since the page last took it.
 #[derive(Debug, Default)]
@@ -110,6 +112,8 @@ pub struct Console {
     pads: [SharedPad; 2],
     output: Rc<RefCell<Output>>,
     line: Rc<RefCell<Line>>,
+    /// SIRCNET, if it is what channel B is plugged into.
+    sircnet: Option<SircnetLine>,
     /// The bus address and size in words of the cartridge's save memory, if it has one.
     save: Option<(u32, u32)>,
     sample_rate_hz: u32,
@@ -165,6 +169,7 @@ impl Console {
             pads,
             output,
             line,
+            sircnet: None,
             save,
             sample_rate_hz: sample_rate_hz(region),
         })
@@ -184,6 +189,7 @@ impl Console {
                 return false;
             }
             if self.assertions.frame_complete {
+                self.run_sircnet();
                 return true;
             }
         }
@@ -205,6 +211,25 @@ impl Console {
     /// Puts bytes on the line into serial channel B. They wait until the program is ready.
     pub fn serial_receive(&mut self, bytes: &[u8]) {
         self.line.borrow_mut().to_console.extend(bytes);
+    }
+
+    /// Plugs SIRCNET into serial channel B.
+    pub fn plug_in_sircnet(&mut self, sircnet: SircnetLine) {
+        self.sircnet = Some(sircnet);
+    }
+
+    pub const fn sircnet(&mut self) -> Option<&mut SircnetLine> {
+        self.sircnet.as_mut()
+    }
+
+    /// Passes SIRCNET what the console sent in the last frame, and puts its answer on the line.
+    fn run_sircnet(&mut self) {
+        let frame_rate = self.frame_rate_hz();
+        let sent = self.serial_sent();
+        if let Some(sircnet) = &mut self.sircnet {
+            let answer = sircnet.run(&sent, 1000.0 / frame_rate.max(1.0));
+            self.serial_receive(&answer);
+        }
     }
 
     #[must_use]

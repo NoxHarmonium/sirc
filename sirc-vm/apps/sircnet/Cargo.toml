@@ -6,11 +6,15 @@ rust-version.workspace = true
 description = "The SIRCNET service emulator: a modem and the dial-in service behind it, over TCP"
 
 [dependencies]
+log = "0.4.21"
+
+# The program itself: the TCP server, the data file and the local time. A web page builds the rest into
+# the console and keeps the data itself.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Only for the local month, day and time, which the standard library cannot give. stderrlog already
 # builds it.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5.4", features = ["derive"] }
-log = "0.4.21"
 stderrlog = "0.6.0"
 # Writes the data file without harming it or what is beside it. sirc-vm uses it for save files.
 tempfile = "3"

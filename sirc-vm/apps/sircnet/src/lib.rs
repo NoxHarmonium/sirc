@@ -18,6 +18,7 @@
 //!
 //! The modem and link read no clock or socket: bytes and the time in milliseconds are handed in, so a test can run a call without waiting for it.
 
+#[cfg(not(target_family = "wasm"))]
 pub mod data_file;
 pub mod line;
 pub mod link;
@@ -25,5 +26,6 @@ pub mod message;
 pub mod modem;
 pub mod packet;
 pub mod records;
+#[cfg(not(target_family = "wasm"))]
 pub mod server;
 pub mod service;
