@@ -10,7 +10,7 @@ sirc-tiledit generate tiles level1.png:world level2.png:world hud.png:text:4 -o 
 ```
 
 This writes `art.sasm` (tiles, a tilemap for each image and the palettes) and
-`art.sinc` (constants). Run `sirc-tiledit generate tiles --help` for the options.
+`art.sinc` (constants, all starting `$ART_`). Run `sirc-tiledit generate tiles --help` for the options.
 
 Each image is given as `image.png[:palette[:size]]`. The palette is `main` and
 its size 16 colours unless given. One colour of each palette is transparent, so a

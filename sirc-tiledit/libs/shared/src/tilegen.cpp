@@ -40,6 +40,13 @@ SircColor toSircColour(const Rgba &pixel) {
 std::vector<Pixel> convertPixels(const Input &input) {
   const auto &spec = input.spec;
   const auto &picture = input.picture;
+  if (picture.width >= 0 && picture.height >= 0 &&
+      picture.pixels.size() !=
+          static_cast<size_t>(picture.width) * picture.height) {
+    throw std::invalid_argument(std::format(
+        "{}: has {} pixels, which does not match its size of {}x{}", spec.path,
+        picture.pixels.size(), picture.width, picture.height));
+  }
   if (picture.width <= 0 || picture.height <= 0 ||
       picture.width % TILE_SIZE != 0 || picture.height % TILE_SIZE != 0 ||
       picture.width > MAX_IMAGE_SIZE || picture.height > MAX_IMAGE_SIZE) {
@@ -143,6 +150,13 @@ reduceColours(const std::map<SircColor, size_t> &counts, const size_t maximum) {
   return mapping;
 }
 
+std::string upper(std::string text) {
+  std::ranges::transform(text, text.begin(), [](const unsigned char c) {
+    return static_cast<char>(std::toupper(c));
+  });
+  return text;
+}
+
 // Every palette named by the inputs, with its size and its number
 std::vector<Palette> declarePalettes(const std::vector<Input> &inputs) {
   std::vector<Palette> palettes;
@@ -166,6 +180,19 @@ std::vector<Palette> declarePalettes(const std::vector<Input> &inputs) {
     }
     found->size = spec.paletteSize;
     sized[index] = true;
+  }
+
+  // Constants are named in upper case, where `world` and `World` are the same
+  std::map<std::string, std::string> constantNames;
+  for (const auto &palette : palettes) {
+    const auto [existing, added] =
+        constantNames.try_emplace(upper(palette.name), palette.name);
+    if (!added) {
+      throw std::invalid_argument(std::format(
+          "palettes '{}' and '{}' would have the same constants. Use one "
+          "spelling, or two different names",
+          existing->second, palette.name));
+    }
   }
 
   std::map<int, int> countBySize;
@@ -296,13 +323,6 @@ private:
   bool _flip;
   std::vector<uint16_t> &_words;
 };
-
-std::string upper(std::string text) {
-  std::ranges::transform(text, text.begin(), [](const unsigned char c) {
-    return static_cast<char>(std::toupper(c));
-  });
-  return text;
-}
 
 std::vector<int> paletteSizes(const Result &result) {
   std::set<int, std::greater<>> sizes;
@@ -521,9 +541,9 @@ std::string toInclude(const Result &result) {
   for (const auto &palette : result.palettes) {
     // The layer's SIZE field: 0, 1 and 2 for 4, 8 and 16 colours
     const size_t field = palette.size == 4 ? 0 : (palette.size == 8 ? 1 : 2);
-    constant(upper(palette.name) + "_PALETTE_SELECT",
-             static_cast<size_t>(palette.select));
-    constant(upper(palette.name) + "_PALETTE_SIZE", field);
+    const auto name = std::format("{}_{}_PALETTE", prefix, upper(palette.name));
+    constant(name + "_SELECT", static_cast<size_t>(palette.select));
+    constant(name + "_SIZE", field);
   }
   return out.str();
 }

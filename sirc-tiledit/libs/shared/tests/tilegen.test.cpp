@@ -1,9 +1,11 @@
 #include "catch2/catch_amalgamated.hpp"
 
+#include <png.h>
 #include <pngio.hpp>
 #include <tilegen.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 using Catch::Matchers::ContainsSubstring;
@@ -102,8 +104,10 @@ TEST_CASE("Each palette has its number in the entries of its tilemaps",
   REQUIRE(result.palettes[2].colours.size() == 4);
 
   const auto constants = tilegen::toInclude(result);
-  REQUIRE_THAT(constants, ContainsSubstring(".EQU $HUD_PALETTE_SELECT #1\n"));
-  REQUIRE_THAT(constants, ContainsSubstring(".EQU $TEXT_PALETTE_SIZE #0\n"));
+  REQUIRE_THAT(constants,
+               ContainsSubstring(".EQU $ART_HUD_PALETTE_SELECT #1\n"));
+  REQUIRE_THAT(constants,
+               ContainsSubstring(".EQU $ART_TEXT_PALETTE_SIZE #0\n"));
   REQUIRE_THAT(constants,
                ContainsSubstring(".EQU $ART_PALETTES_16_WORDS #32\n"));
   REQUIRE_THAT(tilegen::toAsm(result), ContainsSubstring(":art_palettes_4"));
@@ -182,4 +186,90 @@ TEST_CASE("A PNG converts to a picture that matches it", "[tilegen]") {
   REQUIRE(tilegen::toAsm(result) ==
           tilegen::toAsm(generate({input(path, picture)})));
   std::filesystem::remove(path);
+}
+
+TEST_CASE("Palette names that differ only in case are refused", "[tilegen]") {
+  REQUIRE_THROWS_WITH(generate({input("a.png:world", blank(8, 8, RED)),
+                                input("b.png:World", blank(8, 8, RED))}),
+                      ContainsSubstring("'world' and 'World'"));
+}
+
+TEST_CASE("A picture must hold as many pixels as its size says", "[tilegen]") {
+  auto picture = blank(8, 8, RED);
+  picture.pixels.pop_back();
+
+  REQUIRE_THROWS_WITH(generate({input("a.png", picture)}),
+                      ContainsSubstring("63 pixels"));
+}
+
+TEST_CASE("The alpha of a 16 bit PNG is checked at full precision",
+          "[tilegen]") {
+  const auto path =
+      (std::filesystem::temp_directory_path() / "sirc_tilegen_deep.png")
+          .string();
+  const auto write = [&path](const uint16_t alpha) {
+    std::vector<uint16_t> samples;
+    for (int i = 0; i < 64; ++i) {
+      samples.insert(samples.end(), {0, 0, 0, alpha});
+    }
+    png_image image = {};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = 8;
+    image.height = 8;
+    image.format = PNG_FORMAT_LINEAR_RGB_ALPHA;
+    REQUIRE(png_image_write_to_file(&image, path.c_str(), 0, samples.data(), 0,
+                                    nullptr) != 0);
+  };
+
+  for (const uint16_t alpha : {1, 32767, 65534}) {
+    write(alpha);
+    REQUIRE_THROWS_WITH(tilegen::readPng(path),
+                        ContainsSubstring("partly transparent"));
+  }
+  write(0);
+  REQUIRE(tilegen::readPng(path).pixels[0].a == 0);
+  write(65535);
+  REQUIRE(tilegen::readPng(path).pixels[0].a == 255);
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("A failed write leaves the earlier output alone", "[tilegen]") {
+  const auto directory =
+      std::filesystem::temp_directory_path() / "sirc_tilegen_outputs";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const auto image = (directory / "a.png").string();
+  const auto output = directory / "art.sasm";
+  tilegen::writePng(image, blank(8, 8, RED));
+  const std::vector inputs{input(image, blank(8, 8, RED))};
+  const auto result = generate(inputs);
+  const auto read = [&output] {
+    std::string text;
+    std::getline(std::ifstream(output), text, '\0');
+    return text;
+  };
+  std::ofstream(output) << "old";
+
+  // A preview over its own image
+  REQUIRE_THROWS_AS(tilegen::writeOutputs(result, inputs, output.string(),
+                                          directory.string()),
+                    std::invalid_argument);
+  REQUIRE(read() == "old");
+
+  // A .sinc file that cannot be written
+  std::filesystem::create_directories(directory / "art.sinc");
+  REQUIRE_THROWS_AS(tilegen::writeOutputs(result, inputs, output.string()),
+                    std::runtime_error);
+  REQUIRE(read() == "old");
+
+  std::filesystem::remove(directory / "art.sinc");
+  tilegen::writeOutputs(result, inputs, output.string(),
+                        (directory / "preview").string());
+  REQUIRE(read() == tilegen::toAsm(result));
+  REQUIRE(std::filesystem::exists(directory / "preview" / "a.png"));
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(directory)) {
+    REQUIRE(entry.path().extension() != ".tmp");
+  }
+  std::filesystem::remove_all(directory);
 }

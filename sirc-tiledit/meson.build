@@ -79,6 +79,7 @@ shared_library_source_files = [
     'libs/shared/src/mediancutquantizer.cpp',
     'libs/shared/src/miscadapter.cpp',
     'libs/shared/src/rgbaadapter.cpp',
+    'libs/shared/src/outputs.cpp',
     'libs/shared/src/pngio.cpp',
     'libs/shared/src/tilegen.cpp',
 ]
