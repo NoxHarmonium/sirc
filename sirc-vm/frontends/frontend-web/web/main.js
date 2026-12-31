@@ -39,8 +39,9 @@ const toText = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(b
 const fromText = (text) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 
 // Fits the save memory with what was kept for this cartridge. Returns a function that keeps what it
-// holds now, if that has changed, and returns a warning when it cannot.
-function openSave(wasm, name) {
+// holds now, if that has changed, and returns a warning when it cannot. With a reason in `refused`,
+// nothing is written and that is the warning.
+function openSave(wasm, name, refused) {
   const key = SAVE_PREFIX + name;
   let held = new Uint8Array(SAVE.bytes);
   let unreadable = "";
@@ -56,7 +57,7 @@ function openSave(wasm, name) {
   }
   const at = wasm.sirc_save_buffer(SAVE.address, SAVE.bytes);
   new Uint8Array(wasm.memory.buffer, at, SAVE.bytes).set(held);
-  if (unreadable) return () => unreadable;
+  if (unreadable || refused) return () => unreadable || refused;
   return () => {
     const from = wasm.sirc_save();
     const now = new Uint8Array(wasm.memory.buffer, from, SAVE.bytes);
@@ -74,10 +75,25 @@ function openSave(wasm, name) {
 // What has been posted to SIRCNET, one record for every visit.
 const POSTED_KEY = "sircle.sircnet.posted";
 
+// SIRCNET's cartridge save holds a member ID, and the posts say whose it is, so only one tab at a
+// time may write them. Returns `release` to give them up, or why this tab has not got them.
+function claimSircnet() {
+  const temporary = (why) => ({ refused: `Nothing from SIRCNET is kept: ${why}`, release: () => {} });
+  // Browsers offer locks only to secure pages.
+  if (!navigator.locks) return temporary("open this page with https.");
+  return new Promise((resolve) => {
+    navigator.locks.request("sircle.sircnet", { ifAvailable: true }, (lock) => {
+      if (!lock) return resolve(temporary("it is open in another tab."));
+      // The lock is held until this promise is settled.
+      return new Promise((release) => resolve({ refused: "", release }));
+    }).catch(() => resolve(temporary("the browser would not lock its storage.")));
+  });
+}
+
 // Plugs SIRCNET into the console, with what was posted before and the program it offers. Returns a
 // function that keeps what has been posted, and returns a note when it cannot.
-function openSircnet(wasm, download) {
-  let held = "", note = "";
+function openSircnet(wasm, download, refused) {
+  let held = "", note = refused;
   try {
     held = localStorage.getItem(POSTED_KEY) ?? "";
   } catch {
@@ -104,10 +120,6 @@ function openSircnet(wasm, download) {
       new Uint8Array(wasm.memory.buffer, at, wasm.sirc_posted_length()));
     if (posted === held) return "";
     try {
-      // Another tab has posted since: writing over it would lose that.
-      if ((localStorage.getItem(POSTED_KEY) ?? "") !== held) {
-        return "Posts from this tab are not kept: another tab has posted since.";
-      }
       localStorage.setItem(POSTED_KEY, posted);
     } catch {
       return "Your post could not be kept: the browser's storage is full or blocked.";
@@ -205,7 +217,9 @@ async function chosenImages() {
     if (!cartridge) throw new Error("Choose a cartridge file first, or pick another cartridge.");
   }
   else if (choice.value) cartridge = await fetchBytes(choice.value);
-  const download = name === "sircnet.bin" ? await fetchBytes("line-noise.sgm") : null;
+  // SIRCNET works without its download, so a missing one is only a warning.
+  const download = name === "sircnet.bin"
+    ? await fetchBytes("line-noise.sgm").catch(() => new Uint8Array()) : null;
   if (cartridge && !BUNDLED.includes(name)) name = `image.${fingerprint(cartridge)}`;
   return { rom, cartridge, name, download };
 }
@@ -243,12 +257,18 @@ async function run(wasm, images, current) {
     if (length) new Uint8Array(wasm.memory.buffer, at, length).set(image);
   }
   const fitsSave = images.cartridge && images.cartridge.length <= SAVE_ROOM;
-  const keep = fitsSave ? openSave(wasm, images.name) : () => "";
+  // Claimed before anything stored is read, so that no other tab is still writing it.
+  const claim = images.download ? await claimSircnet() : { refused: "", release: () => {} };
+  current.release = claim.release;
+  const keep = fitsSave ? openSave(wasm, images.name, claim.refused) : () => "";
   if (!wasm.sirc_start()) throw new Error(text());
   // A module that has stopped with a panic may not answer.
-  const keepPosted = images.download ? openSircnet(wasm, images.download) : () => "";
+  const keepPosted = images.download ? openSircnet(wasm, images.download, claim.refused) : () => "";
+  const missing = images.download?.length === 0 ? "SIRCNET's download is not available." : "";
   current.keep = () => {
-    try { warn([keep(), keepPosted()].filter(Boolean).join(" ")); } catch { /* nothing to keep */ }
+    try {
+      warn([...new Set([keep(), keepPosted(), missing])].filter(Boolean).join(" "));
+    } catch { /* nothing to keep */ }
   };
   current.keep();
 
@@ -306,8 +326,15 @@ function leaveFullScreen() {
 
 // The console has stopped by itself. Its last picture stays, and the page comes back with the reason,
 // which is not on show in full screen.
-function halt(current, message) {
+// Keeps what there is for the last time, then lets another tab have SIRCNET.
+function finish(current) {
   current.keep?.();
+  current.keep = null;
+  current.release?.();
+}
+
+function halt(current, message) {
+  finish(current);
   current.speaker.close();
   current.speaker = null;
   releaseKeys();
@@ -316,7 +343,7 @@ function halt(current, message) {
 }
 
 function powerOff() {
-  session.keep?.();
+  finish(session);
   session.speaker?.close();
   session = null;
   releaseKeys();
