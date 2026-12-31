@@ -66,7 +66,7 @@ simulator-only fields (`device_was_activated`, `exit_simulation`).
 - **Interrupt lines** are the bits of `interrupt_assertion`, named by `InterruptLine` (`Irq1` to `Irq4` and `Nmi`, levels 1
   to 5, as the system manual's Interrupt Lines table has them). Every source is open drain: the bus ORs the devices'
   assertions, so a line is up while any device holds it. IRQ1 to IRQ4 are level-sensitive, so the device keeps asserting
-  until the program clears the cause (a lazy device says what it holds in `held_outputs`, so the bus keeps the line up
+  until the program clears the cause (a lazy device says what it holds in `held_interrupts`, so the bus keeps the line up
   without polling it). The NMI is a one-cycle pulse. The CPU decides what to take first; a device only says which lines
   it holds. The debug device can hold IRQ1 to IRQ4 (`HELD_INTERRUPT_LINES_REGISTER`) and pulse any level, for programs
   that need a source before the real chip exists (`examples/interrupts`).
@@ -104,7 +104,7 @@ The CPU is polled on every clock. A device says what it needs through `Device`:
 | --- | --- |
 | `next_event_cycle(now)` | The next cycle at which to be polled though not addressed, or `None`. The default, `Some(now + 1)`, is every clock, so a new device is right before it is fast |
 | `catch_up_to(now)` | Only time has passed since the last poll: do that work |
-| `held_outputs()` | Levels held until the next event (an interrupt line), which the bus ORs in on the clocks it skips. They must be what `poll` returns |
+| `held_interrupts()` | Interrupt lines held until the next event, which the bus ORs in on the clocks it skips. They must be what `poll` returns |
 | `mapped_at(now)` | The cycle the device was put on the bus, for one that counts cycles |
 
 - **The promise.** A device that does not ask for every clock promises that, while it is not addressed and not at an

@@ -76,6 +76,67 @@ What happened, and what is left:
 - Run-ahead (batching CPU phases without polling the bus) was measured at an upper bound of 3 to 4% and dropped. See
   "Where the time goes".
 
+## The browser build
+
+Taken on 31 December 2026: `frontend_web` built as its `Makefile` builds it, `rustc 1.101.0`, run under Node 24.13 (V8)
+on an Apple M1 Pro, with the system ROM and the demo cartridge. Each scene is reached by pressing A from frame 500, 45
+frames apart, and then run for 500 frames (the first for 450, from frame 100). The figure is the mean time of
+`sirc_run_frame`, the median of three runs alternating the two builds. A frame has 16.6 ms. Drawing the picture on the
+page is not included.
+
+| Scene | Before | After | Change | Native, before | Native, after |
+| --- | --- | --- | --- | --- | --- |
+| Towers | 18.9 ms | 16.7 ms | -12% | 10.1 ms | 6.6 ms |
+| Swarm | 18.7 ms | 17.1 ms | -9% | 9.9 ms | 9.2 ms |
+| Shadows | 15.7 ms | 14.6 ms | -7% | 9.3 ms | 8.6 ms |
+| Sunrise | 16.2 ms | 15.0 ms | -8% | 9.0 ms | 8.9 ms |
+| Night | 10.6 ms | 10.6 ms | -1% | 6.4 ms | 6.7 ms |
+| Ray tracer | 27.1 ms | 24.0 ms | -11% | 13.8 ms | 12.7 ms |
+| Ocean | 14.3 ms | 13.5 ms | -6% | 8.1 ms | 7.8 ms |
+| Quake | 16.7 ms | 15.4 ms | -8% | 9.6 ms | 8.9 ms |
+| Board | 19.5 ms | 17.6 ms | -10% | 9.9 ms | 9.0 ms |
+
+The native figures are one run each of `sirc_vm --release` with no window, so read them more loosely.
+
+**`wasm-opt -O3`** (Binaryen 134) on top of that, measured the same way and at the same time as a second run of both
+builds above, which is why their figures differ a little from the first table. The module is 28% smaller too. `-O4` was
+no better.
+
+| Scene | Before | Bus change | With `wasm-opt` |
+| --- | --- | --- | --- |
+| Towers | 19.2 ms | 16.8 ms | 16.1 ms |
+| Swarm | 19.0 ms | 17.3 ms | 16.1 ms |
+| Shadows | 16.0 ms | 14.7 ms | 13.8 ms |
+| Sunrise | 16.5 ms | 14.9 ms | 14.1 ms |
+| Night | 10.9 ms | 10.5 ms | 9.9 ms |
+| Ray tracer | 27.7 ms | 23.9 ms | 22.1 ms |
+| Ocean | 14.5 ms | 13.6 ms | 12.9 ms |
+| Quake | 16.9 ms | 15.7 ms | 14.8 ms |
+| Board | 19.3 ms | 17.6 ms | 16.7 ms |
+
+The change: the bus merged all 18 pins of what each idle device held, on every clock with an access. Only interrupt lines
+can be held, so it now ORs one byte a device.
+
+**Where the time goes** (`node --cpu-prof`, before the change): `BusPeripheral::poll_all` 32 to 40%,
+`CpuPeripheral::poll` 13 to 15%, `VideoDevice::render_cycle` 9 to 15% (more with its sprite and fetch functions), then
+RAM and the sound chip at 3 to 5% each. No one function is left that is obviously doing too much.
+
+**Tried and not kept.** Differences under about 5% moved between builds whose code barely differed.
+
+- `opt-level` 2 and `s` are 30 to 45% slower than 3. Without `simd128` it is about 25% slower.
+- `+tail-call` changed nothing.
+- `-C llvm-args=-inline-threshold=1000`, `repr(align(8))` and `repr(align(16))` on `BusAssertions`, resolving the region
+  decode once a clock, returning early from `raise_hardware_interrupt` when no line is up, and filling the picture in
+  place: no gain that held across scenes.
+
+**Not tried.**
+
+- Profile-guided optimisation. Natively it gave 17 to 30% (below), but the toolchain ships no profiler runtime for
+  `wasm32-unknown-unknown`.
+- Packing `BusAssertions` into a few words, so that returning and merging it costs less. It touches every device.
+- Rendering on another thread (issue 802). The page would need cross-origin isolation headers, and rendering is too small
+  a share to bring the ray tracer to 16.6 ms by itself.
+
 ## Lazy video (E3.10, #777)
 
 Taken on 24 December 2026, `benches/full_system.rs`, the old and new video device alternating on the same machine, two

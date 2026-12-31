@@ -100,10 +100,11 @@ impl Device for Timer {
         Some(now + k)
     }
 
-    fn held_outputs(&self) -> BusAssertions {
-        BusAssertions {
-            interrupt_assertion: if self.latched { 0x2 } else { 0 },
-            ..BusAssertions::default()
+    fn held_interrupts(&self) -> u8 {
+        if self.latched {
+            0x2
+        } else {
+            0
         }
     }
 

@@ -182,8 +182,9 @@ impl Device for AudioDevice {
     }
 
     /// `IRQ3` is open drain and stays asserted until the program clears its cause.
-    fn held_outputs(&self) -> BusAssertions {
+    fn held_interrupts(&self) -> u8 {
         self.assertions_while_holding_irq(BusAssertions::default())
+            .interrupt_assertion
     }
 
     fn as_any(&mut self) -> &mut dyn Any {

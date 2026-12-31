@@ -93,11 +93,8 @@ impl Device for DebugDevice {
 
     /// The lines held asserted stay asserted between polls, so the bus keeps them up without
     /// polling the device on every cycle.
-    fn held_outputs(&self) -> BusAssertions {
-        BusAssertions {
-            interrupt_assertion: self.held_lines,
-            ..BusAssertions::default()
-        }
+    fn held_interrupts(&self) -> u8 {
+        self.held_lines
     }
 
     /// A trigger is a request that the next poll turns into a pin. A write is itself a poll, and
