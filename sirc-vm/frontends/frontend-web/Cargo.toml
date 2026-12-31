@@ -12,6 +12,8 @@ crate-type = ["cdylib", "rlib"]
 # memory itself.
 [dependencies]
 device_debug = { path = "../../devices/generic/device-debug" }
+# For what is at the far end of a serial line
+device_sircular = { path = "../../devices/sircle/device-sircular" }
 frontend_base = { path = "../../libs/frontend-base" }
 peripheral_bus = { path = "../../devices/bus" }
 device_cpu = { path = "../../devices/generic/device-cpu" }

@@ -25,6 +25,45 @@ const choice = document.getElementById("choice");
 const cartridgeFile = document.getElementById("cartridge");
 const romFile = document.getElementById("rom");
 
+// The save memory fitted to a cartridge that leaves room for it: the system manual's save cartridge,
+// 32K words at 0x500000. A cartridge starts at 0x400000.
+const SAVE = { address: 0x500000, bytes: 0x10000 };
+const SAVE_ROOM = (SAVE.address - 0x400000) * 2;
+// Everything on the site shares the browser's storage, so the keys say whose they are.
+const SAVE_PREFIX = "sircle.save.";
+
+const toText = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+const fromText = (text) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+
+// Fits the save memory with what was kept for this cartridge. Returns a function that keeps what it
+// holds now, if that has changed, and returns a note when it cannot.
+function openSave(wasm, name) {
+  const key = SAVE_PREFIX + name;
+  let held = new Uint8Array(SAVE.bytes);
+  try {
+    const text = localStorage.getItem(key);
+    if (text !== null) held = fromText(text);
+    // A save that cannot be used is left as it is, for whoever wants to rescue it.
+    if (held.length !== SAVE.bytes) throw new Error("wrong size");
+  } catch {
+    return () => "Saves are not kept: the browser's storage cannot be used.";
+  }
+  const at = wasm.sirc_save_buffer(SAVE.address, SAVE.bytes);
+  new Uint8Array(wasm.memory.buffer, at, SAVE.bytes).set(held);
+  return () => {
+    const from = wasm.sirc_save();
+    const now = new Uint8Array(wasm.memory.buffer, from, SAVE.bytes);
+    if (now.every((byte, index) => byte === held[index])) return "";
+    try {
+      localStorage.setItem(key, toText(now));
+    } catch {
+      return "The save could not be kept: the browser's storage is full or blocked.";
+    }
+    held = now.slice();
+    return "";
+  };
+}
+
 // The console while it is switched on. Switching it off drops this, which ends its frame loop.
 let session = null;
 
@@ -89,13 +128,14 @@ const fileBytes = async (input) => {
 // The system ROM and the cartridge the page is set to, either of which can be a file of the user's.
 async function chosenImages() {
   const rom = await fileBytes(romFile) ?? await fetchBytes("system-rom.bin");
-  let cartridge = null;
+  let cartridge = null, name = choice.value;
   if (choice.value === "file") {
     cartridge = await fileBytes(cartridgeFile);
     if (!cartridge) throw new Error("Choose a cartridge file first, or pick another cartridge.");
+    name = `file.${cartridgeFile.files[0].name}`;
   }
   else if (choice.value) cartridge = await fetchBytes(choice.value);
-  return { rom, cartridge };
+  return { rom, cartridge, name };
 }
 
 // Sound, or why there will be none. Call it straight from the click: a phone starts audio only for one.
@@ -130,7 +170,13 @@ async function run(wasm, images, current) {
     const at = buffer(length);
     if (length) new Uint8Array(wasm.memory.buffer, at, length).set(image);
   }
+  const fitsSave = images.cartridge && images.cartridge.length <= SAVE_ROOM;
+  const keep = fitsSave ? openSave(wasm, images.name) : () => "";
   if (!wasm.sirc_start()) throw new Error(text());
+  let saveNote = "";
+  // A module that has stopped with a panic may not answer.
+  current.keep = () => { try { saveNote = keep(); } catch { /* nothing to keep */ } };
+  current.keep();
 
   await current.speaker.ready;
   let due = performance.now();
@@ -169,8 +215,9 @@ async function run(wasm, images, current) {
       context.putImageData(new ImageData(pixels, width, height), 0, 0);
     }
     if (now - since >= 1000) {
+      current.keep();
       status.textContent = `${(shown * 1000 / (now - since)).toFixed(1)} frames a second, `
-        + `${(spent / shown).toFixed(1)} ms of work each. ${current.speaker.note}`;
+        + `${(spent / shown).toFixed(1)} ms of work each. ${current.speaker.note} ${saveNote}`;
       shown = 0; spent = 0; since = now;
     }
     requestAnimationFrame(tick);
@@ -186,6 +233,7 @@ function leaveFullScreen() {
 // The console has stopped by itself. Its last picture stays, and the page comes back with the reason,
 // which is not on show in full screen.
 function halt(current, message) {
+  current.keep?.();
   current.speaker.close();
   current.speaker = null;
   releaseKeys();
@@ -194,6 +242,7 @@ function halt(current, message) {
 }
 
 function powerOff() {
+  session.keep?.();
   session.speaker?.close();
   session = null;
   releaseKeys();
@@ -225,6 +274,10 @@ async function powerOn(module, sampleRate) {
   }
   powerButton.disabled = false;
 }
+
+// A tab that is closed or put away may not run another frame.
+window.addEventListener("pagehide", () => session?.keep?.());
+document.addEventListener("visibilitychange", () => { if (document.hidden) session?.keep?.(); });
 
 async function main() {
   const module = await WebAssembly.compile(await fetchBytes("sircle.wasm"));
