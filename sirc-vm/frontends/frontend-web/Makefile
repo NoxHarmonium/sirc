@@ -22,7 +22,7 @@ build:
 	$(MAKE) -C $(DEMO) demo-scene.bin
 	rm -rf $(DIST)
 	mkdir -p $(DIST)
-	cp web/* $(DIST)/
+	cp -r web/* $(DIST)/
 ifeq ($(WASM_OPT),)
 	@echo "No wasm-opt (Binaryen), so the page will run 5 to 10% slower than the published one."
 	cp $(WASM) $(DIST)/sircle.wasm

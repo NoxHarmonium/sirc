@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" preserveAspectRatio="none">
+  <rect width="200" height="120" fill="#1d3557"/>
+  <path d="M52 44l24 -12 24 12 -24 12z" fill="#f2d16b"/>
+  <path d="M52 44l24 12v26l-24 -12z" fill="#b5603a"/>
+  <path d="M100 44l-24 12v26l24 -12z" fill="#7a3b33"/>
+  <path d="M100 44l24 -12 24 12 -24 12z" fill="#f2d16b"/>
+  <path d="M100 44l24 12v26l-24 -12z" fill="#b5603a"/>
+  <path d="M148 44l-24 12v26l24 -12z" fill="#7a3b33"/>
+  <path d="M76 32l24 -12 24 12 -24 12z" fill="#f2d16b"/>
+  <path d="M76 32l24 12v26l-24 -12z" fill="#b5603a"/>
+  <path d="M124 32l-24 12v26l24 -12z" fill="#7a3b33"/>
+  <text x="100" y="108" fill="#f4ead5" font-family="Arial Black, Arial, sans-serif" font-size="20" font-weight="900" text-anchor="middle">DEMO SCENE</text>
+</svg>
