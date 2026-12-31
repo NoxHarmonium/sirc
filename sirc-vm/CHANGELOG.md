@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/NoxHarmonium/sirc/compare/sirc-vm-v0.3.0...sirc-vm-v0.4.0) (2026-12-31)
+
+
+### Features
+
+* **web:** give the empty slot its square opening ([7e2c1b3](https://github.com/NoxHarmonium/sirc/commit/7e2c1b34faf54034e1a6b75ddea931ba095cdabb))
+* **web:** show an empty slot when there is no cartridge ([1abd453](https://github.com/NoxHarmonium/sirc/commit/1abd453dfb9f6cd8303565582ee29c73d5a5573f))
+
 ## [0.3.0](https://github.com/NoxHarmonium/sirc/compare/sirc-vm-v0.2.0...sirc-vm-v0.3.0) (2026-12-31)
 
 

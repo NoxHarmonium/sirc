@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "device_cpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_hex",
  "ctor",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "device_debug"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "peripheral_bus",
@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "device_ram"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "peripheral_bus",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "device_sircada"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "frontend_base",
  "image",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "device_sircas"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "frontend_base",
  "peripheral_bus",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "device_sircular"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "frontend_base",
  "log",
@@ -1320,7 +1320,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erence"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "crossterm",
@@ -1484,14 +1484,14 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "frontend_base"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "frontend_desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "frontend_base",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "frontend_web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "device_cpu",
  "device_debug",
@@ -3231,7 +3231,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "peripheral_bus"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "num",
@@ -4227,7 +4227,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "sirc_debug_info"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "postcard",
  "serde",
@@ -4235,11 +4235,11 @@ dependencies = [
 
 [[package]]
 name = "sirc_umf"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "sirc_vm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "clap-verbosity-flag",
@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "sircle_machine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "device_cpu",
  "device_debug",
@@ -4283,7 +4283,7 @@ dependencies = [
 
 [[package]]
 name = "sircnet"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -4744,7 +4744,7 @@ dependencies = [
 
 [[package]]
 name = "toolchain"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "clap",
