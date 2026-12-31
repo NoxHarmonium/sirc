@@ -6,11 +6,8 @@ program must be halted in the ROM.
 Development build: the monitor is worked over serial channel A, on the simulator's standard input and
 output, and the program must get back to the menu by each of the two ways in README.md.
 
-A fault listed in ROM_BUGS is one that the released ROM cannot report. It is checked to still fail, so
-that a fixed ROM does not pass unnoticed.
-
-With --quick, only the first fault and the ones in ROM_BUGS are caused: each boot of the console sits
-through the start-up jingle, which makes the whole menu slow.
+With --quick, only the faults in QUICK are caused: each boot of the console sits through the start-up jingle, which
+makes the whole menu slow.
 
 Usage: check.py --rom ROM [--quick | --update] -- SIMULATOR COMMAND...
 """
@@ -34,10 +31,8 @@ FRAMES_BETWEEN_PRESSES = 8
 RELEASE_FRAMES = 620  # Long after the last press, so that the error screen is up
 TIMEOUT_SECONDS = 300
 
-# Segment overflow needs SR.A set, which stays set in the fault handler. The ROM's handler reaches its
-# variables at 0xF000 and up as negative displacements from 0, each of which wraps and faults again.
-ROM_BUGS = {3}
-ROM_BUG_FRAMES = 480  # Past the fault. The simulator logs every double fault, so not much longer
+# The first, and segment overflow, which leaves SR.A set in the handler: ROMs before 0.3.1 double faulted there
+QUICK = {1, 3}
 
 RECOVER = "0 F REG! 250 D REG! GO"  # Works for every fault
 # Skips the faulting instruction. The vector number is the menu's row, from 1.
@@ -70,21 +65,6 @@ def release_command(simulator, rom, fault, frames):
         + ["--optional-coprocessors", "dma,math", "--enable-audio", "--headless-video"]
         + ["--input-script", input_script(fault), "--frames", str(frames)]
     )
-
-
-def check_rom_bug(simulator, rom, fault):
-    """The release build, which should end in one double fault after another."""
-    run = subprocess.run(
-        release_command(simulator, rom, fault, ROM_BUG_FRAMES),
-        check=True,
-        capture_output=True,
-        timeout=TIMEOUT_SECONDS,
-    )
-    if b"Double fault! [SegmentOverflow]" not in run.stderr:
-        sys.exit(
-            f"crash-menu: fault {fault} no longer double faults. If the ROM is fixed, take it out of "
-            "ROM_BUGS and run check.py again with --update"
-        )
 
 
 def check_release(simulator, rom, fault):
@@ -162,7 +142,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", required=True)
     which = parser.add_mutually_exclusive_group()
-    which.add_argument("--quick", action="store_true", help="one fault each way, and the ROM bugs")
+    which.add_argument("--quick", action="store_true", help="only the faults in QUICK")
     which.add_argument("--update", action="store_true", help="rewrite the expected screens")
     parser.add_argument("simulator", nargs="+")
     args = parser.parse_args()
@@ -172,11 +152,7 @@ def main():
 
     screens = ""
     for fault, skip in SKIP.items():
-        if args.quick and fault != 1 and fault not in ROM_BUGS:
-            continue
-        if fault in ROM_BUGS:
-            check_rom_bug(args.simulator, args.rom, fault)
-            print(f"crash-menu: fault {fault}: KNOWN ROM BUG, double faults (see README.md)")
+        if args.quick and fault not in QUICK:
             continue
         screens += f"{check_release(args.simulator, args.rom, fault)}  fault {fault}\n"
         check_debug(args.simulator, args.rom, fault, skip, "SKIPPED")
@@ -190,7 +166,7 @@ def main():
     with open(EXPECTED) as file:
         expected = file.read().splitlines(keepends=True)
         if args.quick:
-            expected = [line for line in expected if line.endswith(" fault 1\n")]
+            expected = [line for line in expected if int(line.split()[-1]) in QUICK]
         if "".join(expected) != screens:
             sys.exit(
                 f"crash-menu: the error screens differ from {EXPECTED}. Look at the pictures in {OUT}; "
