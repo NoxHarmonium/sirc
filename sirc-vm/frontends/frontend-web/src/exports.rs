@@ -7,12 +7,15 @@ use frontend_base::pad::PadButtons;
 use peripheral_bus::clock::Region;
 use sircle_machine::sample_rate_hz;
 
-use crate::Console;
+use crate::{Console, SaveRam};
 
 #[derive(Default)]
 struct State {
     rom: Vec<u8>,
     cartridge: Vec<u8>,
+    /// What the save memory holds: filled by the page before the start, and by [`sirc_save`].
+    save: Vec<u8>,
+    save_address: u32,
     console: Option<Console>,
     error: String,
 }
@@ -45,6 +48,28 @@ pub extern "C" fn sirc_cartridge_buffer(length: usize) -> *mut u8 {
     with(|state| buffer(&mut state.cartridge, length))
 }
 
+/// Room for the contents of a save memory of `length` bytes at bus address `address`.
+#[no_mangle]
+pub extern "C" fn sirc_save_buffer(address: u32, length: usize) -> *mut u8 {
+    with(|state| {
+        state.save_address = address;
+        buffer(&mut state.save, length)
+    })
+}
+
+/// Copies what the save memory holds now into the buffer of [`sirc_save_buffer`], and returns
+/// where that is.
+#[no_mangle]
+pub extern "C" fn sirc_save() -> *const u8 {
+    with(|state| {
+        if let Some(console) = state.console.as_mut() {
+            let contents = console.save_ram();
+            state.save.copy_from_slice(&contents);
+        }
+        state.save.as_ptr()
+    })
+}
+
 /// Switches on with the images in the buffers; an empty one is not fitted. On failure returns
 /// `false`, and the reason is at [`sirc_error`].
 #[no_mangle]
@@ -59,7 +84,11 @@ pub extern "C" fn sirc_start() -> bool {
     }));
     with(|state| {
         let fitted = |image: &[u8]| (!image.is_empty()).then(|| image.to_vec());
-        match Console::new(fitted(&state.rom), fitted(&state.cartridge)) {
+        let save = (!state.save.is_empty()).then(|| SaveRam {
+            address: state.save_address,
+            contents: state.save.clone(),
+        });
+        match Console::new(fitted(&state.rom), fitted(&state.cartridge), save) {
             Ok(console) => {
                 state.console = Some(console);
                 true

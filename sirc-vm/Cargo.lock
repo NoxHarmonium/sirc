@@ -1508,6 +1508,7 @@ version = "0.2.0"
 dependencies = [
  "device_cpu",
  "device_debug",
+ "device_sircular",
  "frontend_base",
  "peripheral_bus",
  "sircle_machine",

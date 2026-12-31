@@ -7,6 +7,7 @@
 pub mod exports;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use device_cpu::{
@@ -14,10 +15,12 @@ use device_cpu::{
     new_cpu_peripheral_with_config, CpuConfig,
 };
 use device_debug::new_debug_device;
+use device_sircular::serial::{Character, Endpoint};
 use frontend_base::pad::{PadButtons, SharedPad};
 use frontend_base::{AudioSink, Frame, Frontend, FrontendError, InputState, StereoSample};
 use peripheral_bus::{clock::Region, device::BusAssertions, new_bus_peripheral, BusPeripheral};
-use sircle_machine::{sample_rate_hz, Audio, Chips, Sircle};
+pub use sircle_machine::SaveRam;
+use sircle_machine::{read_save_ram, sample_rate_hz, Audio, Chips, Sircle};
 
 /// What the console has made since the page last took it.
 #[derive(Debug, Default)]
@@ -74,11 +77,41 @@ impl AudioSink for Speaker {
     }
 }
 
+/// The two directions of serial channel B, where a modem plugs in.
+#[derive(Debug, Default)]
+struct Line {
+    /// Bytes waiting for the console to ask for them.
+    to_console: VecDeque<u8>,
+    /// Bytes the console sent during the last frame.
+    from_console: Vec<u8>,
+}
+
+#[derive(Debug)]
+struct SerialPort(Rc<RefCell<Line>>);
+
+impl Endpoint for SerialPort {
+    fn next_character(&mut self) -> Option<Character> {
+        self.0
+            .borrow_mut()
+            .to_console
+            .pop_front()
+            .map(Character::new)
+    }
+
+    fn sent(&mut self, byte: u8) -> Option<Character> {
+        self.0.borrow_mut().from_console.push(byte);
+        None
+    }
+}
+
 pub struct Console {
     bus: BusPeripheral,
     assertions: BusAssertions,
     pads: [SharedPad; 2],
     output: Rc<RefCell<Output>>,
+    line: Rc<RefCell<Line>>,
+    /// The bus address and size in words of the cartridge's save memory, if it has one.
+    save: Option<(u32, u32)>,
     sample_rate_hz: u32,
 }
 
@@ -86,21 +119,32 @@ impl Console {
     /// An NTSC console with these images in it, switched on and not yet clocked.
     ///
     /// # Errors
-    /// Fails if there is neither image, or one does not fit its region.
-    pub fn new(rom: Option<Vec<u8>>, cartridge: Option<Vec<u8>>) -> Result<Self, String> {
+    /// Fails if there is neither image, one does not fit its region, or the save memory has no
+    /// cartridge or no room on it.
+    pub fn new(
+        rom: Option<Vec<u8>>,
+        cartridge: Option<Vec<u8>>,
+        save_ram: Option<SaveRam>,
+    ) -> Result<Self, String> {
         let region = Region::Ntsc;
         let output: Rc<RefCell<Output>> = Rc::default();
         let pads: [SharedPad; 2] = Default::default();
+        let line: Rc<RefCell<Line>> = Rc::default();
+        let save = save_ram.as_ref().map(|save| {
+            let words = u32::try_from(save.contents.len() / 2).unwrap_or(u32::MAX);
+            (save.address, words)
+        });
         let chips = Chips {
             region,
             pads: pads.clone(),
+            serial: [None, Some(Box::new(SerialPort(line.clone())))],
             video: Some(Box::new(Screen(output.clone()))),
             audio: Audio::Into(Box::new(Speaker(output.clone()))),
-            ..Chips::default()
         };
         let machine = Sircle {
             rom,
             cartridge,
+            save_ram,
             // Programs made for the simulator use it, as they do with `--dev-devices`.
             debug: Some(Box::new(new_debug_device())),
             ..Sircle::with_chips(chips)
@@ -120,6 +164,8 @@ impl Console {
             assertions: BusAssertions::default(),
             pads,
             output,
+            line,
+            save,
             sample_rate_hz: sample_rate_hz(region),
         })
     }
@@ -131,6 +177,7 @@ impl Console {
             port.set(held.map(PadButtons::possible));
         }
         self.output.borrow_mut().sound.clear();
+        self.line.borrow_mut().from_console.clear();
         loop {
             self.assertions = self.bus.poll_all(self.assertions);
             if self.assertions.exit_simulation {
@@ -140,6 +187,24 @@ impl Console {
                 return true;
             }
         }
+    }
+
+    /// What the save memory holds now, two bytes a word, big endian. Empty if there is none.
+    pub fn save_ram(&mut self) -> Vec<u8> {
+        self.save.map_or_else(Vec::new, |(address, words)| {
+            read_save_ram(&mut self.bus, address, words)
+        })
+    }
+
+    /// What the console sent out of serial channel B during the last frame.
+    #[must_use]
+    pub fn serial_sent(&self) -> Vec<u8> {
+        self.line.borrow().from_console.clone()
+    }
+
+    /// Puts bytes on the line into serial channel B. They wait until the program is ready.
+    pub fn serial_receive(&mut self, bytes: &[u8]) {
+        self.line.borrow_mut().to_console.extend(bytes);
     }
 
     #[must_use]
@@ -180,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_frame_makes_a_picture_and_its_share_of_sound() {
-        let mut console = Console::new(None, Some(vec![0; 0x400])).unwrap();
+        let mut console = Console::new(None, Some(vec![0; 0x400]), None).unwrap();
         // The first frame is cut short by the start of the run, so look at the second.
         assert!(console.run_frame([Some(PadButtons::A), None]));
         assert!(console.run_frame([None, None]));
@@ -210,14 +275,67 @@ mod tests {
         words[..2].copy_from_slice(&[0x0040, 0x0200]);
         words.extend_from_slice(&CODE);
         let image = words.iter().flat_map(|word| word.to_be_bytes()).collect();
-        let mut console = Console::new(None, Some(image)).unwrap();
+        let mut console = Console::new(None, Some(image), None).unwrap();
         // The first frame is cut short by the start of the run.
         assert!((0..3).any(|_| !console.run_frame([None, None])));
     }
 
     #[test]
+    fn the_save_memory_holds_what_it_was_given() {
+        let contents: Vec<u8> = (0..0x200u32).map(|byte| byte.to_le_bytes()[0]).collect();
+        let save = SaveRam {
+            address: 0x50_0000,
+            contents: contents.clone(),
+        };
+        let mut console = Console::new(None, Some(vec![0; 0x400]), Some(save)).unwrap();
+        console.run_frame([None, None]);
+        assert_eq!(console.save_ram(), contents);
+        let mut without = Console::new(None, Some(vec![0; 0x400]), None).unwrap();
+        assert_eq!(without.save_ram(), [] as [u8; 0]);
+    }
+
+    #[test]
+    fn the_serial_port_carries_bytes_both_ways() {
+        let line: Rc<RefCell<Line>> = Rc::default();
+        let mut port = SerialPort(line.clone());
+        assert_eq!(port.next_character(), None);
+        line.borrow_mut().to_console.extend(b"OK");
+        assert_eq!(port.next_character(), Some(Character::new(b'O')));
+        assert_eq!(port.next_character(), Some(Character::new(b'K')));
+        assert_eq!(port.sent(b'A'), None);
+        assert_eq!(line.borrow().from_console, b"A");
+    }
+
+    #[test]
+    fn a_program_talks_through_serial_channel_b() {
+        // Makes port 2 the serial channel, enables it, then sends back each byte it receives.
+        const ECHO: [u16; 30] = [
+            0x1E80, 0x2810, 0x1EC0, 0x0010, // MOVI ah, al: SIRCULAR
+            0x1C00, 0x0050, 0x4000, 0x0490, // PORT_MODE = 1
+            0x1C00, 0x01D0, 0x4000, 0x0390, // B_CTRL = receive, transmit, request to send
+            0x5000, 0x0350, 0x1000, 0x0050, 0x60FF, 0xFF31, // wait for RXRDY
+            0x5040, 0x0310, // read B_DATA
+            0x5000, 0x0350, 0x1000, 0x0090, 0x60FF, 0xFF31, // wait for TXRDY
+            0x4040, 0x0310, // write B_DATA
+            0x60FF, 0xFC30, // and again
+        ];
+        let mut words = vec![0u16; 0x200];
+        words[..2].copy_from_slice(&[0x0040, 0x0200]);
+        words.extend_from_slice(&ECHO);
+        let image = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let mut console = Console::new(None, Some(image), None).unwrap();
+        console.serial_receive(b"OK");
+        let mut sent = Vec::new();
+        for _ in 0..30 {
+            console.run_frame([None, None]);
+            sent.extend(console.serial_sent());
+        }
+        assert_eq!(sent, b"OK");
+    }
+
+    #[test]
     fn a_console_with_nothing_in_it_says_why() {
-        let error = Console::new(None, None).err().unwrap();
+        let error = Console::new(None, None, None).err().unwrap();
         assert!(error.contains("reset vector"), "{error}");
     }
 }

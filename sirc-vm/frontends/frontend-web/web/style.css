@@ -13,6 +13,7 @@ button:not(:disabled) { cursor: pointer; }
 button:disabled, select:disabled { opacity: 0.5; }
 #power { border-color: #d9363e; }
 #status { margin: 4px 0; min-height: 1.3em; }
+#warning { margin: 4px 0; color: #ffb454; font-weight: bold; }
 summary { cursor: pointer; }
 a { color: #ff8a80; }
 kbd { border: 1px solid #6b5248; border-radius: 3px; padding: 0 4px; }
