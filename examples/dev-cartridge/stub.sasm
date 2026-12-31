@@ -1,0 +1,27 @@
+; What a new development cartridge holds: just enough to get the system ROM's monitor, so that a
+; program can be loaded over serial channel A. README.md says how.
+
+.EQU $SYS_MONITOR_HI    #0x0020         ; Routine 3 of the system ROM's jump table
+.EQU $SYS_MONITOR_LO    #0x0216
+
+.ORG 0x0000
+.DQ #0x00200210                         ; Reset vector: the system ROM's start-up
+
+.ORG 0x0200
+.DW #0x5349                             ; "SIRC"
+.DW #0x5243
+.DW #1                                  ; Header version
+.DW #1                                  ; DEBUG: Control-C breaks into the monitor
+.DQ @entry
+.DQ #0                                  ; No CRC, as the program is patched in place
+.DQ #0
+.DW #0x0100                             ; Version 1.00
+.DW #0                                  ; Either video standard
+
+.ORG 0x0240
+:entry
+MOVI    lh, $SYS_MONITOR_HI
+MOVI    ll, $SYS_MONITOR_LO
+LJSR    l
+:hang
+BRAN    @hang

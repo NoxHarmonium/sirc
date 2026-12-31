@@ -49,7 +49,10 @@ use peripheral_bus::clock::Region;
 use peripheral_bus::{new_bus_peripheral, BusPeripheral};
 use sirc_vm::save_file::SaveFile;
 use sirc_vm::utils::join::join_within;
-use sircle_machine::{read_save_ram, sample_rate_hz, Audio, Chips, ExtraRam, SaveRam, Sircle};
+use sircle_machine::{
+    read_dev_cartridge, read_save_ram, sample_rate_hz, Audio, Chips, DevCartridge, ExtraRam,
+    SaveRam, Sircle, CARTRIDGE_ADDRESS, DEV_CARTRIDGE_WORDS,
+};
 
 #[cfg(feature = "video")]
 use sirc_vm::capture::{parse_input_script, CaptureFrontend};
@@ -175,6 +178,16 @@ pub struct Args {
     /// write it.
     #[clap(long, value_name = "ADDRESS:WORDS:FILE", requires = "cartridge")]
     cartridge_save: Option<SaveFile>,
+
+    /// Put a development cartridge in the slot: 1 MiB of battery-backed RAM where the ROM would
+    /// be, which the monitor can load and patch. FILE holds its contents between runs. If FILE
+    /// does not exist it starts as a copy of --cartridge, which is otherwise not used.
+    #[clap(long, value_name = "FILE", conflicts_with = "cartridge_save")]
+    dev_cartridge: Option<PathBuf>,
+
+    /// Set the development cartridge's write protect switch, so that writes to it are ignored.
+    #[clap(long, requires = "dev_cartridge")]
+    write_protect: bool,
 
     /// Map the simulator's own debug device in region 7
     /// .
@@ -393,6 +406,17 @@ fn main() {
 
     // Before anything that can end the run early, so that what the program saved is not lost.
     let mut save_failed = false;
+    // A protected cartridge cannot have changed.
+    if let Some(path) = args.dev_cartridge.as_ref().filter(|_| !args.write_protect) {
+        let contents = read_dev_cartridge(&mut vm.bus_peripheral.borrow_mut());
+        if let Err(error) = dev_cartridge_file(path).store(&contents) {
+            log::error!(
+                "Could not write the development cartridge {}: {error}",
+                path.display()
+            );
+            save_failed = true;
+        }
+    }
     if let Some(save) = &args.cartridge_save {
         let contents = read_save_ram(
             &mut vm.bus_peripheral.borrow_mut(),
@@ -633,6 +657,52 @@ fn load_save(args: &Args) -> Option<SaveRam> {
         address: save.address,
         contents: save.load().unwrap_or_else(|message| fail(message)),
     })
+}
+
+/// The file of a development cartridge, which is read and written as a save file is.
+fn dev_cartridge_file(path: &std::path::Path) -> SaveFile {
+    SaveFile {
+        address: CARTRIDGE_ADDRESS,
+        words: DEV_CARTRIDGE_WORDS,
+        path: path.into(),
+    }
+}
+
+/// What the development cartridge holds at switch on. The file is also written at the end, so it
+/// must be none of the files the VM reads or otherwise writes.
+fn load_dev_cartridge(args: &Args, path: &std::path::Path) -> Vec<u8> {
+    refuse_to_overwrite_an_input(args, "--dev-cartridge", path);
+    let fail = |message: String| -> ! {
+        Args::command()
+            .error(clap::error::ErrorKind::ValueValidation, message)
+            .exit()
+    };
+    if let Some(output) = output_that_is(args, path) {
+        fail(format!(
+            "{} is the development cartridge and cannot be another output as well",
+            output.display()
+        ));
+    }
+    if path.exists() {
+        return dev_cartridge_file(path)
+            .load()
+            .unwrap_or_else(|message| fail(message));
+    }
+    let Some(initial) = &args.cartridge else {
+        fail(format!(
+            "{} does not exist: give --cartridge for what the new cartridge holds",
+            path.display()
+        ));
+    };
+    let mut contents = read_image(initial);
+    if contents.len() > DEV_CARTRIDGE_WORDS as usize * 2 {
+        fail(format!(
+            "{} is larger than a development cartridge",
+            initial.display()
+        ));
+    }
+    contents.resize(DEV_CARTRIDGE_WORDS as usize * 2, 0);
+    contents
 }
 
 /// The frontend `--headless-video` runs with.
@@ -886,7 +956,13 @@ fn map_sircle(
 
     let mut machine = Sircle {
         rom: args.rom.as_ref().map(read_image),
-        cartridge: args.cartridge.as_ref().map(read_image),
+        cartridge: args.dev_cartridge.as_ref().map_or_else(
+            || args.cartridge.as_ref().map(read_image),
+            |path| Some(load_dev_cartridge(args, path)),
+        ),
+        dev_cartridge: args.dev_cartridge.as_ref().map(|_| DevCartridge {
+            write_protected: args.write_protect,
+        }),
         save_ram,
         extra_ram,
         ..Sircle::with_chips(chips)

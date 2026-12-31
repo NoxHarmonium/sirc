@@ -20,7 +20,7 @@ mod chips;
 pub use chips::{sample_rate_hz, Audio, Chips};
 
 use device_ram::{
-    new_ram_device_with_latency, new_rom_device_with_latency, new_rom_device_with_save_ram,
+    new_ram_device_with_latency, new_ram_device_with_words, new_rom_device_with_latency, new_rom_device_with_save_ram,
     new_rom_device_with_words,
 };
 use log::warn;
@@ -58,6 +58,27 @@ pub const CARTRIDGE_ADDRESS: u32 = CARTRIDGE_REGION << 21;
 /// The lowest address a save RAM can have. The system ROM's start-up CRC covers the 65,536 words
 /// below it, so data there that changes would fail the check.
 pub const SAVE_RAM_LOWEST_ADDRESS: u32 = CARTRIDGE_ADDRESS + 0x1_0000;
+
+/// The words of RAM on a development cartridge: 1 MiB, eight 128K by 8 static RAMs. It repeats
+/// through the rest of the cartridge's region.
+pub const DEV_CARTRIDGE_WORDS: u32 = 0x8_0000;
+
+/// A development cartridge: battery-backed RAM where a game cartridge has its ROM, so that a
+/// program can be sent to the console and patched in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DevCartridge {
+    /// The write protect switch. Set, writes are ignored as a ROM ignores them.
+    pub write_protected: bool,
+}
+
+/// What a mapped machine's development cartridge holds now.
+///
+/// # Panics
+/// Will panic if there is no cartridge.
+#[must_use]
+pub fn read_dev_cartridge(bus: &mut BusPeripheral) -> Vec<u8> {
+    bus.dump_segment(CARTRIDGE)
+}
 
 /// A battery-backed RAM on the cartridge, beside its ROM (system manual, "The Cartridge").
 pub struct SaveRam {
@@ -133,6 +154,8 @@ pub struct Sircle {
     pub rom: Option<Vec<u8>>,
     /// The contents of the cartridge. With none, region 2 is not mapped (no cartridge is present).
     pub cartridge: Option<Vec<u8>>,
+    /// Makes the cartridge a development cartridge, holding `cartridge` in its RAM.
+    pub dev_cartridge: Option<DevCartridge>,
     /// The cartridge's save RAM. With none, every write to the cartridge is ignored.
     pub save_ram: Option<SaveRam>,
     pub video: Option<Box<dyn MemoryMappedDevice>>,
@@ -257,6 +280,21 @@ impl Sircle {
             }
         }
 
+        if self.dev_cartridge.is_some() {
+            if self.save_ram.is_some() {
+                return Err("a development cartridge is all RAM and has no save RAM".into());
+            }
+            let Some(cartridge) = &self.cartridge else {
+                return Err("a development cartridge needs contents".into());
+            };
+            if cartridge.len() > DEV_CARTRIDGE_WORDS as usize * 2 {
+                return Err(format!(
+                    "the image is {} bytes but a development cartridge holds {}",
+                    cartridge.len(),
+                    DEV_CARTRIDGE_WORDS * 2
+                ));
+            }
+        }
         // What is loaded into the cartridge and, with a save RAM, which words take writes.
         let save_words = match &self.save_ram {
             None => None,
@@ -314,7 +352,13 @@ impl Sircle {
                     image.extend_from_slice(&save.contents);
                     new_rom_device_with_save_ram(CARTRIDGE_CYCLES, CARTRIDGE_WORDS, words)
                 }
-                _ => new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS),
+                _ => match self.dev_cartridge {
+                    None => new_rom_device_with_words(CARTRIDGE_CYCLES, CARTRIDGE_WORDS),
+                    Some(DevCartridge {
+                        write_protected: true,
+                    }) => new_rom_device_with_words(CARTRIDGE_CYCLES, DEV_CARTRIDGE_WORDS),
+                    Some(_) => new_ram_device_with_words(CARTRIDGE_CYCLES, DEV_CARTRIDGE_WORDS),
+                },
             };
             bus.map_region(CARTRIDGE, CARTRIDGE_REGION as usize, true, Box::new(device));
             bus.load_binary_data_into_segment(CARTRIDGE, &image);
