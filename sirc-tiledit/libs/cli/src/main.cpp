@@ -5,9 +5,7 @@
 
 #include <cstdlib>
 #include <exception>
-#include <filesystem>
 #include <format>
-#include <fstream>
 #include <iostream>
 
 namespace {
@@ -21,22 +19,7 @@ struct GenerateTiles {
   int firstTile = 0;
 };
 
-void writeFile(const std::filesystem::path &path, const std::string &text) {
-  std::ofstream file(path, std::ios::binary);
-  file << text;
-  file.close();
-  if (!file) {
-    throw std::runtime_error(
-        std::format("{}: could not write the file", path.string()));
-  }
-}
-
 void run(const GenerateTiles &arguments) {
-  const std::filesystem::path output(arguments.output);
-  if (output.extension() != ".sasm") {
-    throw std::invalid_argument("the output file must end in .sasm");
-  }
-
   std::vector<tilegen::Input> inputs;
   for (const auto &argument : arguments.images) {
     const auto spec = tilegen::parseImageSpec(argument);
@@ -48,29 +31,11 @@ void run(const GenerateTiles &arguments) {
                .flip = !arguments.noFlip,
                .firstTile = arguments.firstTile});
 
-  writeFile(output, tilegen::toAsm(result));
-  writeFile(std::filesystem::path(output).replace_extension(".sinc"),
-            tilegen::toInclude(result));
-
-  if (!arguments.previewDirectory.empty()) {
-    const std::filesystem::path directory(arguments.previewDirectory);
-    std::filesystem::create_directories(directory);
-    for (size_t i = 0; i < result.tilemaps.size(); ++i) {
-      const auto preview = directory / (result.tilemaps[i].name + ".png");
-      // A preview in the images' own folder would replace the original
-      for (const auto &input : inputs) {
-        if (std::filesystem::exists(preview) &&
-            std::filesystem::equivalent(preview, input.spec.path)) {
-          throw std::invalid_argument(std::format(
-              "{}: the preview would overwrite an image", preview.string()));
-        }
-      }
-      tilegen::writePng(preview.string(), tilegen::renderPreview(result, i));
-    }
-  }
+  tilegen::writeOutputs(result, inputs, arguments.output,
+                        arguments.previewDirectory);
 
   std::cout << std::format("{}: {} tiles, {} tilemaps, {} palettes\n",
-                           output.string(),
+                           arguments.output,
                            result.tileWords.size() / tilegen::WORDS_PER_TILE,
                            result.tilemaps.size(), result.palettes.size());
 }

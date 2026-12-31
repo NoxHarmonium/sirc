@@ -14,6 +14,7 @@ test(
         shared_test_source_files,
         include_directories : shared_library_include_files,
         link_with : shared_lib,
+        dependencies : dependency('libpng'),
         cpp_args : cpp_args
 
     ),

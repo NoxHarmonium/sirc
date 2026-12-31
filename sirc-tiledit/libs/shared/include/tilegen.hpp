@@ -31,38 +31,39 @@ struct Rgba {
 struct Picture {
   int width = 0;
   int height = 0;
-  std::vector<Rgba> pixels; // Row by row
+  std::vector<Rgba> pixels{}; // Row by row
 };
 
 // An image argument: path[:palette[:size]]
 struct ImageSpec {
-  std::string path;
+  std::string path{};
   std::string palette = "main";
   int paletteSize = 0; // 0 when the argument does not give one
 };
 
 struct Input {
-  ImageSpec spec;
-  Picture picture;
+  ImageSpec spec{};
+  Picture picture{};
   bool reduceColours = false; // For this image's palette, see Options
 };
 
 struct Options {
-  std::string name; // Prefix of the labels and constants, e.g. "art"
+  std::string name{}; // Prefix of the labels and constants, e.g. "art"
   bool reduceColours = false;
   bool flip = true;
   int firstTile = 0;
 };
 
 struct Palette {
-  std::string name;
+  std::string name{};
   int size = 16;
   int select = 0; // Number within the block of palettes of the same size
-  std::vector<SircColor> colours; // Always `size` long. Entry 0 is transparent
+  std::vector<SircColor>
+      colours{}; // Always `size` long. Entry 0 is transparent
 };
 
 struct Tilemap {
-  std::string name;
+  std::string name{};
   std::array<uint16_t, static_cast<size_t>(MAP_SIZE *MAP_SIZE)> entries{};
   int width = 0; // Size of the picture in pixels
   int height = 0;
@@ -70,11 +71,11 @@ struct Tilemap {
 };
 
 struct Result {
-  std::string name;
+  std::string name{};
   int firstTile = 0;
-  std::vector<uint16_t> tileWords; // Tiles firstTile onwards
-  std::vector<Tilemap> tilemaps;
-  std::vector<Palette> palettes;
+  std::vector<uint16_t> tileWords{}; // Tiles firstTile onwards
+  std::vector<Tilemap> tilemaps{};
+  std::vector<Palette> palettes{};
 };
 
 // Throws std::invalid_argument on a malformed argument
@@ -91,6 +92,14 @@ Result generateTiles(const std::vector<Input> &inputs, const Options &options);
 // The data file (.sasm) and the constants file (.sinc)
 std::string toAsm(const Result &result);
 std::string toInclude(const Result &result);
+
+// Writes the .sasm file, the .sinc file beside it and, if a directory is given,
+// the previews. Nothing is replaced unless everything could be written, and the
+// .sasm file is replaced last, so that a build tool sees a failure again.
+// Throws std::invalid_argument or std::runtime_error
+void writeOutputs(const Result &result, const std::vector<Input> &inputs,
+                  const std::string &asmPath,
+                  const std::string &previewDirectory = "");
 
 // The converted picture, decoded back from the tile data
 Picture renderPreview(const Result &result, size_t tilemapIndex);

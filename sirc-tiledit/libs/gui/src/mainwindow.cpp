@@ -239,23 +239,11 @@ void MainWindow::on_actionExportAsm_triggered() {
     return;
   }
 
-  const auto write = [](const QString &path, const std::string &text) {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        file.write(text.data(), static_cast<qint64>(text.size())) < 0) {
-      throw std::runtime_error(
-          QString("%1: %2").arg(path, file.errorString()).toStdString());
-    }
-  };
-
   try {
+    const auto inputs = getInputs({});
     const auto result = tilegen::generateTiles(
-        getInputs({}),
-        {.name = tilegen::identifierFromPath(filename.toStdString())});
-    const QFileInfo output(filename);
-    write(filename, tilegen::toAsm(result));
-    write(output.dir().filePath(output.completeBaseName() + ".sinc"),
-          tilegen::toInclude(result));
+        inputs, {.name = tilegen::identifierFromPath(filename.toStdString())});
+    tilegen::writeOutputs(result, inputs, filename.toStdString());
   } catch (const std::exception &error) {
     QMessageBox::warning(this, tr("Export failed"), error.what());
   }

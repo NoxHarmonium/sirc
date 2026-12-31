@@ -72,6 +72,7 @@ gui_source_files = [
 ]
 
 shared_library_source_files = [
+    'libs/shared/src/outputs.cpp',
     'libs/shared/src/pngio.cpp',
     'libs/shared/src/tilegen.cpp',
 ]
