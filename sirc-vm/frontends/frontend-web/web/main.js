@@ -147,6 +147,17 @@ function warn(text) {
   warning.hidden = !text;
 }
 
+// The art on the cartridge in the room, by what the menu is set to. Each is a file in `labels/`,
+// stretched to the label's 5:3 (107 by 65 in room.jpg). Put your own there and name it here.
+const LABELS = {
+  "demo-scene.bin": "labels/demo-scene.svg",
+  "sircnet.bin": "labels/sircnet.svg",
+  "diag.bin": "labels/diag.svg",
+  "": "labels/none.svg",
+};
+// For a cartridge of the player's own.
+const OTHER_LABEL = "labels/homebrew.svg";
+
 // The console while it is switched on. Switching it off drops this, which ends its frame loop.
 let session = null;
 
@@ -392,7 +403,11 @@ async function main() {
     choice.add(new Option("Local cartridge", "cartridge.bin"), 0);
     choice.selectedIndex = 0;
   }
-  const showFilePicker = () => { cartridgeFile.hidden = choice.value !== "file"; };
+  const label = document.getElementById("label");
+  const showFilePicker = () => {
+    cartridgeFile.hidden = choice.value !== "file";
+    label.src = LABELS[choice.value] ?? OTHER_LABEL;
+  };
   choice.addEventListener("change", showFilePicker);
   showFilePicker();
 

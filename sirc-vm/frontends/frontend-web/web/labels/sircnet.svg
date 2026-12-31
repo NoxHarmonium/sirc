@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" preserveAspectRatio="none">
+  <rect width="200" height="120" fill="#0b2e2a"/>
+  <g fill="none" stroke="#7ee0b8" stroke-width="3">
+    <circle cx="100" cy="46" r="32"/><ellipse cx="100" cy="46" rx="14" ry="32"/>
+    <path d="M68 46h64M74 28h52M74 64h52"/>
+  </g>
+  <text x="100" y="108" fill="#e8fff4" font-family="Arial Black, Arial, sans-serif" font-size="20" font-weight="900" text-anchor="middle">SIRCNET</text>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" preserveAspectRatio="none">
+  <rect width="200" height="120" fill="#d8d2c4"/>
+  <rect x="12" y="12" width="25" height="62" fill="#f4f4f4"/>
+  <rect x="37" y="12" width="25" height="62" fill="#e8d73c"/>
+  <rect x="62" y="12" width="25" height="62" fill="#3cc8d7"/>
+  <rect x="87" y="12" width="25" height="62" fill="#4cb94c"/>
+  <rect x="112" y="12" width="25" height="62" fill="#c853b4"/>
+  <rect x="137" y="12" width="25" height="62" fill="#d9363e"/>
+  <rect x="162" y="12" width="25" height="62" fill="#2f55b5"/>
+  <text x="100" y="104" fill="#222" font-family="Arial Black, Arial, sans-serif" font-size="19" font-weight="900" text-anchor="middle">DIAGNOSTICS</text>
+</svg>

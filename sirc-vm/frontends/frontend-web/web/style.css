@@ -21,11 +21,15 @@ kbd { border: 1px solid #6b5248; border-radius: 3px; padding: 0 4px; }
 #tube:fullscreen { width: 100%; aspect-ratio: auto; }
 #tube:fullscreen canvas { width: min(100vw, 133.333vh); }
 
+/* The cartridge's art goes on the cartridge in the room, so without the room there is none. */
+#label { display: none; }
+
 /* With room for it, the console sits under a television, and the picture goes on its screen. The
    positions are those of the screen in room.jpg, which is 1672 by 941. */
 @media (min-width: 900px) and (min-height: 500px) and (orientation: landscape) {
   body { display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
   #stage { position: relative; width: min(100vw, 100vh * 1672 / 941); aspect-ratio: 1672 / 941; background: url("room.jpg") center / cover; }
+  #label { display: block; position: absolute; left: 81.76%; top: 62.9%; width: 6.4%; height: 6.9%; filter: brightness(0.9) saturate(0.9); }
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #tube:not(:fullscreen) { position: absolute; left: 28.35%; top: 9.8%; width: 43.9%; height: 57.8%; margin: 0; aspect-ratio: auto; border-radius: 4% / 5%; background: transparent; }
   body.on #tube:not(:fullscreen) { background: #050505; box-shadow: 0 0 40px rgb(120 160 255 / 12%); }
