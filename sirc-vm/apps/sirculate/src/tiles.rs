@@ -47,8 +47,8 @@ fn cut(picture: &Picture, column: usize, row: usize) -> [Option<u16>; TILE * TIL
 }
 
 /// Says which pictures ask for the colours that did not fit.
-fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
-    let mut message = format!("tileset {name:?} exceeds the palette budget\n\n");
+pub(crate) fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
+    let mut message = format!("{name:?} exceeds the palette budget\n\n");
     for picture in pictures {
         let colours: BTreeSet<u16> = (0..picture.height())
             .flat_map(|y| (0..picture.width()).filter_map(move |x| picture.pixel(x, y)))
@@ -67,7 +67,7 @@ fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
     let _ = write!(
         message,
         "\n{reason} into {MAX_PALETTES} palettes of {MAX_COLOURS} colours.\n\
-         Use fewer colours across the tileset, or split it into separate tilesets."
+         Use fewer colours across the tileset, or split it into two."
     );
     Error::Budget(message)
 }

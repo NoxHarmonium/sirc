@@ -20,6 +20,7 @@ pub mod manifest;
 pub mod output;
 pub mod palette;
 pub mod report;
+pub mod sprites;
 pub mod tiles;
 
 use std::path::{Path, PathBuf};
@@ -60,22 +61,30 @@ pub struct Output {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assets {
     pub tilesets: Vec<tiles::ConvertedTileset>,
+    pub sprites: Vec<sprites::SpriteSheet>,
 }
 
 /// Converts everything the manifest at `path` names. Picture paths are relative to the manifest.
 pub fn convert(path: &Path) -> Result<Assets, Error> {
     let manifest = manifest::Manifest::load(path)?;
     let root = path.parent().unwrap_or_else(|| Path::new(""));
-    let mut tilesets = Vec::new();
-    for tileset in &manifest.tilesets {
-        let pictures = tileset
-            .images
+    let load = |files: &[PathBuf]| {
+        files
             .iter()
             .map(|file| image::Picture::load(&root.join(file)))
-            .collect::<Result<Vec<_>, _>>()?;
-        tilesets.push(tiles::convert(&tileset.name, &pictures)?);
-    }
-    Ok(Assets { tilesets })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let tilesets = manifest
+        .tilesets
+        .iter()
+        .map(|t| tiles::convert(&t.name, &load(&t.images)?))
+        .collect::<Result<_, _>>()?;
+    let sprites = manifest
+        .sprites
+        .iter()
+        .map(|s| sprites::convert(&s.name, s.size, &load(&s.images)?))
+        .collect::<Result<_, _>>()?;
+    Ok(Assets { tilesets, sprites })
 }
 
 /// [`convert`], then the two files as text.

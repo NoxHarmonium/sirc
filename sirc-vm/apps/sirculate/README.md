@@ -21,6 +21,11 @@ It prints what each tileset used of the machine. The options:
 [[tileset]]
 name = "level"
 images = ["sky.png", "ground.png"]
+
+[[sprites]]
+name = "actors"
+size = 16                                 # 8 or 16 pixels square
+images = ["player.png", "slime.png"]
 ```
 
 The pictures of one tileset share tiles and palettes, so one background layer can show any of them. A tile that
@@ -28,6 +33,21 @@ is a mirror of another is stored once.
 
 Names start with a letter and hold letters, digits and `_`. Tileset names must differ from each other, and so
 must image names; a tileset may share a name with an image.
+
+## Sprites
+
+Each picture is a strip or grid of frames, read left to right and then top to bottom, and its size must divide by the
+sprite size. Blank frames at the end are dropped. Frame `n` of a picture is tile `<IMAGE>_TILE + n`, so frames are
+never merged or reordered. A picture uses one palette for all its frames, so it may have 15 colours. A block holds 256
+tiles and 8 palettes.
+
+| Output | What it is | Copy to |
+| --- | --- | --- |
+| `<name>_sprite_tiles` | 16 words a tile of 8 by 8, 64 of 16 by 16 | the address in `STILES` |
+| `<name>_sprite_palettes` | 16 words a palette | palette memory, offset `0x6080` |
+
+The constants are `<NAME>_SPRITE_TILES_WORDS`, `<NAME>_SPRITE_PALETTES_WORDS`, and `<IMAGE>_TILE`, `_FRAMES` and
+`_PALETTE` for the sprite table entry. If the game sets `SHD`, colour 15 of palette 7 is a shadow.
 
 ## Pictures
 
