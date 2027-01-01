@@ -96,7 +96,7 @@ pub fn pack(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
 
 /// Palette memory for some palettes: 16 words each, entry 0 (never shown) left as 0.
 #[must_use]
-pub fn words(palettes: &[Vec<u16>]) -> Vec<u16> {
+pub(crate) fn words(palettes: &[Vec<u16>]) -> Vec<u16> {
     palettes
         .iter()
         .flat_map(|p| {

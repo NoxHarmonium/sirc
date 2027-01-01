@@ -64,7 +64,9 @@ After copying the tiles and palettes, three more things are needed (SIRCADA manu
 ; With ah holding the video device's segment: frame 0 of "player" in entry 0, on layer S1.
 ; Word 0 is V H PPP LL XXXXXXXXX, so the palette number goes in bits 13-11.
 MOVI    al, #0x7000
-MOVI    r1, #0x0064                 ; no flips, palette 0 (PLAYER_PALETTE), S1, X = 100
+MOVI    r1, $PLAYER_PALETTE
+SHFT    r1, LSL #11
+ORRI    r1, #100                    ; no flips, layer S1, X = 100
 STOR    (a), r1
 MOVI    al, #0x7001
 MOVI    r1, #0x5000                 ; Y = 80 in the top byte

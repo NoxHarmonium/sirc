@@ -140,7 +140,11 @@ fn frame_words(
 
 /// Says what each picture needs, as every one has to fit one palette whole.
 fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
-    let mut message = format!("sprites {name:?}: these pictures cannot share sprite palettes\n\n");
+    let heading = match why {
+        Unpacked::Impossible => "these pictures cannot share sprite palettes",
+        Unpacked::GaveUp => "no sprite palettes were found for these pictures",
+    };
+    let mut message = format!("sprites {name:?}: {heading}\n\n");
     for picture in pictures {
         let _ = writeln!(
             message,
