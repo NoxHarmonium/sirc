@@ -6,6 +6,7 @@ members = [
     "apps/erence",
     "apps/sircnet",
     "apps/sirc-vm",
+    "apps/sirculate",
     "apps/toolchain",
     "frontends/frontend-desktop",
     "frontends/frontend-web",
