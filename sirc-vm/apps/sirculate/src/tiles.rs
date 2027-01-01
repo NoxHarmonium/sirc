@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::image::Picture;
-use crate::palette::{pack, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
+use crate::palette::{pack, pack_tight, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
 use crate::Error;
 
 const TILE: usize = 8;
@@ -109,9 +109,12 @@ fn flip(tile: &Tile, horizontal: bool, vertical: bool) -> Tile {
     })
 }
 
-/// Converts pictures that share tiles and palettes, giving one map for each.
-pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Error> {
-    let palettes = pack(colour_sets(pictures)?).map_err(|e| over_budget(name, pictures, &e))?;
+/// Palettes as lists, the tile data they give, and the maps.
+type Sliced = (Vec<Vec<u16>>, Vec<Tile>, Vec<Map>);
+
+/// Cuts the pictures into tiles drawn with `palettes`. The error is the picture that needed one
+/// tile too many.
+fn slice(pictures: &[Picture], palettes: Vec<BTreeSet<u16>>) -> Result<Sliced, &Picture> {
     let palettes: Vec<Vec<u16>> = palettes
         .into_iter()
         .map(|p| p.into_iter().collect())
@@ -155,10 +158,7 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Err
             } else {
                 let number = u16::try_from(tiles.len()).unwrap_or(u16::MAX);
                 if tiles.len() == MAX_TILES {
-                    return Err(Error::input(
-                        picture.path(),
-                        format!("its tileset needs more than {MAX_TILES} tiles"),
-                    ));
+                    return Err(picture);
                 }
                 tiles.push(tile);
                 for (h, v) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -179,6 +179,29 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Err
             entries,
         });
     }
+    Ok((palettes, tiles, maps))
+}
+
+/// Converts pictures that share tiles and palettes, giving one map for each.
+pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Error> {
+    let sets = colour_sets(pictures)?;
+    let over = |e| over_budget(name, pictures, &e);
+    let palettes = pack(sets.clone()).map_err(over)?;
+    // Which palettes a colour is in decides which tiles can share data. If too many are needed,
+    // the tightly packed arrangement may still fit.
+    let (palettes, tiles, maps) = slice(pictures, palettes)
+        .or_else(|picture| {
+            pack_tight(sets)
+                .ok()
+                .and_then(|tight| slice(pictures, tight).ok())
+                .ok_or(picture)
+        })
+        .map_err(|picture| {
+            Error::input(
+                picture.path(),
+                format!("its tileset needs more than {MAX_TILES} tiles"),
+            )
+        })?;
 
     Ok(ConvertedTileset {
         name: name.to_owned(),

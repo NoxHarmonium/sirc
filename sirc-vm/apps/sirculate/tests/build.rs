@@ -199,7 +199,7 @@ fn disjoint_tiles(counts: &[usize]) -> Picture {
 
 #[test]
 fn palettes_the_quick_fit_misses_are_searched_for() {
-    let picture = disjoint_tiles(&[15, 15, 15, 15, 15, 15, 9, 8, 4, 3, 3, 3]);
+    let picture = disjoint_tiles(&[15, 15, 15, 15, 15, 15, 9, 7, 4, 4, 3, 3]);
     let converted = convert("t", &[picture]).unwrap();
     assert_eq!(converted.palettes.len(), 8 * 16);
 }
@@ -279,4 +279,48 @@ fn only_generated_files_are_replaced_and_both_or_neither() {
         std::fs::read_dir(sinc.parent().unwrap()).unwrap().count(),
         2
     );
+}
+
+/// Spreading colours about can give two colourways of a tile different pixel values, so they no
+/// longer share tile data. The tight arrangement the search finds must still be used then.
+#[test]
+fn a_spread_palette_that_costs_too_many_tiles_is_not_used() {
+    let mut next = 0;
+    let sets: Vec<Vec<u16>> = [9, 9, 9, 9, 8, 8, 8, 7, 7, 7, 4, 4, 4, 4, 4, 3, 3, 3, 3]
+        .iter()
+        .map(|&count| {
+            (0..count)
+                .map(|_| {
+                    next += 1;
+                    next
+                })
+                .collect()
+        })
+        .collect();
+    // One tile of every set, then 600 patterns in each of two 4-colour sets.
+    let mut tiles: Vec<[u16; 64]> = sets
+        .iter()
+        .map(|set| std::array::from_fn(|i| set[i % set.len()]))
+        .collect();
+    for set in [&sets[10], &sets[12]] {
+        tiles.extend((0..600).map(|n: usize| {
+            std::array::from_fn(|i| match i {
+                0..=3 => set[i],
+                4..=8 => set[(n >> (2 * (i - 4))) % 4],
+                _ => set[0],
+            })
+        }));
+    }
+    let pixels = (0..512 * 512)
+        .map(|i| {
+            let (x, y) = (i % 512, i / 512);
+            tiles
+                .get(y / 8 * 64 + x / 8)
+                .map(|tile| tile[y % 8 * 8 + x % 8])
+        })
+        .collect();
+    let picture = Picture::new("p.png", 512, 512, pixels).unwrap();
+
+    let converted = convert("t", &[picture]).unwrap();
+    assert!(converted.tiles.len() / 16 <= 1 + sets.len() + 600);
 }

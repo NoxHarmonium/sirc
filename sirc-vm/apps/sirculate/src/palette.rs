@@ -98,19 +98,33 @@ fn search(mut sets: &[Set], palettes: &mut Vec<Set>, left: &mut usize) -> Result
     Err(Unpacked::Impossible)
 }
 
+fn largest_first(sets: &mut [Set]) {
+    sets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+}
+
 /// Palettes that between them hold every set whole. Two quick greedy fits are tried first, then
 /// a bounded search.
 pub fn pack(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
-    sets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    if let Some(quick) = greedy(&sets, Tie::Pack).or_else(|| greedy(&sets, Tie::Spread)) {
-        return Ok(quick);
-    }
+    largest_first(&mut sets);
+    greedy(&sets, Tie::Pack)
+        .or_else(|| greedy(&sets, Tie::Spread))
+        .map_or_else(|| search_all(&sets), Ok)
+}
+
+/// As [`pack`], but never spreading colours about. A background shares tile data between tiles
+/// with the same pixel values, which an arrangement with its palettes packed tightly does more of.
+pub fn pack_tight(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
+    largest_first(&mut sets);
+    greedy(&sets, Tie::Pack).map_or_else(|| search_all(&sets), Ok)
+}
+
+fn search_all(sets: &[Set]) -> Result<Vec<Set>, Unpacked> {
     let colours: Set = sets.iter().flatten().copied().collect();
     if colours.len() > MAX_PALETTES * MAX_COLOURS {
         return Err(Unpacked::Impossible);
     }
     let mut palettes = Vec::new();
-    search(&sets, &mut palettes, &mut { SEARCH_LIMIT })?;
+    search(sets, &mut palettes, &mut { SEARCH_LIMIT })?;
     Ok(palettes)
 }
 
@@ -152,11 +166,11 @@ mod tests {
         assert!(palettes.iter().all(|p| p.len() == MAX_COLOURS));
     }
 
-    /// Eight full palettes that the greedy fit cannot find, and hundreds of sets inside them.
+    /// Sets that neither greedy fit can pack, and hundreds of sets inside them.
     #[test]
     fn covered_sets_do_not_deepen_the_search() {
         let mut next = 0u16;
-        let mut sets: Vec<Set> = [15, 15, 15, 15, 15, 15, 9, 8, 4, 3, 3, 3]
+        let mut sets: Vec<Set> = [15, 15, 15, 15, 15, 15, 9, 7, 4, 4, 3, 3]
             .iter()
             .map(|&count| {
                 (0..count)
