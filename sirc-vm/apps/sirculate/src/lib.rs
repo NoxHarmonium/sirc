@@ -17,6 +17,9 @@
 pub mod emit;
 pub mod image;
 pub mod manifest;
+pub mod output;
+pub mod palette;
+pub mod report;
 pub mod tiles;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +34,8 @@ pub enum Error {
     },
     #[error("{}: {message}", path.display())]
     Input { path: PathBuf, message: String },
+    #[error("{0}")]
+    Budget(String),
 }
 
 impl Error {
@@ -51,8 +56,14 @@ pub struct Output {
     pub constants: String,
 }
 
+/// Everything a manifest names, converted but not yet written out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assets {
+    pub tilesets: Vec<tiles::ConvertedTileset>,
+}
+
 /// Converts everything the manifest at `path` names. Picture paths are relative to the manifest.
-pub fn build(path: &Path) -> Result<Output, Error> {
+pub fn convert(path: &Path) -> Result<Assets, Error> {
     let manifest = manifest::Manifest::load(path)?;
     let root = path.parent().unwrap_or_else(|| Path::new(""));
     let mut tilesets = Vec::new();
@@ -62,7 +73,12 @@ pub fn build(path: &Path) -> Result<Output, Error> {
             .iter()
             .map(|file| image::Picture::load(&root.join(file)))
             .collect::<Result<Vec<_>, _>>()?;
-        tilesets.push((tileset.name.clone(), tiles::convert(&pictures)?));
+        tilesets.push(tiles::convert(&tileset.name, &pictures)?);
     }
-    Ok(emit::emit(&tilesets))
+    Ok(Assets { tilesets })
+}
+
+/// [`convert`], then the two files as text.
+pub fn build(path: &Path) -> Result<Output, Error> {
+    Ok(emit::emit(&convert(path)?))
 }

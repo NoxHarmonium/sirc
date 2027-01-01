@@ -1,20 +1,16 @@
 //! Cutting pictures into 8 by 8 tiles, palettes and tilemaps.
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
 
 use crate::image::Picture;
+use crate::palette::{pack, Unpacked, MAX_COLOURS, MAX_PALETTES};
 use crate::Error;
 
 const TILE: usize = 8;
 const SCREEN: usize = 32;
-/// A map is at most two screens each way (the `TILESIZE` register).
-const MAX_ENTRIES: usize = 2 * SCREEN;
 /// A tile number is 10 bits.
-const MAX_TILES: usize = 1024;
-/// A tilemap entry selects one of 8 palettes.
-const MAX_PALETTES: usize = 8;
-/// Pixel value 0 is transparent, so a palette of 16 holds 15 colours.
-const MAX_COLOURS: usize = 15;
+pub const MAX_TILES: usize = 1024;
 
 const FLIP_H: u16 = 1 << 14;
 const FLIP_V: u16 = 1 << 15;
@@ -25,6 +21,9 @@ type Tile = [u8; TILE * TILE];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Map {
     pub name: String,
+    /// The picture's size in pixels.
+    pub pixel_width: usize,
+    pub pixel_height: usize,
     /// Size in entries: 32 or 64 each way.
     pub width: usize,
     pub height: usize,
@@ -33,7 +32,8 @@ pub struct Map {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Converted {
+pub struct ConvertedTileset {
+    pub name: String,
     /// Tile data, 16 words a tile, leftmost pixel in the top nibble. Tile 0 is empty.
     pub tiles: Vec<u16>,
     /// 16 words a palette. Entry 0 of each is never shown and is 0.
@@ -41,32 +41,62 @@ pub struct Converted {
     pub maps: Vec<Map>,
 }
 
-/// The colours of the tile at (column, row) of a picture. Outside the picture is transparent.
+/// The colours of the tile at (column, row) of a picture.
 fn cut(picture: &Picture, column: usize, row: usize) -> [Option<u16>; TILE * TILE] {
-    std::array::from_fn(|i| {
-        let (x, y) = (column * TILE + i % TILE, row * TILE + i / TILE);
-        (x < picture.width && y < picture.height)
-            .then(|| picture.pixels[y * picture.width + x])
-            .flatten()
-    })
+    std::array::from_fn(|i| picture.pixel(column * TILE + i % TILE, row * TILE + i / TILE))
 }
 
-/// Groups the colour sets of all tiles into as few palettes as a greedy fit finds, biggest first,
-/// each set going where it adds the fewest colours.
-fn pack(mut sets: Vec<BTreeSet<u16>>) -> Vec<BTreeSet<u16>> {
-    sets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    let mut palettes: Vec<BTreeSet<u16>> = Vec::new();
-    for set in sets {
-        let best = palettes
-            .iter_mut()
-            .filter(|p| p.union(&set).count() <= MAX_COLOURS)
-            .min_by_key(|p| set.difference(p).count());
-        match best {
-            Some(palette) => palette.extend(set),
-            None => palettes.push(set),
+/// Says which pictures ask for the colours that did not fit.
+fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
+    let mut message = format!("tileset {name:?} exceeds the palette budget\n\n");
+    for picture in pictures {
+        let colours: BTreeSet<u16> = (0..picture.height())
+            .flat_map(|y| (0..picture.width()).filter_map(move |x| picture.pixel(x, y)))
+            .collect();
+        let _ = writeln!(
+            message,
+            "  {}  {} colours",
+            picture.path().display(),
+            colours.len()
+        );
+    }
+    let reason = match why {
+        Unpacked::Impossible => "The tiles cannot fit",
+        Unpacked::GaveUp => "No way was found to fit the tiles (there may still be one)",
+    };
+    let _ = write!(
+        message,
+        "\n{reason} into {MAX_PALETTES} palettes of {MAX_COLOURS} colours.\n\
+         Use fewer colours across the tileset, or split it into separate tilesets."
+    );
+    Error::Budget(message)
+}
+
+/// The set of colours of every tile, refusing a tile with too many.
+fn colour_sets(pictures: &[Picture]) -> Result<Vec<BTreeSet<u16>>, Error> {
+    let mut sets = BTreeSet::new();
+    for picture in pictures {
+        for row in 0..picture.height().div_ceil(TILE) {
+            for column in 0..picture.width().div_ceil(TILE) {
+                let set: BTreeSet<u16> = cut(picture, column, row).into_iter().flatten().collect();
+                if set.len() > MAX_COLOURS {
+                    return Err(Error::input(
+                        picture.path(),
+                        format!(
+                            "the tile at ({}, {}) has {} colours, and a tile can have {MAX_COLOURS}",
+                            column * TILE,
+                            row * TILE,
+                            set.len()
+                        ),
+                    ));
+                }
+                if !set.is_empty() {
+                    sets.insert(set);
+                }
+            }
         }
     }
-    palettes
+    Ok(sets.into_iter().collect())
 }
 
 fn flip(tile: &Tile, horizontal: bool, vertical: bool) -> Tile {
@@ -83,45 +113,8 @@ fn flip(tile: &Tile, horizontal: bool, vertical: bool) -> Tile {
 }
 
 /// Converts pictures that share tiles and palettes, giving one map for each.
-pub fn convert(pictures: &[Picture]) -> Result<Converted, Error> {
-    let mut sets = BTreeSet::new();
-    for picture in pictures {
-        let (columns, rows) = (picture.width.div_ceil(TILE), picture.height.div_ceil(TILE));
-        if columns > MAX_ENTRIES || rows > MAX_ENTRIES {
-            return Err(Error::input(&picture.path, "bigger than 512 by 512"));
-        }
-        for row in 0..rows {
-            for column in 0..columns {
-                let set: BTreeSet<u16> = cut(picture, column, row).into_iter().flatten().collect();
-                if set.len() > MAX_COLOURS {
-                    return Err(Error::input(
-                        &picture.path,
-                        format!(
-                            "the tile at ({}, {}) has {} colours, and a tile can have {MAX_COLOURS}",
-                            column * TILE,
-                            row * TILE,
-                            set.len()
-                        ),
-                    ));
-                }
-                if !set.is_empty() {
-                    sets.insert(set);
-                }
-            }
-        }
-    }
-
-    let palettes = pack(sets.into_iter().collect());
-    if palettes.len() > MAX_PALETTES {
-        let path = &pictures[0].path;
-        return Err(Error::input(
-            path,
-            format!(
-                "its tileset needs {} palettes of {MAX_COLOURS} colours, and there are {MAX_PALETTES}",
-                palettes.len()
-            ),
-        ));
-    }
+pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Error> {
+    let palettes = pack(colour_sets(pictures)?).map_err(|e| over_budget(name, pictures, &e))?;
     let palettes: Vec<Vec<u16>> = palettes
         .into_iter()
         .map(|p| p.into_iter().collect())
@@ -133,8 +126,8 @@ pub fn convert(pictures: &[Picture]) -> Result<Converted, Error> {
     let mut maps = Vec::new();
     for picture in pictures {
         let screens = |pixels: usize| pixels.div_ceil(TILE * SCREEN).max(1);
-        let width = screens(picture.width) * SCREEN;
-        let height = screens(picture.height) * SCREEN;
+        let width = screens(picture.width()) * SCREEN;
+        let height = screens(picture.height()) * SCREEN;
         let mut entries = vec![0; width * height];
         for (i, entry) in entries.iter_mut().enumerate() {
             let (screen, inside) = (i / (SCREEN * SCREEN), i % (SCREEN * SCREEN));
@@ -166,7 +159,7 @@ pub fn convert(pictures: &[Picture]) -> Result<Converted, Error> {
                 let number = u16::try_from(tiles.len()).unwrap_or(u16::MAX);
                 if tiles.len() == MAX_TILES {
                     return Err(Error::input(
-                        &picture.path,
+                        picture.path(),
                         format!("its tileset needs more than {MAX_TILES} tiles"),
                     ));
                 }
@@ -179,16 +172,19 @@ pub fn convert(pictures: &[Picture]) -> Result<Converted, Error> {
             };
             *entry = shown | (select << 10);
         }
-        let name = picture.path.file_stem().unwrap_or_default();
+        let stem = picture.path().file_stem().unwrap_or_default();
         maps.push(Map {
-            name: name.to_string_lossy().into_owned(),
+            name: stem.to_string_lossy().into_owned(),
+            pixel_width: picture.width(),
+            pixel_height: picture.height(),
             width,
             height,
             entries,
         });
     }
 
-    Ok(Converted {
+    Ok(ConvertedTileset {
+        name: name.to_owned(),
         tiles: tiles
             .iter()
             .flat_map(|tile| tile.as_chunks::<4>().0)

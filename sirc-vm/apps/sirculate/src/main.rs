@@ -26,19 +26,35 @@ enum Command {
         /// Where to write. Beside the manifest if not given.
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
+        /// Replace files even if SIRCULATE did not write them.
+        #[arg(long)]
+        force: bool,
+        /// Print nothing unless something is wrong.
+        #[arg(short, long)]
+        quiet: bool,
     },
 }
 
-fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    let Command::Build { manifest, out_dir } = args.command;
-    let output = sirculate::build(&manifest)?;
-    let mut base = out_dir.map_or_else(
+fn run(args: Args) -> Result<(), sirculate::Error> {
+    let Command::Build {
+        manifest,
+        out_dir,
+        force,
+        quiet,
+    } = args.command;
+    let assets = sirculate::convert(&manifest)?;
+    let base = out_dir.map_or_else(
         || manifest.clone(),
         |dir| dir.join(manifest.file_name().unwrap_or_default()),
     );
-    for (extension, text) in [("sasm", output.assembly), ("sinc", output.constants)] {
-        base.set_extension(extension);
-        std::fs::write(&base, text).map_err(|e| format!("{}: {e}", base.display()))?;
+    let output = sirculate::emit::emit(&assets);
+    let written = sirculate::output::write(&output, &base, force)?;
+    if !quiet {
+        println!("SIRCULATE {}\n", env!("CARGO_PKG_VERSION"));
+        print!("{}", sirculate::report::report(&assets));
+        for path in written {
+            println!("Written {}", path.display());
+        }
     }
     Ok(())
 }

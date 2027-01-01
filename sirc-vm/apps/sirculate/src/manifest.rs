@@ -47,7 +47,8 @@ impl Manifest {
         if manifest.tilesets.is_empty() {
             return Err(Error::input(path, "there is no [[tileset]]"));
         }
-        let mut seen = HashSet::new();
+        // Tilesets and maps have labels of different kinds, so each has names of its own.
+        let (mut tileset_names, mut map_names) = (HashSet::new(), HashSet::new());
         for tileset in &manifest.tilesets {
             if tileset.images.is_empty() {
                 return Err(Error::input(
@@ -57,18 +58,27 @@ impl Manifest {
             }
             let maps = tileset.images.iter().map(|image| {
                 let stem = image.file_stem().unwrap_or_default();
-                stem.to_string_lossy().into_owned()
+                (stem.to_string_lossy().into_owned(), true)
             });
-            for name in std::iter::once(tileset.name.clone()).chain(maps) {
+            for (name, is_map) in std::iter::once((tileset.name.clone(), false)).chain(maps) {
                 if !is_label(&name) {
                     return Err(Error::input(
                         path,
-                        format!("{name:?} can't be a label: use letters, digits and _"),
+                        format!(
+                            "{name:?} can't be a label: start with a letter, then use letters, \
+                             digits and _"
+                        ),
                     ));
                 }
+                let seen = if is_map {
+                    &mut map_names
+                } else {
+                    &mut tileset_names
+                };
                 // Constants are upper case, so names may not differ only in case.
                 if !seen.insert(name.to_ascii_uppercase()) {
-                    return Err(Error::input(path, format!("{name:?} is used twice")));
+                    let kind = if is_map { "image" } else { "tileset" };
+                    return Err(Error::input(path, format!("{kind} {name:?} is used twice")));
                 }
             }
         }

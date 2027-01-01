@@ -7,6 +7,14 @@ for SIRCADA. Sound is SIRCUMF's job (`apps/erence`).
 cargo run -p sirculate -- build assets.toml    # writes assets.sasm and assets.sinc beside it
 ```
 
+It prints what each tileset used of the machine. The options:
+
+| Option | Meaning |
+| --- | --- |
+| `-o`, `--out-dir DIR` | Write into `DIR`, which is created if need be, instead of beside the manifest |
+| `--force` | Replace a `.sasm` or `.sinc` that SIRCULATE did not write |
+| `-q`, `--quiet` | Print nothing unless something is wrong |
+
 ## The manifest
 
 ```toml
@@ -17,6 +25,9 @@ images = ["sky.png", "ground.png"]
 
 The pictures of one tileset share tiles and palettes, so one background layer can show any of them. A tile that
 is a mirror of another is stored once.
+
+Names start with a letter and hold letters, digits and `_`. Tileset names must differ from each other, and so
+must image names; a tileset may share a name with an image.
 
 ## Pictures
 

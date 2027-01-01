@@ -2,33 +2,90 @@
 
 use std::path::{Path, PathBuf};
 
-use png::{ColorType, Transformations};
+use png::{BitDepth, ColorType, Transformations};
 
 use crate::Error;
+
+/// The largest picture that fits a map of two screens each way.
+pub const MAX_PIXELS: usize = 512;
 
 /// A picture in SIRCADA colours. `None` is a transparent pixel.
 #[derive(Debug, Clone)]
 pub struct Picture {
-    pub path: PathBuf,
-    pub width: usize,
-    pub height: usize,
-    /// Row by row from the top left.
-    pub pixels: Vec<Option<u16>>,
+    path: PathBuf,
+    width: usize,
+    height: usize,
+    pixels: Vec<Option<u16>>,
 }
 
-/// An 8-bit channel as the nearest of the 32 levels SIRCADA has.
-fn level(channel: u8) -> u16 {
-    (u16::from(channel) * 31 + 127) / 255
+/// A 16-bit channel as the nearest of the 32 levels SIRCADA has.
+fn level(channel: u16) -> u16 {
+    let nearest = (u32::from(channel) * 31 + 32767) / 65535;
+    u16::try_from(nearest).expect("at most 31")
 }
 
-/// The colour word: a flag bit (left 0), then 5 bits each of red, green and blue.
+/// The colour word for 16-bit channels: a flag bit (left 0), then 5 bits each of red, green and blue.
 /// Spec: SIRCADA chapter Data Formats, Colour.
 #[must_use]
-pub fn colour(red: u8, green: u8, blue: u8) -> u16 {
+pub fn colour(red: u16, green: u16, blue: u16) -> u16 {
     (level(red) << 10) | (level(green) << 5) | level(blue)
 }
 
 impl Picture {
+    /// `pixels` is `width * height` colour words, row by row from the top left. `path` names the
+    /// picture in messages and gives its map its name.
+    pub fn new(
+        path: impl Into<PathBuf>,
+        width: usize,
+        height: usize,
+        pixels: Vec<Option<u16>>,
+    ) -> Result<Self, Error> {
+        let path = path.into();
+        check_size(&path, width, height)?;
+        if pixels.len() != width * height {
+            return Err(Error::input(
+                &path,
+                format!(
+                    "{width} by {height} needs {} pixels, not {}",
+                    width * height,
+                    pixels.len()
+                ),
+            ));
+        }
+        if pixels.iter().flatten().any(|c| *c > 0x7FFF) {
+            return Err(Error::input(&path, "a colour has its flag bit set"));
+        }
+        Ok(Self {
+            path,
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    #[must_use]
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// The pixel at (x, y). Outside the picture is transparent.
+    #[must_use]
+    pub fn pixel(&self, x: usize, y: usize) -> Option<u16> {
+        (x < self.width && y < self.height)
+            .then(|| self.pixels[y * self.width + x])
+            .flatten()
+    }
+
     /// Loads a PNG. A pixel must be fully transparent or fully opaque, as SIRCADA does not blend.
     pub fn load(path: &Path) -> Result<Self, Error> {
         let bad = |e: png::DecodingError| Error::input(path, e.to_string());
@@ -37,10 +94,13 @@ impl Picture {
             source,
         })?;
         let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
-        decoder.set_transformations(
-            Transformations::EXPAND | Transformations::STRIP_16 | Transformations::ALPHA,
-        );
+        // 16-bit samples are kept whole, so that nearly transparent is not taken for transparent.
+        decoder.set_transformations(Transformations::EXPAND | Transformations::ALPHA);
         let mut reader = decoder.read_info().map_err(bad)?;
+        let (width, height) = reader.info().size();
+        let (width, height) = (width as usize, height as usize);
+        check_size(path, width, height)?;
+
         let size = reader
             .output_buffer_size()
             .ok_or_else(|| Error::input(path, "too big to load"))?;
@@ -51,9 +111,16 @@ impl Picture {
             ColorType::Rgba => 4,
             other => return Err(Error::input(path, format!("unexpected format {other:?}"))),
         };
+        let deep = info.bit_depth == BitDepth::Sixteen;
+        let samples: Vec<u16> = if deep {
+            let (pairs, _) = buffer[..info.buffer_size()].as_chunks::<2>();
+            pairs.iter().map(|p| u16::from_be_bytes(*p)).collect()
+        } else {
+            let bytes = &buffer[..info.buffer_size()];
+            bytes.iter().map(|b| u16::from(*b) * 257).collect()
+        };
 
-        let width = info.width as usize;
-        let pixels = buffer[..info.buffer_size()]
+        let pixels = samples
             .chunks_exact(channels)
             .enumerate()
             .map(|(i, p)| {
@@ -64,7 +131,7 @@ impl Picture {
                 };
                 match alpha {
                     0 => Ok(None),
-                    255 => Ok(Some(colour(red, green, blue))),
+                    u16::MAX => Ok(Some(colour(red, green, blue))),
                     _ => Err(Error::input(
                         path,
                         format!("pixel ({}, {}) is partly transparent", i % width, i / width),
@@ -73,11 +140,16 @@ impl Picture {
             })
             .collect::<Result<_, _>>()?;
 
-        Ok(Self {
-            path: path.to_owned(),
-            width,
-            height: info.height as usize,
-            pixels,
-        })
+        Self::new(path, width, height, pixels)
     }
+}
+
+fn check_size(path: &Path, width: usize, height: usize) -> Result<(), Error> {
+    if width > MAX_PIXELS || height > MAX_PIXELS {
+        return Err(Error::input(
+            path,
+            format!("{width} by {height} is bigger than {MAX_PIXELS} by {MAX_PIXELS}"),
+        ));
+    }
+    Ok(())
 }
