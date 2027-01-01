@@ -19,12 +19,28 @@ const ENTRY: u32 = 0x0204;
 const HEADER_END: u32 = 0x0240;
 const MAGIC: &[u8] = b"SIRC";
 const ATTEMPTS: usize = 3;
+/// The words checked with one `CRC` when verifying, so that a difference can be placed
+const VERIFY_WORDS: u32 = 0x400;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// The line is taken to be quiet after this long with nothing on it
 const QUIET: Duration = Duration::from_millis(300);
 
 fn error(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+/// The CRC-32 that the monitor's `CRC` word gives for these bytes: most significant bit first,
+/// not the reflected form that zip files use.
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ (u32::from(*byte) << 24), |crc, _| {
+            if crc & 0x8000_0000 == 0 {
+                crc << 1
+            } else {
+                (crc << 1) ^ 0x04C1_1DB7
+            }
+        })
+    })
 }
 
 /// A linked cartridge image and the word address it was linked to.
@@ -235,6 +251,50 @@ impl Monitor {
         }
         Ok(())
     }
+
+    /// Asks the console for the CRC of each block of the program, and returns the word addresses
+    /// of the blocks that do not hold what the image does. Leaves the monitor in `HEX`.
+    pub fn verify(&mut self, program: &Program) -> io::Result<Vec<Range<u32>>> {
+        self.send("HEX", &[" ok\r\n"])?;
+        let mut differing = Vec::new();
+        let mut start = program.base;
+        let mut data = program.image;
+        while !data.is_empty() {
+            // Blocks end on round addresses, so none crosses from one segment to the next
+            let to_boundary = VERIFY_WORDS - start % VERIFY_WORDS;
+            let (block, rest) = data.split_at(data.len().min(to_boundary as usize * WORD_BYTES));
+            let words = u32::try_from(block.len() / WORD_BYTES).map_err(|_| error("too big"))?;
+            let reply = self.send(
+                &format!("{start:06X}. {words:X} CRC U. U."),
+                &[" ok\r\n", "?"],
+            )?;
+            if console_crc(&reply) != Some(crc32(block)) {
+                if console_crc(&reply).is_none() {
+                    return Err(error(format!("the monitor gave no CRC: {reply:?}")));
+                }
+                differing.push(start..start + words);
+            }
+            start += words;
+            data = rest;
+        }
+        Ok(differing)
+    }
+
+    /// Starts the program at `entry`, with the monitor in `HEX`.
+    pub fn run(&mut self, entry: u32) -> io::Result<()> {
+        // Wait for the echo: closing sooner can lose the line
+        self.send(&format!("{entry:06X}. JUMP"), &["JUMP\r\n"])?;
+        Ok(())
+    }
+}
+
+/// Reads the answer to `CRC U. U.`: the echo of the line, then the high half and the low half.
+fn console_crc(reply: &str) -> Option<u32> {
+    let mut words = reply.split_once('\n')?.1.split_whitespace();
+    let mut half = || u16::from_str_radix(words.next()?, 16).ok();
+    let high = half()?;
+    let low = half()?;
+    Some(u32::from(high) << 16 | u32::from(low))
 }
 
 #[cfg(test)]
@@ -248,6 +308,18 @@ mod tests {
         image[0x0400..0x0404].copy_from_slice(MAGIC);
         image[0x0408..0x040C].copy_from_slice(&(BASE + HEADER_END).to_be_bytes());
         image
+    }
+
+    #[test]
+    fn the_crc_is_the_one_the_rom_computes() {
+        assert_eq!(crc32(b"123456789"), 0xFC89_1918);
+    }
+
+    #[test]
+    fn a_crc_reply_is_the_high_half_then_the_low() {
+        let reply = "500000. 1000 CRC U. U.\r\nFC89 19  ok\r\n";
+        assert_eq!(console_crc(reply), Some(0xFC89_0019));
+        assert_eq!(console_crc("500000. 1000 CRC U. U.\r\n? ok\r\n"), None);
     }
 
     #[test]

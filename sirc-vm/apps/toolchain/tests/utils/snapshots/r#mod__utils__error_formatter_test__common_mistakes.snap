@@ -142,3 +142,9 @@ error: expected a number, found `#2`
 hint: `.ORG` takes a number without `#`
 > .EQU X #1
 error: expected `$`, found `X`
+> LOAD r1, (#$X, a)
+error: expected an operand, found `$X`
+hint: named constants are written without `#`: `($X, a)`
+> ADDI r1, #$X
+error: expected an operand, found `$X`
+hint: named constants are written without `#`: `$X`

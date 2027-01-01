@@ -325,6 +325,8 @@ fn test_common_mistakes() {
         ".STR \"a\tb\"",
         ".ORG #2",
         ".EQU X #1",
+        "LOAD r1, (#$X, a)",
+        "ADDI r1, #$X",
     ]
     .iter()
     .map(|line| format!("> {line}\n{}", summarise(line)))
