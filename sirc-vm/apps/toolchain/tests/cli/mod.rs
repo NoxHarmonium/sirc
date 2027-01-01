@@ -878,6 +878,9 @@ fn sirclet_sends_a_program_and_then_only_what_changed() {
     assert_eq!(records(&send_to(&image, &listen())), 24 + 2);
 }
 
+/// The CRC-32 of the image in the test below, worked out apart from the loader's code.
+const IMAGE_CRC: u32 = 0xE5F7_D051;
+
 /// A console whose CRC of every block is `crc`, printed high half first.
 fn crc_monitor(listener: TcpListener, crc: u32) -> JoinHandle<Vec<String>> {
     spawn(move || {
@@ -909,8 +912,6 @@ fn sirclet_verifies_before_it_runs_a_program() {
     image[0x0408..0x040C].copy_from_slice(&0x0050_0240u32.to_be_bytes());
     fs::write(&program, &image).unwrap();
 
-    // The CRC-32 of the image above, worked out apart from the loader's code
-    const IMAGE_CRC: u32 = 0xE5F7_D051;
     let send = |crc: u32| {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = format!("tcp:{}", listener.local_addr().unwrap().port());
