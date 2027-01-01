@@ -8,8 +8,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const WORD_BYTES: usize = 2;
-/// A power of two, so that no record crosses a 64K segment of a suitably aligned image
-const RECORD_BYTES: usize = 32 * WORD_BYTES;
+const RECORD_WORDS: usize = 32;
+/// A record may not cross from one segment to the next
+const SEGMENT_WORDS: usize = 0x1_0000;
+/// The development cartridge's RAM, as word addresses
+const DEV_RAM: Range<u32> = 0x50_0000..0x58_0000;
 /// Where the cartridge header's fields are, in words from the start of the image
 const HEADER: u32 = 0x0200;
 const ENTRY: u32 = 0x0204;
@@ -54,6 +57,14 @@ impl<'a> Program<'a> {
                  -s {base}"
             )));
         }
+        // Found out here, not minutes later when the console refuses a record
+        let words = image.len() / WORD_BYTES;
+        if DEV_RAM.contains(&base) && words > (DEV_RAM.end - base) as usize {
+            return Err(error(format!(
+                "the program is {words} words, more than the development cartridge holds from \
+                 0x{base:06X}"
+            )));
+        }
         Ok(Self { image, base, entry })
     }
 
@@ -62,24 +73,35 @@ impl<'a> Program<'a> {
     }
 
     /// The bytes of the image to send, in records' worth at most: all of it, or the words that
-    /// differ from `sent`. The header's magic words are left out, as they are sent by themselves.
+    /// differ from `sent`. A word that has not changed is never sent again, as the running program
+    /// may have written to it. The header's magic words are left out, as they are sent by
+    /// themselves.
     pub fn changes(&self, sent: Option<&[u8]>) -> Vec<Range<usize>> {
         let magic = HEADER as usize * WORD_BYTES;
-        let differs = |at: &usize| {
-            let word = *at..*at + WORD_BYTES;
-            !(magic..magic + MAGIC.len()).contains(at)
+        let differs = |at: usize| {
+            let word = at..at + WORD_BYTES;
+            !(magic..magic + MAGIC.len()).contains(&at)
                 && sent.is_none_or(|sent| sent.get(word.clone()) != Some(&self.image[word]))
         };
-        (0..self.image.len())
-            .step_by(RECORD_BYTES)
-            .filter_map(|start| {
-                let end = (start + RECORD_BYTES).min(self.image.len());
-                let words = || (start..end).step_by(WORD_BYTES);
-                let first = words().find(differs)?;
-                let last = words().rev().find(differs)?;
-                Some(first..last + WORD_BYTES)
-            })
-            .collect()
+        let mut records: Vec<Range<usize>> = Vec::new();
+        for at in (0..self.image.len()).step_by(WORD_BYTES) {
+            if !differs(at) {
+                continue;
+            }
+            let starts_segment =
+                (self.base as usize + at / WORD_BYTES).is_multiple_of(SEGMENT_WORDS);
+            match records.last_mut() {
+                Some(last)
+                    if last.end == at
+                        && last.len() < RECORD_WORDS * WORD_BYTES
+                        && !starts_segment =>
+                {
+                    last.end += WORD_BYTES;
+                }
+                _ => records.push(at..at + WORD_BYTES),
+            }
+        }
+        records
     }
 }
 
@@ -128,7 +150,8 @@ impl Monitor {
                 Ok(bytes) => self.got.extend(bytes.into_iter().map(char::from)),
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(error(format!(
-                        "no answer from the console: is it at the monitor? Got {:?}",
+                        "no answer from the console: is it at the monitor? If a load was cut \
+                         short, type Control-C there and try again. Got {:?}",
                         self.got
                     )))
                 }
@@ -253,7 +276,29 @@ mod tests {
 
         let changes = Program::new(&image, BASE).unwrap().changes(Some(&sent));
 
-        assert_eq!(changes, [0x0480..0x0488, 0x0600..0x0602]);
+        // The unchanged words between 0x0482 and 0x0485 are left alone
+        assert_eq!(changes, [0x0480..0x0482, 0x0486..0x0488, 0x0600..0x0602]);
+    }
+
+    #[test]
+    fn no_record_crosses_a_segment() {
+        let mut image = image();
+        let base = 0x50_FFFE;
+        image[0x0408..0x040C].copy_from_slice(&(base + HEADER_END).to_be_bytes());
+
+        let changes = Program::new(&image, base).unwrap().changes(None);
+
+        assert_eq!(changes[..2], [0..4, 4..68]);
+    }
+
+    #[test]
+    fn a_program_must_fit_in_the_development_cartridge() {
+        let mut image = image();
+        image.resize(0x8_0000 * WORD_BYTES + WORD_BYTES, 0);
+
+        let message = Program::new(&image, BASE).unwrap_err().to_string();
+
+        assert!(message.contains("more than"), "{message}");
     }
 
     #[test]

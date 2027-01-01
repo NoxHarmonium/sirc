@@ -849,11 +849,11 @@ fn sirclet_sends_a_program_and_then_only_what_changed() {
     image[0x0400..0x0404].copy_from_slice(b"SIRC");
     image[0x0408..0x040C].copy_from_slice(&0x0050_0240u32.to_be_bytes());
 
-    let send = |image: &[u8]| {
+    let listen = || TcpListener::bind("127.0.0.1:0").unwrap();
+    let send_to = |image: &[u8], listener: &TcpListener| {
         fs::write(&program, image).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = format!("tcp:{}", listener.local_addr().unwrap().port());
-        let monitor = fake_monitor(listener);
+        let monitor = fake_monitor(listener.try_clone().unwrap());
         let output = Command::new(env!("CARGO_BIN_EXE_sirclet"))
             .arg(&program)
             .args(["--port", &port])
@@ -862,6 +862,8 @@ fn sirclet_sends_a_program_and_then_only_what_changed() {
         assert_success(&output);
         monitor.join().unwrap()
     };
+    let console = listen();
+    let send = |image: &[u8]| send_to(image, &console);
     let records = |lines: &[String]| lines.iter().filter(|l| l.starts_with("S3")).count();
 
     assert_eq!(records(&send(&image)), 24 + 2);
@@ -871,4 +873,7 @@ fn sirclet_sends_a_program_and_then_only_what_changed() {
     // The magic words cleared, the one changed word, and the magic words again
     assert_eq!(records(&lines), 3);
     assert!(lines[3].starts_with("S307005002800100"), "{lines:?}");
+
+    // Another console has none of it, whatever the copy says
+    assert_eq!(records(&send_to(&image, &listen())), 24 + 2);
 }

@@ -16,8 +16,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The SIRC Load and Edit Tool: loads a program into a console through the system ROM's monitor.
 ///
-/// A copy of what was sent is kept beside the program, with `.sent` added, and the next load sends
-/// only the words that differ from it.
+/// A copy of what was sent is kept beside the program, with `.sent` added, and the next load over
+/// the same line to the same address sends only the words that differ from it.
 #[derive(Parser, Debug)]
 #[clap(author, version)]
 struct Args {
@@ -66,8 +66,13 @@ fn load(args: &Args) -> io::Result<()> {
     let mut copy = args.program.clone().into_os_string();
     copy.push(".sent");
     let copy = PathBuf::from(copy);
+    // The copy begins with where it went: sent anywhere else, it says nothing
+    let destination = format!("{} {}\n", args.port, args.segment_offset).into_bytes();
     let sent = if args.all { None } else { read(&copy).ok() };
-    let changes = program.changes(sent.as_deref());
+    let sent = sent
+        .as_deref()
+        .and_then(|sent| sent.strip_prefix(destination.as_slice()));
+    let changes = program.changes(sent);
     let total: usize = changes.iter().map(std::ops::Range::len).sum();
 
     let mut monitor = connect(&args.port)
@@ -82,7 +87,7 @@ fn load(args: &Args) -> io::Result<()> {
         // Only the count is lost if this fails
         let _ = io::stdout().flush();
     })?;
-    write(&copy, &image)?;
+    write(&copy, [destination, image.clone()].concat())?;
 
     if total == 0 {
         println!("nothing has changed since the last load");

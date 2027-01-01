@@ -1,7 +1,7 @@
 //! Fixed places for the objects of a link. Each object is given a slot with room to grow, and keeps
 //! it from one link to the next, so that a change to one module does not move the others.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::types::object::ObjectDefinition;
@@ -55,6 +55,10 @@ pub fn parse_layout(text: &str) -> Result<Vec<Slot>, String> {
         }
     }
     slots.sort_by_key(|slot| slot.offset);
+    let mut names = HashSet::new();
+    if let Some(slot) = slots.iter().find(|slot| !names.insert(&slot.name)) {
+        return Err(format!("{} has two slots", slot.name));
+    }
     if let Some(pair) = slots.windows(2).find(|pair| pair[0].end() > pair[1].offset) {
         return Err(format!("{} and {} overlap", pair[0].name, pair[1].name));
     }
@@ -75,6 +79,7 @@ pub fn write_layout(slots: &[Slot]) -> String {
 pub struct Arrangement {
     /// The objects in address order, each padded with zeros up to the next one
     pub objects: Vec<ObjectDefinition>,
+    /// Every slot, including those of objects left out of this link
     pub slots: Vec<Slot>,
     /// The objects that outgrew their slot and were moved to the end
     pub moved: Vec<String>,
@@ -110,6 +115,18 @@ pub fn arrange(
     let mut end = previous.iter().map(Slot::end).max().unwrap_or(0);
     let mut moved = Vec::new();
     let mut placed = Vec::new();
+    let mut names = HashSet::new();
+    if let Some((name, _)) = objects.iter().find(|(name, _)| !names.insert(name)) {
+        return Err(format!(
+            "{name} is linked twice, which a layout cannot hold"
+        ));
+    }
+    // The slot of an object that is not linked this time is kept for when it is
+    let mut unused: Vec<Slot> = previous
+        .iter()
+        .filter(|slot| !names.contains(&slot.name))
+        .cloned()
+        .collect();
 
     for (index, (name, object)) in objects.into_iter().enumerate() {
         let old = before.get(name.as_str());
@@ -139,7 +156,7 @@ pub fn arrange(
     }
 
     placed.sort_by_key(|(slot, _)| slot.offset);
-    let (slots, mut objects): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
+    let (mut slots, mut objects): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
     for (index, object) in objects.iter_mut().enumerate() {
         let next = slots
             .get(index + 1)
@@ -147,6 +164,8 @@ pub fn arrange(
         let gap = (next - slots[index].offset) as usize;
         object.program.resize(gap * WORD_BYTES, 0);
     }
+    slots.append(&mut unused);
+    slots.sort_by_key(|slot| slot.offset);
 
     Ok(Arrangement {
         objects,
@@ -209,7 +228,22 @@ mod tests {
 
         let second = link(&[("a", 2), ("new", 2)], &first.slots);
 
-        assert_eq!(offsets(&second), [("a", 0), ("new", 12)]);
+        assert_eq!(offsets(&second), [("a", 0), ("b", 6), ("new", 12)]);
+
+        let third = link(&[("a", 2), ("b", 2), ("new", 2)], &second.slots);
+
+        assert_eq!(third.slots, second.slots);
+        assert_eq!(third.moved, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_name_may_have_only_one_slot() {
+        let objects = vec![("a".to_owned(), object(2)), ("a".to_owned(), object(2))];
+
+        let message = arrange(objects, &[], 4).unwrap_err();
+
+        assert!(message.contains("linked twice"), "{message}");
+        assert!(parse_layout("0x000000 0x000002 a\n0x000002 0x000002 a").is_err());
     }
 
     #[test]
