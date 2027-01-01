@@ -1,8 +1,11 @@
 use super::assembler::support::assemble_object;
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread::{spawn, JoinHandle},
 };
 use tempfile::tempdir;
 use toolchain::parsers::opcodes::ldel::ldel;
@@ -817,4 +820,55 @@ fn a_layout_keeps_modules_in_place_between_links() {
     assert_success(&output);
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(message.contains("outgrew its place"), "{message}");
+}
+
+/// Answers as the monitor does, and returns the lines it was sent.
+fn fake_monitor(listener: TcpListener) -> JoinHandle<Vec<String>> {
+    spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut output = stream.try_clone().unwrap();
+        let mut lines = Vec::new();
+        for line in BufReader::new(stream).split(b'\r') {
+            let line = String::from_utf8(line.unwrap()).unwrap();
+            let reply = match line.get(..2) {
+                Some("S3") => ".".to_owned(),
+                _ => format!("{line}\r\n ok\r\n"),
+            };
+            output.write_all(reply.as_bytes()).unwrap();
+            lines.push(line);
+        }
+        lines
+    })
+}
+
+#[test]
+fn sirclet_sends_a_program_and_then_only_what_changed() {
+    let directory = tempdir().unwrap();
+    let program = directory.path().join("prog.bin");
+    let mut image = vec![0u8; 0x0300 * 2];
+    image[0x0400..0x0404].copy_from_slice(b"SIRC");
+    image[0x0408..0x040C].copy_from_slice(&0x0050_0240u32.to_be_bytes());
+
+    let send = |image: &[u8]| {
+        fs::write(&program, image).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = format!("tcp:{}", listener.local_addr().unwrap().port());
+        let monitor = fake_monitor(listener);
+        let output = Command::new(env!("CARGO_BIN_EXE_sirclet"))
+            .arg(&program)
+            .args(["--port", &port])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        monitor.join().unwrap()
+    };
+    let records = |lines: &[String]| lines.iter().filter(|l| l.starts_with("S3")).count();
+
+    assert_eq!(records(&send(&image)), 24 + 2);
+
+    image[0x0500] = 1;
+    let lines = send(&image);
+    // The magic words cleared, the one changed word, and the magic words again
+    assert_eq!(records(&lines), 3);
+    assert!(lines[3].starts_with("S307005002800100"), "{lines:?}");
 }
