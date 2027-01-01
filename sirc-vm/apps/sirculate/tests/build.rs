@@ -128,3 +128,33 @@ fn the_output_assembles() {
         .map_err(|e| e.message)
         .unwrap();
 }
+
+#[test]
+fn the_command_line_writes_both_files_and_reports_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    save(&dir.path().join("sky.png"), 8, 8, |_, _| RED);
+    let manifest = dir.path().join("game.toml");
+    std::fs::write(
+        &manifest,
+        "[[tileset]]\nname = \"level\"\nimages = [\"sky.png\"]\n",
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let run = |manifest: &Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_sirculate"))
+            .arg("build")
+            .arg(manifest)
+            .arg("--out-dir")
+            .arg(out.path())
+            .output()
+            .unwrap()
+    };
+
+    assert!(run(&manifest).status.success());
+    assert!(out.path().join("game.sasm").is_file());
+    assert!(out.path().join("game.sinc").is_file());
+
+    let failed = run(&dir.path().join("missing.toml"));
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("missing.toml"));
+}
