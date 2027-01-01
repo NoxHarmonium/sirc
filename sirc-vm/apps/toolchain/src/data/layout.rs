@@ -44,7 +44,9 @@ pub fn parse_layout(text: &str) -> Result<Vec<Slot>, String> {
         };
         let (offset, size) = (number(), number());
         match (offset, size, fields.next()) {
-            (Some(offset), Some(size), Some(name)) if offset % SLOT_ALIGNMENT == 0 => {
+            (Some(offset), Some(size), Some(name))
+                if offset % SLOT_ALIGNMENT == 0 && size % SLOT_ALIGNMENT == 0 =>
+            {
                 slots.push(Slot {
                     offset,
                     size,
@@ -262,6 +264,7 @@ mod tests {
 
         assert_eq!(parse_layout(&write_layout(&slots)), Ok(slots));
         assert!(parse_layout("0x000001 0x000002 a").is_err());
+        assert!(parse_layout("0x000000 0x000003 a").is_err());
         assert!(parse_layout("0x000000 0x000004 a\n0x000002 0x000002 b").is_err());
         assert!(parse_layout("nonsense").is_err());
     }
