@@ -14,7 +14,7 @@ Crates are grouped by role. `devices/generic/` is not specific to the console an
 | --- | --- | --- | --- |
 | `apps/sirc-vm` | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
 | `apps/sircnet` | `sircnet` | lib + bin | The SIRCNET service emulator: a modem and the dial-in service, over TCP, for a console's `--serial-b` (`PROTOCOL.md` there) |
-| `apps/toolchain` | `toolchain` | lib + bins | `assembler` and `linker`. nom parsers, object files in postcard format |
+| `apps/toolchain` | `toolchain` | lib + bins | `assembler`, `linker` and `sirclet` (sends a program to the monitor). nom parsers, object files in postcard format |
 | `apps/erence` | `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
 | `frontends/frontend-desktop` | `frontend-desktop` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
 | `frontends/frontend-web` | `frontend-web` | cdylib | The console as a web page: a few exported functions, and the page that calls them |

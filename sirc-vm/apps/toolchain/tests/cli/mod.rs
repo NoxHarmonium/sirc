@@ -1,8 +1,11 @@
 use super::assembler::support::assemble_object;
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread::{spawn, JoinHandle},
 };
 use tempfile::tempdir;
 use toolchain::parsers::opcodes::ldel::ldel;
@@ -777,4 +780,100 @@ fn local_labels_in_an_included_file_belong_to_the_label_above_the_include() {
         };
         assert_eq!(link("included", main), link("written_out", written_out));
     }
+}
+
+#[test]
+fn a_layout_keeps_modules_in_place_between_links() {
+    let directory = tempdir().unwrap();
+    let path = directory.path();
+    let build = |name: &str, source: &str| {
+        let (output, object) = assemble(path, name, source);
+        assert_success(&output);
+        object
+    };
+    let link = |objects: &[&PathBuf]| {
+        Command::new(env!("CARGO_BIN_EXE_linker"))
+            .args(["-s", "0", "--spare", "4", "--layout-file"])
+            .arg(path.join("prog.lay"))
+            .arg("-o")
+            .arg(path.join("prog.bin"))
+            .args(objects)
+            .output()
+            .unwrap()
+    };
+    let main = build("main", ":start\nLDEA a, (@other, p)\n");
+    let other = build("other", ":other\nRETS\n");
+    assert_success(&link(&[&main, &other]));
+    let first = fs::read(path.join("prog.bin")).unwrap();
+
+    // One more instruction still fits, so nothing moves and the reference is unchanged
+    build("main", ":start\nLDEA a, (@other, p)\nNOOP\n");
+    let output = link(&[&main, &other]);
+    assert_success(&output);
+    let second = fs::read(path.join("prog.bin")).unwrap();
+    assert_eq!(second.len(), first.len());
+    assert_eq!(second[..4], first[..4]);
+    assert_eq!(second[8..], first[8..]);
+
+    build("other", ":other\nNOOP\nNOOP\nNOOP\nRETS\n");
+    let output = link(&[&main, &other]);
+    assert_success(&output);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("outgrew its place"), "{message}");
+}
+
+/// Answers as the monitor does, and returns the lines it was sent.
+fn fake_monitor(listener: TcpListener) -> JoinHandle<Vec<String>> {
+    spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut output = stream.try_clone().unwrap();
+        let mut lines = Vec::new();
+        for line in BufReader::new(stream).split(b'\r') {
+            let line = String::from_utf8(line.unwrap()).unwrap();
+            let reply = match line.get(..2) {
+                Some("S3") => ".".to_owned(),
+                _ => format!("{line}\r\n ok\r\n"),
+            };
+            output.write_all(reply.as_bytes()).unwrap();
+            lines.push(line);
+        }
+        lines
+    })
+}
+
+#[test]
+fn sirclet_sends_a_program_and_then_only_what_changed() {
+    let directory = tempdir().unwrap();
+    let program = directory.path().join("prog.bin");
+    let mut image = vec![0u8; 0x0300 * 2];
+    image[0x0400..0x0404].copy_from_slice(b"SIRC");
+    image[0x0408..0x040C].copy_from_slice(&0x0050_0240u32.to_be_bytes());
+
+    let listen = || TcpListener::bind("127.0.0.1:0").unwrap();
+    let send_to = |image: &[u8], listener: &TcpListener| {
+        fs::write(&program, image).unwrap();
+        let port = format!("tcp:{}", listener.local_addr().unwrap().port());
+        let monitor = fake_monitor(listener.try_clone().unwrap());
+        let output = Command::new(env!("CARGO_BIN_EXE_sirclet"))
+            .arg(&program)
+            .args(["--port", &port])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        monitor.join().unwrap()
+    };
+    let console = listen();
+    let send = |image: &[u8]| send_to(image, &console);
+    let records = |lines: &[String]| lines.iter().filter(|l| l.starts_with("S3")).count();
+
+    assert_eq!(records(&send(&image)), 24 + 2);
+
+    image[0x0500] = 1;
+    let lines = send(&image);
+    // The magic words cleared, the one changed word, and the magic words again
+    assert_eq!(records(&lines), 3);
+    assert!(lines[3].starts_with("S307005002800100"), "{lines:?}");
+
+    // Another console has none of it, whatever the copy says
+    assert_eq!(records(&send_to(&image, &listen())), 24 + 2);
 }
