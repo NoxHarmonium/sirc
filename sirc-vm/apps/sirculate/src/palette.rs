@@ -19,30 +19,37 @@ pub enum Unpacked {
     GaveUp,
 }
 
-/// Each set goes where it adds the fewest colours.
-fn greedy(sets: &[Set]) -> Vec<Set> {
+/// Each set goes where it adds the fewest colours. `None` if that needs more than 8 palettes.
+fn greedy(sets: &[Set]) -> Option<Vec<Set>> {
     let mut palettes: Vec<Set> = Vec::new();
     for set in sets {
+        let full = palettes.len() == MAX_PALETTES;
         let best = palettes
             .iter_mut()
             .filter(|p| p.union(set).count() <= MAX_COLOURS)
             .min_by_key(|p| set.difference(p).count());
         match best {
             Some(palette) => palette.extend(set),
+            None if full => return None,
             None => palettes.push(set.clone()),
         }
     }
-    palettes
+    Some(palettes)
 }
 
 /// Tries every placement of `sets`, most promising first.
-fn search(sets: &[Set], palettes: &mut Vec<Set>, left: &mut usize) -> Result<(), Unpacked> {
-    let Some((set, rest)) = sets.split_first() else {
-        return Ok(());
+fn search(mut sets: &[Set], palettes: &mut Vec<Set>, left: &mut usize) -> Result<(), Unpacked> {
+    // Sets a palette already holds are passed over here, not by recursing: each level of
+    // recursion then adds a colour, so it is at most 120 deep.
+    let (set, rest) = loop {
+        let Some((set, rest)) = sets.split_first() else {
+            return Ok(());
+        };
+        if !palettes.iter().any(|p| set.is_subset(p)) {
+            break (set, rest);
+        }
+        sets = rest;
     };
-    if palettes.iter().any(|p| set.is_subset(p)) {
-        return search(rest, palettes, left);
-    }
     let mut fits: Vec<(usize, usize)> = (0..palettes.len())
         .filter(|&i| palettes[i].union(set).count() <= MAX_COLOURS)
         .map(|i| (set.difference(&palettes[i]).count(), i))
@@ -75,8 +82,7 @@ fn search(sets: &[Set], palettes: &mut Vec<Set>, left: &mut usize) -> Result<(),
 /// bounded search.
 pub fn pack(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
     sets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    let quick = greedy(&sets);
-    if quick.len() <= MAX_PALETTES {
+    if let Some(quick) = greedy(&sets) {
         return Ok(quick);
     }
     let colours: Set = sets.iter().flatten().copied().collect();
@@ -86,4 +92,43 @@ pub fn pack(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
     let mut palettes = Vec::new();
     search(&sets, &mut palettes, &mut { SEARCH_LIMIT })?;
     Ok(palettes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eight full palettes that the greedy fit cannot find, and hundreds of sets inside them.
+    #[test]
+    fn covered_sets_do_not_deepen_the_search() {
+        let mut next = 0u16;
+        let mut sets: Vec<Set> = [15, 15, 15, 15, 15, 15, 9, 8, 4, 3, 3, 3]
+            .iter()
+            .map(|&count| {
+                (0..count)
+                    .map(|_| {
+                        next += 1;
+                        next
+                    })
+                    .collect()
+            })
+            .collect();
+        // Every three colours from each of the six full sets: 2,730 sets that add nothing.
+        let triples: Vec<Set> = sets[..6]
+            .iter()
+            .flat_map(|full| {
+                let colours: Vec<u16> = full.iter().copied().collect();
+                (0..1u16 << colours.len())
+                    .filter(|mask| mask.count_ones() == 3)
+                    .map(move |mask| {
+                        (0..colours.len())
+                            .filter(|i| mask & (1 << i) != 0)
+                            .map(|i| colours[i])
+                            .collect::<Set>()
+                    })
+            })
+            .collect();
+        sets.extend(triples);
+        assert_eq!(pack(sets).map(|p| p.len()), Ok(MAX_PALETTES));
+    }
 }
