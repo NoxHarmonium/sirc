@@ -14,7 +14,7 @@ use toolchain::data::loader::{Monitor, Program};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The SIRC load extended tool: loads a program into a console through the system ROM's monitor.
+/// The SIRC Load and Edit Tool: loads a program into a console through the system ROM's monitor.
 ///
 /// A copy of what was sent is kept beside the program, with `.sent` added, and the next load sends
 /// only the words that differ from it.
