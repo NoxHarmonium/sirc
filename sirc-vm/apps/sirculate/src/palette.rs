@@ -94,6 +94,19 @@ pub fn pack(mut sets: Vec<Set>) -> Result<Vec<Set>, Unpacked> {
     Ok(palettes)
 }
 
+/// Palette memory for some palettes: 16 words each, entry 0 (never shown) left as 0.
+#[must_use]
+pub(crate) fn words(palettes: &[Vec<u16>]) -> Vec<u16> {
+    palettes
+        .iter()
+        .flat_map(|p| {
+            let mut words = [0; MAX_COLOURS + 1];
+            words[1..=p.len()].copy_from_slice(p);
+            words
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

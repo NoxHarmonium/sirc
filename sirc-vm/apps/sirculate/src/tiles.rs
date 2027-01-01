@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::image::Picture;
-use crate::palette::{pack, Unpacked, MAX_COLOURS, MAX_PALETTES};
+use crate::palette::{pack, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
 use crate::Error;
 
 const TILE: usize = 8;
@@ -50,14 +50,11 @@ fn cut(picture: &Picture, column: usize, row: usize) -> [Option<u16>; TILE * TIL
 fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
     let mut message = format!("tileset {name:?} exceeds the palette budget\n\n");
     for picture in pictures {
-        let colours: BTreeSet<u16> = (0..picture.height())
-            .flat_map(|y| (0..picture.width()).filter_map(move |x| picture.pixel(x, y)))
-            .collect();
         let _ = writeln!(
             message,
             "  {}  {} colours",
             picture.path().display(),
-            colours.len()
+            picture.colours().len()
         );
     }
     let reason = match why {
@@ -190,14 +187,7 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Err
             .flat_map(|tile| tile.as_chunks::<4>().0)
             .map(|p| p.iter().fold(0, |word, v| (word << 4) | u16::from(*v)))
             .collect(),
-        palettes: palettes
-            .iter()
-            .flat_map(|p| {
-                let mut words = [0; MAX_COLOURS + 1];
-                words[1..=p.len()].copy_from_slice(p);
-                words
-            })
-            .collect(),
+        palettes: words(&palettes),
         maps,
     })
 }

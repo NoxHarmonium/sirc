@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use crate::palette::MAX_PALETTES;
+use crate::sprites::MAX_SPRITE_TILES;
 use crate::tiles::MAX_TILES;
 use crate::Assets;
 
@@ -38,8 +39,45 @@ pub fn report(assets: &Assets) -> String {
         let _ = writeln!(out, "  Tilemaps      {maps:>5} words");
         let _ = writeln!(out, "  Total         {words:>5} words\n");
     }
-    if assets.tilesets.len() > 1 {
-        let _ = writeln!(out, "All tilesets    {total:>5} words\n");
+    for sheet in &assets.sprites {
+        let _ = writeln!(
+            out,
+            "Sprites {} ({size}x{size})\n",
+            sheet.name,
+            size = sheet.size.pixels()
+        );
+        for strip in &sheet.strips {
+            let frames = if strip.frames == 1 {
+                "frame "
+            } else {
+                "frames"
+            };
+            let _ = write!(
+                out,
+                "  {:<16} {:>3} {frames}  tile {:>3}  palette {}",
+                strip.name, strip.frames, strip.first_tile, strip.palette
+            );
+            if strip.trimmed > 0 {
+                let _ = write!(out, "  ({} blank trimmed)", strip.trimmed);
+            }
+            out.push('\n');
+        }
+        let words = sheet.tiles.len() + sheet.palettes.len();
+        total += words;
+        let _ = writeln!(
+            out,
+            "\n  Tiles         {:>5} / {MAX_SPRITE_TILES}",
+            sheet.tile_count()
+        );
+        let _ = writeln!(
+            out,
+            "  Palettes      {:>5} / {MAX_PALETTES}",
+            sheet.palettes.len() / 16
+        );
+        let _ = writeln!(out, "  Total         {words:>5} words\n");
+    }
+    if assets.tilesets.len() + assets.sprites.len() > 1 {
+        let _ = writeln!(out, "Everything      {total:>5} words\n");
     }
     out
 }

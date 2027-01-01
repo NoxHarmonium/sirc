@@ -38,6 +38,32 @@ pub fn emit(assets: &Assets) -> Output {
             constant(&mut constants, &map.name, "MAP_HEIGHT", map.height);
         }
     }
+    for sheet in &assets.sprites {
+        let name = &sheet.name;
+        words(&mut assembly, &format!("{name}_sprite_tiles"), &sheet.tiles);
+        words(
+            &mut assembly,
+            &format!("{name}_sprite_palettes"),
+            &sheet.palettes,
+        );
+        constant(
+            &mut constants,
+            name,
+            "SPRITE_TILES_WORDS",
+            sheet.tiles.len(),
+        );
+        constant(
+            &mut constants,
+            name,
+            "SPRITE_PALETTES_WORDS",
+            sheet.palettes.len(),
+        );
+        for strip in &sheet.strips {
+            constant(&mut constants, &strip.name, "TILE", strip.first_tile);
+            constant(&mut constants, &strip.name, "FRAMES", strip.frames);
+            constant(&mut constants, &strip.name, "PALETTE", strip.palette);
+        }
+    }
     Output {
         assembly,
         constants,
