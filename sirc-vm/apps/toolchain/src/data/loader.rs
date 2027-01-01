@@ -136,6 +136,8 @@ pub struct Monitor {
     output: Box<dyn Write>,
     input: Receiver<Vec<u8>>,
     got: String,
+    /// Whether `verify` found the monitor in `DECIMAL`
+    decimal: bool,
 }
 
 impl Monitor {
@@ -154,6 +156,7 @@ impl Monitor {
             output: Box::new(output),
             input: receiver,
             got: String::new(),
+            decimal: false,
         }
     }
 
@@ -253,9 +256,13 @@ impl Monitor {
     }
 
     /// Asks the console for the CRC of each block of the program, and returns the word addresses
-    /// of the blocks that do not hold what the image does. Leaves the monitor in `HEX`.
+    /// of the blocks that do not hold what the image does. The monitor's number base is put back.
     pub fn verify(&mut self, program: &Program) -> io::Result<Vec<Range<u32>>> {
-        self.send("HEX", &[" ok\r\n"])?;
+        // The same digits print as `10` if the monitor was in `HEX`, and as `A` if in `DECIMAL`
+        let reply = self.send("10 HEX U.", &[" ok\r\n", "?"])?;
+        self.decimal = reply
+            .split_once('\n')
+            .is_some_and(|(_, printed)| printed.split_whitespace().next() == Some("A"));
         let mut differing = Vec::new();
         let mut start = program.base;
         let mut data = program.image;
@@ -277,13 +284,18 @@ impl Monitor {
             start += words;
             data = rest;
         }
+        if self.decimal {
+            self.send("DECIMAL", &[" ok\r\n"])?;
+        }
         Ok(differing)
     }
 
-    /// Starts the program at `entry`, with the monitor in `HEX`.
+    /// Starts the program at `entry`, once `verify` has passed.
     pub fn run(&mut self, entry: u32) -> io::Result<()> {
         // Wait for the echo: closing sooner can lose the line
-        self.send(&format!("{entry:06X}. JUMP"), &["JUMP\r\n"])?;
+        // The address is read in `HEX`, before the base goes back
+        let base = if self.decimal { " DECIMAL" } else { "" };
+        self.send(&format!("HEX {entry:06X}.{base} JUMP"), &["JUMP\r\n"])?;
         Ok(())
     }
 }

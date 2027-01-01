@@ -95,7 +95,7 @@ fn load(args: &Args) -> io::Result<()> {
     write(&copy, [destination, image.clone()].concat())?;
 
     if total == 0 {
-        println!("nothing has changed since the last load");
+        println!("no changes to send");
     } else {
         println!("\nloaded; the program starts at 0x{:06X}", program.entry());
     }
