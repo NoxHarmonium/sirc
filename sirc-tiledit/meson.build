@@ -111,7 +111,7 @@ executable(
     cpp_args : cpp_args
 )
 
-executable(
+tiledit_cli = executable(
     meson.project_name(),
     'libs/cli/src/main.cpp',
     dependencies : dependency('CLI11', include_type : 'system',
@@ -122,4 +122,5 @@ executable(
 )
 
 subdir('libs/shared/tests')
+subdir('libs/cli/tests')
 subdir('libs/shared/benchmarks')
