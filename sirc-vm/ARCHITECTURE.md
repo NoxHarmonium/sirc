@@ -16,6 +16,7 @@ Crates are grouped by role. `devices/generic/` is not specific to the console an
 | `apps/sircnet` | `sircnet` | lib + bin | The SIRCNET service emulator: a modem and the dial-in service, over TCP, for a console's `--serial-b` (`PROTOCOL.md` there) |
 | `apps/toolchain` | `toolchain` | lib + bins | `assembler`, `linker` and `sirclet` (sends a program to the monitor). nom parsers, object files in postcard format |
 | `apps/erence` | `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
+| `apps/sirculate` | `sirculate` | lib + bin | SIRCULATE, the asset converter: PNG pictures to SIRCADA tiles, palettes and tilemaps as assembly |
 | `frontends/frontend-desktop` | `frontend-desktop` | lib | `WindowFrontend`: a desktop window (winit) that scales the picture (pixels), paces frames and reads the keyboard and gamepads (gilrs) as the controllers. Used by `sirc_vm` with the `video` feature |
 | `frontends/frontend-web` | `frontend-web` | cdylib | The console as a web page: a few exported functions, and the page that calls them |
 | `devices/bus` | `peripheral-bus` | lib | The bus: `Device` and `MemoryMappedDevice` traits, `BusAssertions`, the segment list, the reset unit |
