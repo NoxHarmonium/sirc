@@ -15,12 +15,13 @@
 )]
 #![deny(warnings)]
 
+use toolchain::data::layout::{arrange, parse_layout, write_layout, Slot};
 use toolchain::data::linker::{link_object, map_listing, object_listing};
 
 use clap::Parser;
 use sirc_debug_info::write_debug_map;
 
-use std::fs::{canonicalize, read, write};
+use std::fs::{canonicalize, read, read_to_string, write};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -42,6 +43,20 @@ struct Args {
     /// Write the address of each object and label to this file
     #[clap(short, long, value_parser, value_name = "FILE")]
     map_file: Option<PathBuf>,
+
+    /// Keep each object where this file says it was, and record where new ones go
+    #[clap(short, long, value_parser, value_name = "FILE")]
+    layout_file: Option<PathBuf>,
+
+    /// Words of room to leave after an object that is given a new place in the layout
+    #[clap(
+        long,
+        value_parser,
+        value_name = "WORDS",
+        default_value_t = 128,
+        requires = "layout_file"
+    )]
+    spare: u32,
 
     /// Print where each object was placed
     #[clap(short, long)]
@@ -92,6 +107,7 @@ fn check_output_paths(args: &Args) -> io::Result<()> {
         Some(&args.output_file),
         Some(&debug_map),
         args.map_file.as_ref(),
+        args.layout_file.as_ref(),
     ];
     for output in outputs.into_iter().flatten() {
         let target = resolved(output);
@@ -109,14 +125,52 @@ fn check_output_paths(args: &Args) -> io::Result<()> {
     Ok(())
 }
 
+/// The slots of the last link, or none if this is the first.
+fn read_layout(path: &Path) -> io::Result<Vec<Slot>> {
+    let at_path =
+        |kind, message: String| io::Error::new(kind, format!("{}: {message}", path.display()));
+    match read_to_string(path) {
+        Ok(text) => {
+            parse_layout(&text).map_err(|message| at_path(io::ErrorKind::InvalidData, message))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(at_path(error.kind(), error.to_string())),
+    }
+}
+
+/// Puts the objects in the places the layout file has for them, and returns the new layout.
+fn lay_out(
+    args: &Args,
+    layout_file: &Path,
+    objects: &mut Vec<ObjectDefinition>,
+) -> io::Result<Vec<Slot>> {
+    let names = args
+        .input_files
+        .iter()
+        .map(|path| path.display().to_string());
+    let inputs = names.zip(objects.drain(..)).collect();
+    let arrangement = arrange(inputs, &read_layout(layout_file)?, args.spare)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+    for name in &arrangement.moved {
+        eprintln!("warning: {name} outgrew its place and has moved; restart the program");
+    }
+    *objects = arrangement.objects;
+    Ok(arrangement.slots)
+}
+
 fn link(args: &Args) -> io::Result<()> {
     check_output_paths(args)?;
 
-    let object_files = args
+    let mut object_files = args
         .input_files
         .iter()
         .map(|path| read_object(path))
         .collect::<io::Result<Vec<_>>>()?;
+
+    let slots = match &args.layout_file {
+        Some(layout_file) => Some(lay_out(args, layout_file, &mut object_files)?),
+        None => None,
+    };
 
     if args.verbose {
         // Not print!, which panics if stdout is closed early, for example by `head`.
@@ -139,6 +193,11 @@ fn link(args: &Args) -> io::Result<()> {
 
     if let Some(map_file) = &args.map_file {
         write(map_file, map_listing(&object_files, args.segment_offset))?;
+    }
+
+    // Last, so that a link that fails leaves the layout as it was
+    if let (Some(layout_file), Some(slots)) = (&args.layout_file, slots) {
+        write(layout_file, write_layout(&slots))?;
     }
 
     Ok(())

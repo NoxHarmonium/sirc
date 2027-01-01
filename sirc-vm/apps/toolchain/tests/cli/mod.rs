@@ -778,3 +778,43 @@ fn local_labels_in_an_included_file_belong_to_the_label_above_the_include() {
         assert_eq!(link("included", main), link("written_out", written_out));
     }
 }
+
+#[test]
+fn a_layout_keeps_modules_in_place_between_links() {
+    let directory = tempdir().unwrap();
+    let path = directory.path();
+    let build = |name: &str, source: &str| {
+        let (output, object) = assemble(path, name, source);
+        assert_success(&output);
+        object
+    };
+    let link = |objects: &[&PathBuf]| {
+        Command::new(env!("CARGO_BIN_EXE_linker"))
+            .args(["-s", "0", "--spare", "4", "--layout-file"])
+            .arg(path.join("prog.lay"))
+            .arg("-o")
+            .arg(path.join("prog.bin"))
+            .args(objects)
+            .output()
+            .unwrap()
+    };
+    let main = build("main", ":start\nLDEA a, (@other, p)\n");
+    let other = build("other", ":other\nRETS\n");
+    assert_success(&link(&[&main, &other]));
+    let first = fs::read(path.join("prog.bin")).unwrap();
+
+    // One more instruction still fits, so nothing moves and the reference is unchanged
+    build("main", ":start\nLDEA a, (@other, p)\nNOOP\n");
+    let output = link(&[&main, &other]);
+    assert_success(&output);
+    let second = fs::read(path.join("prog.bin")).unwrap();
+    assert_eq!(second.len(), first.len());
+    assert_eq!(second[..4], first[..4]);
+    assert_eq!(second[8..], first[8..]);
+
+    build("other", ":other\nNOOP\nNOOP\nNOOP\nRETS\n");
+    let output = link(&[&main, &other]);
+    assert_success(&output);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("outgrew its place"), "{message}");
+}
