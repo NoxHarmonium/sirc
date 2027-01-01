@@ -37,6 +37,10 @@ struct Args {
     #[clap(short, long)]
     all: bool,
 
+    /// Check that the console holds the whole program, including the words that were not sent
+    #[clap(short, long)]
+    verify: bool,
+
     /// Run the program once it is loaded
     #[clap(short, long)]
     run: bool,
@@ -82,7 +86,8 @@ fn load(args: &Args) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    monitor.load(&program, &changes, args.run, |done| {
+    // A program that is to be checked is not started until it has been
+    monitor.load(&program, &changes, args.run && !args.verify, |done| {
         print!("\r{done} of {total} bytes");
         // Only the count is lost if this fails
         let _ = io::stdout().flush();
@@ -90,9 +95,27 @@ fn load(args: &Args) -> io::Result<()> {
     write(&copy, [destination, image.clone()].concat())?;
 
     if total == 0 {
-        println!("nothing has changed since the last load");
+        println!("no changes to send");
     } else {
         println!("\nloaded; the program starts at 0x{:06X}", program.entry());
+    }
+    if args.verify {
+        let differing = monitor.verify(&program)?;
+        if !differing.is_empty() {
+            let blocks: Vec<String> = differing
+                .iter()
+                .map(|block| format!("0x{:06X} to 0x{:06X}", block.start, block.end - 1))
+                .collect();
+            return Err(io::Error::other(format!(
+                "the console differs from the program in {}: patched at the monitor, or written \
+                 by the program. Use --all to send it again",
+                blocks.join(", ")
+            )));
+        }
+        println!("verified");
+        if args.run {
+            monitor.run(program.entry())?;
+        }
     }
     Ok(())
 }

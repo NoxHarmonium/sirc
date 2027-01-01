@@ -200,6 +200,15 @@ fn operand_hint(statement: &str) -> Option<String> {
                 return Some(format!("there is no register `{word}`, use `r1` to `r7`"));
             }
         }
+        // A named constant is written bare, unlike a number
+        if operand.contains("#$") {
+            let fixed = operand.replacen("#$", "$", 1);
+            if is_fixed_by(index, &fixed) {
+                return Some(format!(
+                    "named constants are written without `#`: `{fixed}`"
+                ));
+            }
+        }
         // Corrections keep the whole operand, so that nothing is dropped to make them parse
         if operand.starts_with(|c: char| c.is_ascii_digit())
             && is_fixed_by(index, &format!("#{operand}"))

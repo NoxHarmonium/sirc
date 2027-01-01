@@ -877,3 +877,69 @@ fn sirclet_sends_a_program_and_then_only_what_changed() {
     // Another console has none of it, whatever the copy says
     assert_eq!(records(&send_to(&image, &listen())), 24 + 2);
 }
+
+/// The CRC-32 of the image in the test below, worked out apart from the loader's code.
+const IMAGE_CRC: u32 = 0xE5F7_D051;
+
+/// A console whose CRC of every block is `crc`, printed high half first.
+fn crc_monitor(listener: TcpListener, crc: u32, ten: &'static str) -> JoinHandle<Vec<String>> {
+    spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut output = stream.try_clone().unwrap();
+        let mut lines = Vec::new();
+        for line in BufReader::new(stream).split(b'\r') {
+            let line = String::from_utf8(line.unwrap()).unwrap();
+            let reply = match line.get(..2) {
+                Some("S3") => ".".to_owned(),
+                _ if line == "10 HEX U." => format!("{line}\r\n{ten}  ok\r\n"),
+                _ if line.contains("CRC") => {
+                    format!("{line}\r\n{:X} {:X}  ok\r\n", crc >> 16, crc & 0xFFFF)
+                }
+                _ => format!("{line}\r\n ok\r\n"),
+            };
+            output.write_all(reply.as_bytes()).unwrap();
+            lines.push(line);
+        }
+        lines
+    })
+}
+
+#[test]
+fn sirclet_verifies_before_it_runs_a_program() {
+    let directory = tempdir().unwrap();
+    let program = directory.path().join("prog.bin");
+    let mut image = vec![0u8; 0x0300 * 2];
+    image[0x0400..0x0404].copy_from_slice(b"SIRC");
+    image[0x0408..0x040C].copy_from_slice(&0x0050_0240u32.to_be_bytes());
+    fs::write(&program, &image).unwrap();
+
+    // `ten` is how the console prints the probe of its number base
+    let send = |crc: u32, ten: &'static str| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = format!("tcp:{}", listener.local_addr().unwrap().port());
+        let monitor = crc_monitor(listener, crc, ten);
+        let output = Command::new(env!("CARGO_BIN_EXE_sirclet"))
+            .arg(&program)
+            .args(["--port", &port, "--verify", "--run"])
+            .output()
+            .unwrap();
+        (output, monitor.join().unwrap())
+    };
+
+    let (output, lines) = send(IMAGE_CRC, "10");
+    assert_success(&output);
+    assert_eq!(lines[lines.len() - 2], "500000. 300 CRC U. U.");
+    assert_eq!(lines[lines.len() - 1], "HEX 500240. JUMP");
+
+    // A console that was in DECIMAL is left in it
+    let (output, lines) = send(IMAGE_CRC, "A");
+    assert_success(&output);
+    assert_eq!(lines[lines.len() - 2], "DECIMAL");
+    assert_eq!(lines[lines.len() - 1], "HEX 500240. DECIMAL JUMP");
+
+    let (output, lines) = send(IMAGE_CRC ^ 1, "10");
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("0x500000 to 0x5002FF"), "{message}");
+    assert!(!lines.iter().any(|line| line.contains("JUMP")), "{lines:?}");
+}
