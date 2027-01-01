@@ -1,5 +1,6 @@
 //! Reading PNG files into SIRCADA colours.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use png::{BitDepth, ColorType, Transformations};
@@ -76,6 +77,12 @@ impl Picture {
     #[must_use]
     pub fn height(&self) -> usize {
         self.height
+    }
+
+    /// Every colour the picture uses.
+    #[must_use]
+    pub fn colours(&self) -> BTreeSet<u16> {
+        self.pixels.iter().flatten().copied().collect()
     }
 
     /// The pixel at (x, y). Outside the picture is transparent.

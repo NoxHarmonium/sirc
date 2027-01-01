@@ -44,14 +44,23 @@ pub fn report(assets: &Assets) -> String {
             out,
             "Sprites {} ({size}x{size})\n",
             sheet.name,
-            size = sheet.size
+            size = sheet.size.pixels()
         );
         for strip in &sheet.strips {
-            let _ = writeln!(
+            let frames = if strip.frames == 1 {
+                "frame "
+            } else {
+                "frames"
+            };
+            let _ = write!(
                 out,
-                "  {:<16} {:>3} frames  tile {:>3}  palette {}",
+                "  {:<16} {:>3} {frames}  tile {:>3}  palette {}",
                 strip.name, strip.frames, strip.first_tile, strip.palette
             );
+            if strip.trimmed > 0 {
+                let _ = write!(out, "  ({} blank trimmed)", strip.trimmed);
+            }
+            out.push('\n');
         }
         let words = sheet.tiles.len() + sheet.palettes.len();
         total += words;

@@ -1,14 +1,52 @@
 //! Cutting sheets of frames into sprite tiles and palettes. Spec: SIRCADA chapter Sprites.
 
-use std::collections::BTreeSet;
+use std::fmt::Write;
+
+use serde::Deserialize;
 
 use crate::image::Picture;
-use crate::palette::{pack, MAX_COLOURS};
-use crate::tiles::over_budget;
+use crate::palette::{pack, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
 use crate::Error;
 
 /// A sprite table entry's tile number is 8 bits.
 pub const MAX_SPRITE_TILES: usize = 256;
+
+/// The sizes a sprite layer's tiles can be: the `S1S` to `S3S` bits of `TILESIZE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "usize")]
+pub enum SpriteSize {
+    Eight,
+    Sixteen,
+}
+
+impl SpriteSize {
+    /// The width and height of a sprite.
+    #[must_use]
+    pub fn pixels(self) -> usize {
+        match self {
+            Self::Eight => 8,
+            Self::Sixteen => 16,
+        }
+    }
+
+    /// Words of tile data for one tile number.
+    #[must_use]
+    pub fn words_per_tile(self) -> usize {
+        self.pixels() * self.pixels() / 4
+    }
+}
+
+impl TryFrom<usize> for SpriteSize {
+    type Error = String;
+
+    fn try_from(pixels: usize) -> Result<Self, String> {
+        match pixels {
+            8 => Ok(Self::Eight),
+            16 => Ok(Self::Sixteen),
+            _ => Err(format!("sprites are 8 or 16 pixels, not {pixels}")),
+        }
+    }
+}
 
 /// One picture of a sheet: an animation, or a set of poses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +55,8 @@ pub struct Strip {
     /// The tile number of the first frame. Frame `n` is `first_tile + n`.
     pub first_tile: usize,
     pub frames: usize,
+    /// Blank cells dropped from the end of the picture.
+    pub trimmed: usize,
     /// The sprite palette every frame uses, 0 to 7.
     pub palette: usize,
 }
@@ -24,8 +64,7 @@ pub struct Strip {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpriteSheet {
     pub name: String,
-    /// The width and height of a sprite: 8 or 16.
-    pub size: usize,
+    pub size: SpriteSize,
     /// Tile data: 16 words a tile of 8 by 8, 64 of 16 by 16 (four quadrants).
     pub tiles: Vec<u16>,
     /// 16 words a palette. Entry 0 of each is never shown and is 0.
@@ -36,12 +75,13 @@ pub struct SpriteSheet {
 impl SpriteSheet {
     #[must_use]
     pub fn tile_count(&self) -> usize {
-        self.tiles.len() / (self.size * self.size / 4)
+        self.tiles.len() / self.size.words_per_tile()
     }
 }
 
-/// The (x, y) of each frame, left to right then top to bottom, without the blank ones at the end.
-fn frames(picture: &Picture, size: usize) -> Result<Vec<(usize, usize)>, Error> {
+/// The (x, y) of each frame, left to right then top to bottom, without the blank ones at the end,
+/// and how many of those there were.
+fn frames(picture: &Picture, size: usize) -> Result<(Vec<(usize, usize)>, usize), Error> {
     let (width, height) = (picture.width(), picture.height());
     if width % size != 0 || height % size != 0 {
         return Err(Error::input(
@@ -55,17 +95,24 @@ fn frames(picture: &Picture, size: usize) -> Result<Vec<(usize, usize)>, Error> 
     let blank = |&(left, top): &(usize, usize)| {
         (0..size * size).all(|i| picture.pixel(left + i % size, top + i / size).is_none())
     };
+    let cells = frames.len();
     while frames.last().is_some_and(blank) {
         frames.pop();
     }
     if frames.is_empty() {
         return Err(Error::input(picture.path(), "there is nothing in it"));
     }
-    Ok(frames)
+    let trimmed = cells - frames.len();
+    Ok((frames, trimmed))
 }
 
 /// The four-pixel words of one frame, quadrant by quadrant.
-fn words(picture: &Picture, (left, top): (usize, usize), size: usize, palette: &[u16]) -> Vec<u16> {
+fn frame_words(
+    picture: &Picture,
+    (left, top): (usize, usize),
+    size: usize,
+    palette: &[u16],
+) -> Vec<u16> {
     let value = |x, y| {
         picture.pixel(x, y).map_or(0, |c| {
             (1u16..)
@@ -91,15 +138,39 @@ fn words(picture: &Picture, (left, top): (usize, usize), size: usize, palette: &
     out
 }
 
-/// Converts the pictures of one sheet. `size` is 8 or 16. Each picture gets one palette, so that
-/// every frame of an animation is drawn with the same sprite palette number.
-pub fn convert(name: &str, size: usize, pictures: &[Picture]) -> Result<SpriteSheet, Error> {
-    assert!(size == 8 || size == 16, "sprites are 8 or 16 pixels");
+/// Says what each picture needs, as every one has to fit one palette whole.
+fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
+    let mut message = format!("sprites {name:?}: these pictures cannot share sprite palettes\n\n");
+    for picture in pictures {
+        let _ = writeln!(
+            message,
+            "  {}  {} colours",
+            picture.path().display(),
+            picture.colours().len()
+        );
+    }
+    let reason = match why {
+        Unpacked::Impossible => "They cannot fit",
+        Unpacked::GaveUp => "No way was found to fit them (there may still be one)",
+    };
+    let _ = write!(
+        message,
+        "\n{reason} into {MAX_PALETTES} palettes.\n\
+         Each picture needs one palette of up to {MAX_COLOURS} colours. Share more colours between\n\
+         pictures, or split a picture into smaller strips."
+    );
+    Error::Budget(message)
+}
+
+/// Converts the pictures of one sheet. Each picture gets one palette, so that every frame of an
+/// animation is drawn with the same sprite palette number.
+pub fn convert(name: &str, size: SpriteSize, pictures: &[Picture]) -> Result<SpriteSheet, Error> {
+    if pictures.is_empty() {
+        return Err(Error::Budget(format!("sprites {name:?} has no pictures")));
+    }
     let mut sets = Vec::new();
     for picture in pictures {
-        let set: BTreeSet<u16> = (0..picture.height())
-            .flat_map(|y| (0..picture.width()).filter_map(move |x| picture.pixel(x, y)))
-            .collect();
+        let set = picture.colours();
         if set.len() > MAX_COLOURS {
             return Err(Error::input(
                 picture.path(),
@@ -125,7 +196,7 @@ pub fn convert(name: &str, size: usize, pictures: &[Picture]) -> Result<SpriteSh
             .iter()
             .position(|p| set.iter().all(|c| p.contains(c)))
             .expect("pack() placed every set");
-        let frames = frames(picture, size)?;
+        let (frames, trimmed) = frames(picture, size.pixels())?;
         if next + frames.len() > MAX_SPRITE_TILES {
             return Err(Error::input(
                 picture.path(),
@@ -133,13 +204,19 @@ pub fn convert(name: &str, size: usize, pictures: &[Picture]) -> Result<SpriteSh
             ));
         }
         for &frame in &frames {
-            tiles.extend(words(picture, frame, size, &palettes[palette]));
+            tiles.extend(frame_words(
+                picture,
+                frame,
+                size.pixels(),
+                &palettes[palette],
+            ));
         }
         let stem = picture.path().file_stem().unwrap_or_default();
         strips.push(Strip {
             name: stem.to_string_lossy().into_owned(),
             first_tile: next,
             frames: frames.len(),
+            trimmed,
             palette,
         });
         next += frames.len();
@@ -149,14 +226,7 @@ pub fn convert(name: &str, size: usize, pictures: &[Picture]) -> Result<SpriteSh
         name: name.to_owned(),
         size,
         tiles,
-        palettes: palettes
-            .iter()
-            .flat_map(|p| {
-                let mut words = [0; MAX_COLOURS + 1];
-                words[1..=p.len()].copy_from_slice(p);
-                words
-            })
-            .collect(),
+        palettes: words(&palettes),
         strips,
     })
 }

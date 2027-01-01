@@ -49,6 +49,32 @@ tiles and 8 palettes.
 The constants are `<NAME>_SPRITE_TILES_WORDS`, `<NAME>_SPRITE_PALETTES_WORDS`, and `<IMAGE>_TILE`, `_FRAMES` and
 `_PALETTE` for the sprite table entry. If the game sets `SHD`, colour 15 of palette 7 is a shadow.
 
+### Showing a sprite
+
+After copying the tiles and palettes, three more things are needed (SIRCADA manual, chapter Sprites):
+
+1. Put the address of the tiles in `STILES` (offset `0x0018`), and for 16 by 16 sprites set the layer's bit in
+   `TILESIZE` (offset `0x0001`: bit 11 for S1, 10 for S2, 9 for S3).
+2. Hide every entry of the sprite table that you do not use, by writing `0x0600` to its first word. The table is
+   undefined at reset, and a zeroed entry shows tile 0 in the top left corner.
+3. Write an entry for each sprite: entry `n` is the words at `0x7000 + 2n` and `0x7001 + 2n`. Enable the sprite
+   layer in `CONFIG`.
+
+```
+; With ah holding the video device's segment: frame 0 of "player" in entry 0, on layer S1.
+; Word 0 is V H PPP LL XXXXXXXXX, so the palette number goes in bits 13-11.
+MOVI    al, #0x7000
+MOVI    r1, #0x0064                 ; no flips, palette 0 (PLAYER_PALETTE), S1, X = 100
+STOR    (a), r1
+MOVI    al, #0x7001
+MOVI    r1, #0x5000                 ; Y = 80 in the top byte
+ORRI    r1, $PLAYER_TILE            ; frame n is $PLAYER_TILE + n
+STOR    (a), r1
+```
+
+Every block numbers its tiles and palettes from zero, and the hardware has one `STILES` register and one set of
+sprite palettes. Put everything that is on screen at the same time in one `[[sprites]]` block.
+
 ## Pictures
 
 - PNG, up to 512 by 512. The map is 32 or 64 entries each way, and what the picture does not cover is transparent.

@@ -1,7 +1,8 @@
 //! Sprite sheets, checked against the SIRCADA sprite formats.
 
 use sirculate::image::Picture;
-use sirculate::sprites::convert;
+use sirculate::sprites::{convert, SpriteSize};
+use SpriteSize::{Eight, Sixteen};
 
 /// A picture from a function of the position.
 fn picture(
@@ -21,7 +22,7 @@ fn a_large_frame_is_four_quadrants() {
     // One dot in the top left of each quadrant, each a different colour.
     let sheet = convert(
         "a",
-        16,
+        Sixteen,
         &[picture("p.png", 16, 16, |x, y| match (x, y) {
             (0, 0) => Some(1),
             (8, 0) => Some(2),
@@ -43,13 +44,21 @@ fn frames_keep_their_order_and_trailing_blanks_go() {
         (y < 8 && x < 8 || y >= 8 && x < 8).then_some(5)
     });
     let coin = picture("coin.png", 8, 8, |_, _| Some(6));
-    let sheet = convert("a", 8, &[walk, coin]).unwrap();
+    let sheet = convert("a", Eight, &[walk, coin]).unwrap();
     let strips: Vec<_> = sheet
         .strips
         .iter()
-        .map(|s| (s.name.as_str(), s.first_tile, s.frames, s.palette))
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.first_tile,
+                s.frames,
+                s.trimmed,
+                s.palette,
+            )
+        })
         .collect();
-    assert_eq!(strips, [("walk", 0, 3, 0), ("coin", 3, 1, 0)]);
+    assert_eq!(strips, [("walk", 0, 3, 1, 0), ("coin", 3, 1, 0, 0)]);
     assert_eq!(sheet.tile_count(), 4);
     assert_eq!(sheet.tiles[16], 0);
     assert_eq!(sheet.palettes[..3], [0, 5, 6]);
@@ -59,13 +68,13 @@ fn frames_keep_their_order_and_trailing_blanks_go() {
 fn sheets_that_cannot_be_sprites_are_refused() {
     let refuse = |size, pictures: &[Picture]| convert("a", size, pictures).unwrap_err().to_string();
     let odd = picture("p.png", 24, 16, |_, _| Some(1));
-    assert!(refuse(16, &[odd]).contains("does not divide"));
+    assert!(refuse(Sixteen, &[odd]).contains("does not divide"));
     let busy = picture("p.png", 16, 8, |x, _| Some(u16::try_from(x).unwrap()));
-    assert!(refuse(8, &[busy]).contains("16 colours"));
+    assert!(refuse(Eight, &[busy]).contains("16 colours"));
     let empty = picture("p.png", 8, 8, |_, _| None);
-    assert!(refuse(8, &[empty]).contains("nothing in it"));
+    assert!(refuse(Eight, &[empty]).contains("nothing in it"));
     let long = picture("p.png", 512, 40, |_, _| Some(1));
-    assert!(refuse(8, &[long]).contains("more than 256 tiles"));
+    assert!(refuse(Eight, &[long]).contains("more than 256 tiles"));
 }
 
 #[test]
@@ -101,4 +110,24 @@ fn a_manifest_of_sprites_builds_and_names_may_not_collide() {
         let message = sirculate::convert(&manifest).unwrap_err().to_string();
         assert!(message.contains(part), "{message}");
     }
+}
+
+#[test]
+fn the_palette_message_is_about_pictures_and_an_empty_sheet_is_refused() {
+    // Nine pictures of nine colours each, none shared.
+    let pictures: Vec<Picture> = (0..9u16)
+        .map(|n| {
+            picture("p.png", 16, 8, |x, y| {
+                Some(n * 9 + u16::try_from((x + y * 16) % 9).unwrap())
+            })
+        })
+        .collect();
+    let message = convert("a", Eight, &pictures).unwrap_err().to_string();
+    assert!(
+        message.contains("Each picture needs one palette"),
+        "{message}"
+    );
+    assert!(!message.contains("tileset"), "{message}");
+    assert!(convert("a", Eight, &[]).is_err());
+    assert!(SpriteSize::try_from(12).is_err());
 }

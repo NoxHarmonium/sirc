@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::sprites::SpriteSize;
 use crate::Error;
 
 #[derive(Debug, Deserialize)]
@@ -32,7 +33,7 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct Sprites {
     pub name: String,
-    pub size: usize,
+    pub size: SpriteSize,
     pub images: Vec<PathBuf>,
 }
 
@@ -104,12 +105,6 @@ impl Manifest {
             }
         }
         for sheet in &self.sprites {
-            if sheet.size != 8 && sheet.size != 16 {
-                return Err(format!(
-                    "sprites {}: size is {}, and sprites are 8 or 16",
-                    sheet.name, sheet.size
-                ));
-            }
             if sheet.images.is_empty() {
                 return Err(format!("sprites {} has no images", sheet.name));
             }
