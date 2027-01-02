@@ -64,6 +64,31 @@ pub fn emit(assets: &Assets) -> Output {
             constant(&mut constants, &strip.name, "PALETTE", strip.palette);
         }
     }
+    for block in &assets.isometric {
+        let name = &block.name;
+        words(&mut assembly, &format!("{name}_iso_tiles"), &block.tiles);
+        words(
+            &mut assembly,
+            &format!("{name}_iso_palettes"),
+            &block.palettes,
+        );
+        constant(&mut constants, name, "ISO_TILES_WORDS", block.tiles.len());
+        constant(
+            &mut constants,
+            name,
+            "ISO_PALETTES_WORDS",
+            block.palettes.len(),
+        );
+        for strip in &block.strips {
+            words(
+                &mut assembly,
+                &format!("{}_entries", strip.name),
+                &strip.entries,
+            );
+            constant(&mut constants, &strip.name, "TILE", strip.first_tile);
+            constant(&mut constants, &strip.name, "COUNT", strip.entries.len());
+        }
+    }
     Output {
         assembly,
         constants,

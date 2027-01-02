@@ -1,0 +1,138 @@
+//! Diamond sheets, checked against the simulator's reading of Mode 2 video memory.
+
+use device_sircada::iso::{map_geometry, sample, texel_at};
+use sirculate::image::Picture;
+use sirculate::isometric::{convert, TOP_COLUMN};
+use toolchain::data::object::try_build_object_from_sources;
+use toolchain::data::sources::Sources;
+use toolchain::parsers::shared::parse_tokens;
+
+const WIDTHS: [i32; 16] = [1, 5, 9, 13, 17, 21, 25, 29, 31, 27, 23, 19, 15, 11, 7, 3];
+
+fn inside(x: usize, y: usize) -> bool {
+    let from_top = i32::try_from(x % 32).unwrap() - TOP_COLUMN;
+    from_top.abs() <= WIDTHS[y % 16] / 2
+}
+
+fn picture(
+    name: &str,
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize, usize) -> Option<u16>,
+) -> Picture {
+    let pixels = (0..width * height)
+        .map(|i| pixel(i % width, i / width))
+        .collect();
+    Picture::new(name, width, height, pixels).unwrap()
+}
+
+#[test]
+fn a_placed_diamond_is_shown_as_it_was_drawn() {
+    let colour = |x: usize, y: usize| u16::try_from((x + 3 * y) % 15 + 1).unwrap();
+    // Two diamonds: the second is the one placed.
+    let sheet = picture("t.png", 64, 16, |x, y| inside(x, y).then(|| colour(x, y)));
+    let block = convert("land", &[sheet]).unwrap();
+    let entry = block.strips[0].entries[1];
+    assert_eq!(entry & 0x3FF, 2);
+
+    // Memory: a map at 0 with the diamond in cell (0, 0), and the tiles at 0x1000.
+    let read = |address: u16| match address {
+        0 => entry,
+        0x1000.. => block.tiles[usize::from(address - 0x1000)],
+        _ => 0,
+    };
+    let palette = &block.palettes[usize::from((entry >> 10) & 7) * 16..][..16];
+    let geometry = map_geometry(false, false);
+    let mut shown = 0;
+    for y in 0..16i32 {
+        for x in -16..16i32 {
+            let (u, v) = texel_at(x, y);
+            if !((0..16).contains(&u) && (0..16).contains(&v)) {
+                continue;
+            }
+            let (value, _) = sample(&read, geometry, 0, 0x1000, x, y);
+            let column = usize::try_from(x + TOP_COLUMN).unwrap() + 32;
+            let row = usize::try_from(y).unwrap();
+            assert_eq!(
+                palette[usize::from(value)],
+                colour(column, row),
+                "({x}, {y})"
+            );
+            shown += 1;
+        }
+    }
+    assert_eq!(shown, 256);
+}
+
+#[test]
+fn numbers_run_on_across_pictures_and_trailing_blanks_go() {
+    // Cell 0 drawn, cell 1 blank, cell 2 drawn, cell 3 blank.
+    let first = picture("a.png", 64, 32, |x, y| {
+        (x < 32 && inside(x, y)).then_some(1)
+    });
+    let second = picture("b.png", 32, 16, |x, y| inside(x, y).then_some(2));
+    let block = convert("land", &[first, second]).unwrap();
+    let [a, b] = &block.strips[..] else {
+        panic!("two strips");
+    };
+    assert_eq!((a.first_tile, a.entries.len(), a.trimmed), (1, 3, 1));
+    assert_eq!((b.first_tile, b.entries.len(), b.trimmed), (4, 1, 0));
+    assert_eq!(block.tiles.len(), 5 * 64);
+    assert!(block.tiles[2 * 64..3 * 64].iter().all(|w| *w == 0));
+}
+
+#[test]
+fn sheets_that_would_lose_pixels_or_not_fit_are_refused() {
+    let refuse = |p: Picture| convert("land", &[p]).unwrap_err().to_string();
+    let square = picture("p.png", 32, 16, |_, _| Some(1));
+    assert!(refuse(square).contains("pixel (0, 0) is outside the diamond"));
+    let odd = picture("p.png", 16, 16, |_, _| None);
+    assert!(refuse(odd).contains("does not divide"));
+    let busy = picture("p.png", 32, 16, |x, y| {
+        inside(x, y).then(|| u16::try_from(x).unwrap())
+    });
+    assert!(refuse(busy).contains("colours"));
+    let empty = picture("p.png", 32, 16, |_, _| None);
+    assert!(refuse(empty).contains("nothing in it"));
+}
+
+#[test]
+fn a_manifest_builds_and_assembles() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join("track.png")).unwrap();
+    let mut encoder = png::Encoder::new(file, 32, 16);
+    encoder.set_color(png::ColorType::Rgba);
+    let pixels: Vec<u8> = (0..32 * 16)
+        .flat_map(|i| {
+            if inside(i % 32, i / 32) {
+                [255; 4]
+            } else {
+                [0; 4]
+            }
+        })
+        .collect();
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&pixels)
+        .unwrap();
+    let manifest = dir.path().join("assets.toml");
+    std::fs::write(
+        &manifest,
+        "[[isometric]]\nname = \"land\"\nimages = [\"track.png\"]\n",
+    )
+    .unwrap();
+
+    let output = sirculate::build(&manifest).unwrap();
+
+    assert!(output.assembly.contains(":land_iso_tiles"));
+    assert!(output.assembly.contains(":track_entries\n.DW #0x0001"));
+    assert!(output.constants.contains(".EQU $TRACK_TILE #1"));
+    assert!(output.constants.contains(".EQU $TRACK_COUNT #1"));
+    let source = dir.path().join("all.sasm");
+    std::fs::write(&source, &output.assembly).unwrap();
+    let sources = Sources::load(&source).unwrap();
+    let (rest, tokens) = parse_tokens(&sources.combined).unwrap();
+    assert_eq!(rest, "");
+    assert!(try_build_object_from_sources(tokens, &sources).is_ok());
+}

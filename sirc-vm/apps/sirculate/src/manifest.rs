@@ -9,6 +9,10 @@
 //! name = "actors"
 //! size = 16                            # 8 or 16 pixels square
 //! images = ["player.png"]              # frames side by side
+//!
+//! [[isometric]]
+//! name = "land"
+//! images = ["track.png"]               # a grid of 32 by 16 cells, one diamond in each
 //! ```
 
 use std::collections::HashSet;
@@ -26,6 +30,16 @@ pub struct Manifest {
     pub tilesets: Vec<Tileset>,
     #[serde(default)]
     pub sprites: Vec<Sprites>,
+    #[serde(default)]
+    pub isometric: Vec<Isometric>,
+}
+
+/// Sheets of diamonds that share one block of isometric tile data.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Isometric {
+    pub name: String,
+    pub images: Vec<PathBuf>,
 }
 
 /// Pictures of frames that share one block of sprite tile data.
@@ -91,8 +105,8 @@ impl Manifest {
     }
 
     fn check(&self) -> Result<(), String> {
-        if self.tilesets.is_empty() && self.sprites.is_empty() {
-            return Err("there is no [[tileset]] or [[sprites]]".to_owned());
+        if self.tilesets.is_empty() && self.sprites.is_empty() && self.isometric.is_empty() {
+            return Err("there is no [[tileset]], [[sprites]] or [[isometric]]".to_owned());
         }
         let mut taken = HashSet::new();
         for tileset in &self.tilesets {
@@ -115,6 +129,15 @@ impl Manifest {
             )?;
             for image in &sheet.images {
                 claim(&mut taken, &stem(image), &["tile", "frames", "palette"])?;
+            }
+        }
+        for block in &self.isometric {
+            if block.images.is_empty() {
+                return Err(format!("isometric {} has no images", block.name));
+            }
+            claim(&mut taken, &block.name, &["iso_tiles", "iso_palettes"])?;
+            for image in &block.images {
+                claim(&mut taken, &stem(image), &["entries", "tile", "count"])?;
             }
         }
         Ok(())
