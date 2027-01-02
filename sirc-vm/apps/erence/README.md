@@ -171,5 +171,6 @@ stored as paths relative to the song file. See `examples/erence/demo.erence`.
 
 * Notes, instrument and fine pitch are the only events. Portamento, volume, pan and the filter are per channel
   settings, not per row; the filter cutoff does not change during a song unless a modulation voice drives it.
+* Decimation low-pass filters the sample first, with the same code as SIRCUMSPECT.
 * Samples are limited to 65,535 bytes after decimation and share the 64 KB of audio memory with everything else.
 * The chip is still a draft; ERENCE follows the reference model, so spec changes will need a matching change here.

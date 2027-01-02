@@ -108,24 +108,30 @@ pub fn read_wav(path: &std::path::Path) -> Result<Wav, String> {
     parse_wav(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Convert decoded audio to the 8-bit signed bytes SIRCAS plays: average every `decimate`
-/// source samples (a crude low-pass), then scale so the peak is 127. Returns the bytes and the
-/// effective sample rate.
+/// The signed 8-bit samples SIRCAS plays. With `normalise` the peak becomes 127, and otherwise the
+/// level is kept.
 #[must_use]
-pub fn to_pcm8(wav: &Wav, decimate: u32) -> (Vec<i8>, f64) {
-    let d = decimate.max(1) as usize;
-    let mixed: Vec<f32> = wav
-        .samples
-        .chunks(d)
-        .map(|c| c.iter().sum::<f32>() / c.len() as f32)
-        .collect();
-    let peak = mixed.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let gain = if peak > 0.0 { 127.0 / peak } else { 0.0 };
-    let data = mixed
+pub fn quantise(samples: &[f32], normalise: bool) -> Vec<i8> {
+    let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let gain = if normalise && peak > 0.0 {
+        127.0 / peak
+    } else {
+        128.0
+    };
+    samples
         .iter()
         .map(|v| (v * gain).round().clamp(-128.0, 127.0) as i8)
-        .collect();
-    (data, wav.rate / d as f64)
+        .collect()
+}
+
+/// A sound at a `decimate`th of its rate, as normalised 8-bit samples, and that rate. It is filtered
+/// as by [`resample`].
+#[must_use]
+pub fn to_pcm8(wav: &Wav, decimate: u32) -> (Vec<i8>, f64) {
+    let rate = wav.rate / f64::from(decimate.max(1));
+    // Only a rate of zero is refused, and `parse_wav` does not give one.
+    let samples = resample(wav, rate).unwrap_or_default();
+    (quantise(&samples, true), rate)
 }
 
 /// How many samples [`resample`] makes of `len` samples at `from` a second, at `to` a second.
@@ -256,13 +262,14 @@ mod tests {
 
     #[test]
     fn pcm8_normalises_and_decimates() {
-        let w = Wav {
-            rate: 8000.0,
-            samples: vec![0.25, 0.25, -0.5, -0.5],
+        let pcm = |samples: Vec<f32>, decimate| {
+            let rate = 8000.0;
+            to_pcm8(&Wav { rate, samples }, decimate)
         };
-        let (d, rate) = to_pcm8(&w, 2);
-        assert_eq!(rate, 4000.0);
-        assert_eq!(d, vec![64, -127]);
+        let (d, rate) = pcm(vec![0.25, 0.25, -0.5, -0.5], 1);
+        assert_eq!((d, rate), (vec![64, 64, -127, -127], 8000.0));
+        let (d, rate) = pcm(vec![-0.5; 8], 2);
+        assert_eq!((d, rate), (vec![-127; 4], 4000.0));
     }
 
     #[test]

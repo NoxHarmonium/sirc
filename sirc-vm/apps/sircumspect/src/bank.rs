@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use sirc_umf::wav::{parse_wav, resample, resampled_len, Wav};
+use sirc_umf::wav::{parse_wav, quantise, resample, resampled_len, Wav};
 
 use crate::manifest::{stem, BankSpec};
 use crate::Error;
@@ -33,8 +33,8 @@ pub struct Bank {
     pub sounds: Vec<Sound>,
 }
 
-/// Signed bytes from decoded audio, faded at both ends and, if asked, at full scale.
-fn bytes(mut samples: Vec<f32>, normalise: bool, fade: usize) -> Vec<i8> {
+/// Fades both ends of a sound over `fade` samples each.
+fn fade_ends(samples: &mut [f32], fade: usize) {
     let count = samples.len();
     let fade = fade.min(count / 2);
     for i in 0..fade {
@@ -43,20 +43,6 @@ fn bytes(mut samples: Vec<f32>, normalise: bool, fade: usize) -> Vec<i8> {
         samples[i] *= level;
         samples[count - 1 - i] *= level;
     }
-    let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let gain = if normalise && peak > 0.0 {
-        127.0 / peak
-    } else {
-        128.0
-    };
-    samples
-        .iter()
-        .map(|v| {
-            #[allow(clippy::cast_possible_truncation)] // clamped first
-            let byte = (v * gain).round().clamp(-128.0, 127.0) as i8;
-            byte
-        })
-        .collect()
 }
 
 /// Converts the sounds of one bank. Paths are relative to `root`.
@@ -93,11 +79,12 @@ pub fn convert(spec: &BankSpec, root: &Path) -> Result<Bank, Error> {
                 ),
             ));
         }
-        let resampled =
+        let mut resampled =
             resample(&wav, rate).ok_or_else(|| Error::input(&path, "too big to convert"))?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let fade = (rate * f64::from(spec.fade) / 1000.0) as usize;
-        let samples = bytes(resampled, spec.normalise, fade);
+        fade_ends(&mut resampled, fade);
+        let samples = quantise(&resampled, spec.normalise);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let step = (rate / OUTPUT_RATE * 65_536.0).round() as u32;
         sounds.push(Sound {
