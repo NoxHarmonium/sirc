@@ -21,8 +21,9 @@ def blocks(path):
     for line in path.read_text().splitlines():
         if line.startswith(":"):
             label = line[1:].split()[0]
-        elif line.startswith(".DQ #0x") and label:
-            found.setdefault(label, bytearray()).extend(bytes.fromhex(line.split("#0x")[1][:8]))
+        elif line.startswith((".DQ #0x", ".DW #0x")) and label:
+            digits = 8 if line.startswith(".DQ") else 4
+            found.setdefault(label, bytearray()).extend(bytes.fromhex(line.split("#0x")[1][:digits]))
     return found
 
 

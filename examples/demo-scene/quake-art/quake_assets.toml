@@ -1,0 +1,13 @@
+# The earthquake scene's terrain and village, drawn by ../quake.py and converted by SIRCULATE.
+#
+# The two blocks are loaded apart but shown with one palette. SIRCULATE sorts a palette's colours, so
+# they agree because both use all the terrain's 15 (quake.py checks it).
+
+[[isometric]]
+name = "quake"                          # Loaded into video memory whole
+images = ["ground.png", "front.png"]
+objects = [{ image = "village.png", base = [64, 0] }]
+
+[[isometric]]
+name = "quake_anim"                     # Stays on the cartridge; copied over tiles as the ground moves
+images = ["cliffs.png", "cracks.png", "swatch.png"]

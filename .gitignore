@@ -29,3 +29,10 @@ examples/demo-scene/demo-scene.ram
 
 # Pictures and input made by the crash-menu check
 examples/crash-menu/out/
+
+# The demo's earthquake art, made by its build
+examples/demo-scene/quake-art/*.png
+examples/demo-scene/quake_art.sasm
+examples/demo-scene/quake_art.sinc
+examples/demo-scene/quake_assets.sasm
+examples/demo-scene/quake_assets.sinc

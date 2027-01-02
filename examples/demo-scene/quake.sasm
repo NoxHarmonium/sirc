@@ -2,27 +2,33 @@
 ; the blocks that rise, which lie unseen on the ground until it is scrolled up; cliff tiles rewritten
 ; under them fill the gap, and cracks open by rewriting two tiles of the ground. The trees are sprites, on layer 1 or, to be
 ; hidden by a block, on layer 2 between the backgrounds. Up to 32 birds come first in the table
-; until they scatter after the quake, and the trees have the rest. quake.py drew it all.
+; until they scatter after the quake, and the trees have the rest. A village stands on the flat.
 ;
-; The video memory is the ocean's: quake_scene borrows it, and calls ocean_init to put it back.
+; quake.py drew it all. SIRCULATE made the tiles and the palette from its pictures (quake-art/), and
+; cut the village into tiles that are stamped on the ground's map here.
+;
+; The video memory is the ocean's and the night's: quake_scene borrows it, and calls ocean_init and
+; night_init to put it back.
 
 .INC "hardware.sinc"
 .INC "shared.sinc"
 .INC "../common/rom.sinc"
+.INC "quake_assets.sinc"
+.INC "quake_art.sinc"
 
 .EQU $QUAKE_CONFIG              #0x0101      ; Mode 2, without sprite layer 3
 .EQU $QUAKE_SPRITE_SIZE         #0x0C00      ; 16x16 on layers 1 and 2
 .EQU $SPRITE_PALETTE            #0x6080      ; 16 entries, borrowed and put back
-.EQU $TREE_TILES                #0xDE00      ; After the ground's 22 tiles
+.EQU $TREE_TILES                #0xDE00      ; In the ocean's second map
 .EQU $SCATTER                   #1080        ; The frame the birds make off
 .EQU $PALETTE                   #0x6020      ; 16 entries, borrowed and put back
 .EQU $QUAKE_PALETTE             #0x2002
 .EQU $STATUS_MAP                #0xF000      ; demo.sasm's title
 .EQU $FRONT_MAP                 #0x9C00      ; The ocean's third map,
-.EQU $FRONT_TILES               #0xAC00      ; its 16x16 tiles,
-.EQU $GROUND_MAP                #0xCC00      ; its first map
-.EQU $GROUND_TILES              #0xD880      ; and its second. The cracks are tiles 0 and 1
-.EQU $CLIFF_TILES               #0xAD40      ; Front tile 5 on: 7 cliffs
+.EQU $GROUND_MAP                #0xCC00      ; its first map,
+.EQU $TILES                     #0xAC00      ; and for both layers' tiles its 16x16 tiles and the
+                                            ; night's maps: 80 tiles
+.EQU $CRACK_SOURCES             #3648        ; Tile 57 of quake_anim: after 56 cliffs
 .EQU $SHOWN                     #0x4A20      ; The height whose tiles are in video memory
 .EQU $STEP                      #0x4A21      ; The height wanted, 0 to 7
 .EQU $SCROLL_X                  #0x4A22
@@ -58,6 +64,7 @@ MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_VID_UPLOAD_LIST
 LJSR    l
 BRSR    @ocean_init
+BRSR    @night_init
 BRAN    @.done
 :.load
 MOVI    al, $BORROWED
@@ -78,6 +85,7 @@ MOVI    al, @.load_assets
 MOVI    lh, $ROM_SEGMENT
 MOVI    ll, $ROM_VID_UPLOAD_LIST
 LJSR    l
+BRSR    @quake_stamp_village
 BRSR    @quake_update
 :.done
 LOAD ll, (s)+
@@ -114,27 +122,50 @@ RETS
 .DQ @quake_tree_tiles
 .DW $VIDEO_SEGMENT
 .DW $TREE_TILES
-.DW #16
-.DQ @quake_palette
+.DW $QUAKE_ISO_PALETTES_WORDS
+.DQ @quake_iso_palettes
 .DW $VIDEO_SEGMENT
 .DW $PALETTE
-.DW #1408             ; 22 tiles
-.DQ @quake_ground_tiles
+.DW $QUAKE_ISO_TILES_WORDS
+.DQ @quake_iso_tiles
 .DW $VIDEO_SEGMENT
-.DW $GROUND_TILES
+.DW $TILES
 .DW #1024
 .DQ @quake_ground_map
 .DW $VIDEO_SEGMENT
 .DW $GROUND_MAP
-.DW #320             ; 5 tiles; the cliffs follow each frame
-.DQ @quake_front_tiles
-.DW $VIDEO_SEGMENT
-.DW $FRONT_TILES
 .DW #1024
 .DQ @quake_front_map
 .DW $VIDEO_SEGMENT
 .DW $FRONT_MAP
 .DW #0
+
+;;;;;;; Puts the village on the ground's map, with the picture off. SIRCULATE gives three words a
+; cell: how far along u and v from the village's corner, and the map entry
+
+:quake_stamp_village
+STOR -(s), lh
+STOR -(s), ll
+MOVI    lh, $VIDEO_SEGMENT
+MOVI    ah, @village_stamp.u
+MOVI    al, @village_stamp
+MOVI    r7, $VILLAGE_CELLS
+:.cell
+LOAD    r1, (#0, a)             ; du
+LOAD    r2, (#1, a)             ; dv
+LOAD    r3, (#2, a)             ; Entry
+SHFT[N] r2, LSL #5              ; 32 cells a row
+ADDR    r1, r2
+ADDI    r1, $GROUND_MAP
+ADDI    r1, $QUAKE_VILLAGE_CELL
+MOVR    ll, r1
+STOR    (l), r3
+ADDI    al, #3
+SUBI    r7, #1
+BRAN|!= @.cell
+LOAD ll, (s)+
+LOAD lh, (s)+
+RETS
 
 ;;;;;;; Each frame, from demo_update: calm, tremor, two buckles' worth of quake, and settling
 
@@ -446,9 +477,8 @@ MOVI    r1, $GROUND_MAP
 STOR    ($PPU_BG2_TILEMAP_ADDR, a), r1
 MOVI    r1, $STATUS_MAP
 STOR    ($PPU_BG3_TILEMAP_ADDR, a), r1
-MOVI    r1, $FRONT_TILES
+MOVI    r1, $TILES
 STOR    ($PPU_BG1_TILE_ADDR, a), r1
-MOVI    r1, $GROUND_TILES
 STOR    ($PPU_BG2_TILE_ADDR, a), r1
 MOVI    r1, $FONT_TILES
 STOR    ($PPU_BG3_TILE_ADDR, a), r1
@@ -484,23 +514,28 @@ CMPR    r1, r5
 BRAN|== @.done
 STOR    (a), r5
 STOR -(s), r5
-MOVR    r1, r5                  ; 7 tiles, 448 words, a height
+MOVR    r1, r5                  ; 7 tiles, 448 words, a height; tile 0 of the block is empty
 SHFT[N] r1, LSL #6
 MOVR    r2, r1
 SHFT[N] r2, LSL #3
 SUBR    r2, r1
 MOVR    r1, r2
-ADDI    r1, @quake_cliffs
-MOVI    r2, @quake_cliffs.u
-MOVI    r3, $CLIFF_TILES
+ADDI    r1, @quake_anim_iso_tiles
+ADDI    r1, #64
+MOVI    r2, @quake_anim_iso_tiles.u
+MOVI    r3, $QUAKE_CLIFF_SLOT
+SHFT[N] r3, LSL #6
+ADDI    r3, $TILES
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #448
 BRSR    @lib_memcpy
 LOAD r1, (s)+
 SHFT[N] r1, LSL #7              ; 2 tiles, 128 words
-ADDI    r1, @quake_cracks
-MOVI    r2, @quake_cracks.u
-MOVI    r3, $GROUND_TILES
+ADDI    r1, @quake_anim_iso_tiles
+ADDI    r1, $CRACK_SOURCES
+MOVI    r2, @quake_anim_iso_tiles.u
+MOVI    r3, $TILES
+ADDI    r3, #64                 ; Tiles 1 and 2
 MOVI    r4, $VIDEO_SEGMENT
 MOVI    r5, #128
 BRSR    @lib_memcpy

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Draws the earthquake scene's terrain and writes it as quake_art.sasm: original art, from noise.
+"""Draws the earthquake scene's terrain: original art, from noise.
+
+The isometric art is written as pictures into quake-art/, which SIRCULATE turns into tiles, a palette
+and the village's stamp. Everything else (maps, trees, birds) is written as quake_art.sasm.
 
 The scene has two isometric layers. The back one is the whole terrain, flat. The front one holds
 only the blocks that are going to rise: at height 0 they lie exactly on the ground and can't be
@@ -9,11 +12,14 @@ rewriting the tiles under them. Trees are sprites: one that stands behind a bloc
 layer 2, between the two backgrounds, so that the block hides it as it rises. Birds, which take
 flight faster when the ground moves, fill the rest of the sprite table.
 
-usage: quake.py > quake_art.sasm
+usage: quake.py (from this directory)
 """
 
 import math
+import pathlib
 import random
+import struct
+import zlib
 
 CELLS = 32  # The map's size each way
 SIZE = 16  # Texels in a tile each way
@@ -192,16 +198,118 @@ def cliff_tile(pattern, height):
     return tile
 
 
-def staircase(tile):
-    """A tile in Mode 2's format (SIRCADA reference manual, section 7.4)."""
-    words = [0] * 64
-    for v in range(SIZE):
-        for u in range(SIZE):
-            i = (u - v) % 4
-            a, b = u - i // 2, v + (0, 1, 1, 2)[i]
-            word = 16 * (((a - b) % 16) // 4) + a % 16
-            words[word] |= tile[v][u] << (12 - 4 * i)
-    return words
+ART = pathlib.Path("quake-art")
+VILLAGE = 4  # Cells each way
+
+
+def rgb(colour):
+    """A palette colour as it is drawn, and None for value 0, which is transparent."""
+    return COLOURS[colour] if colour else None
+
+
+def png(name, pixels):
+    """Writes rows of colours, None being transparent, as an RGBA picture."""
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(
+        b"\0" + b"".join(bytes((*p, 255)) if p else bytes(4) for p in row) for row in pixels
+    )
+    header = struct.pack(">IIBBBBB", len(pixels[0]), len(pixels), 8, 6, 0, 0, 0)
+    (ART / name).write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+def sheet(name, tiles):
+    """Draws tiles as the diamonds of a SIRCULATE sheet, eight to a row."""
+    columns = 8
+    pixels = [[None] * (32 * columns) for _ in range(16 * -(-len(tiles) // columns))]
+    for n, tile in enumerate(tiles):
+        left, top = 32 * (n % columns), 16 * (n // columns)
+        for y in range(16):
+            for x in range(32):
+                # The top point of a diamond is in column 15
+                u, v = y + (x - 15) // 2, y - (x - 14) // 2
+                if 0 <= u < SIZE and 0 <= v < SIZE:
+                    pixels[top + y][left + x] = rgb(tile[v][u])
+    png(name, pixels)
+    used = {c for tile in tiles for row in tile for c in row}
+    return used - {0}
+
+
+def hut(pixels, cx, cy):
+    """A hut seen from the front corner, its floor centred on (cx, cy): two walls and a pitched roof."""
+    half, wall, roof = 11, 7, 8
+
+    def paint(x, y, colour):
+        pixels[y][x] = COLOURS[colour]
+
+    for dx in range(-half, half + 1):
+        x = cx + dx
+        foot = cy + (half - abs(dx)) // 2  # The two front edges of the floor
+        left = dx < 0
+        for y in range(foot - wall, foot + 1):
+            paint(x, y, 7 if left else 15)  # Plaster in the light, timber in shade
+        if -8 <= dx <= -5 or 5 <= dx <= 7:
+            for y in range(foot - 5, foot - 2):
+                paint(x, y, 8)  # A window each side
+        if -3 <= dx <= -1:
+            for y in range(foot - 5, foot + 1):
+                paint(x, y, 5)  # The door
+        eave = foot - wall
+        ridge = cy - wall - roof + abs(dx) // 3
+        for y in range(ridge, eave + 1):
+            paint(x, y, 14 if y in (ridge, eave) else 6 if left else 5)
+        paint(x, foot, 14)
+
+
+def village(kinds, corner):
+    """The ground of VILLAGE by VILLAGE cells as it looks on screen, with huts on it.
+
+    The picture is cut up by SIRCULATE, so a hut's roof can cross from cell to cell. The top point
+    of the corner cell is at (64, 0).
+    """
+    pixels = [[None] * 128 for _ in range(16 * VILLAGE)]
+    textures = {}
+    for du in range(VILLAGE):
+        for dv in range(VILLAGE):
+            kind = kinds[corner[0] + du, corner[1] + dv]
+            textures[du, dv] = texture("earth" if du == 2 or dv == 2 else kind, 0)  # Two lanes
+    for y in range(16 * VILLAGE):
+        for x in range(128):
+            u, v = y + (x - 64) // 2, y - (x - 63) // 2
+            if (u // SIZE, v // SIZE) in textures:
+                pixels[y][x] = rgb(textures[u // SIZE, v // SIZE][v % SIZE][u % SIZE])
+    # Back to front, and none on the back edges, where a roof would leave the picture's cells
+    for du, dv in ((1, 1), (3, 1), (1, 3), (3, 3)):
+        hut(pixels, 64 + 16 * (du - dv), 8 * (du + dv) + 8)
+    for y, row in enumerate(pixels):
+        for x, colour in enumerate(row):
+            u, v = y + (x - 64) // 2, y - (x - 63) // 2
+            assert not colour or (u // SIZE, v // SIZE) in textures, "a hut leaves the village's ground"
+    return pixels
+
+
+def village_corner(kinds, raised, split):
+    """The flat, dry, uncracked patch nearest to where the camera looks early in the scene."""
+    def flat(u, v):
+        covered = any((u - a, v - b) in raised for a, b in ((0, 0), (1, 0), (0, 1), (1, 1)))
+        return not covered and (u, v) not in split and kinds[u, v] not in ("water", "shallows")
+
+    best = []
+    for cu in range(CELLS - VILLAGE + 1):
+        for cv in range(CELLS - VILLAGE + 1):
+            if all(flat(cu + a, cv + b) for a in range(VILLAGE) for b in range(VILLAGE)):
+                x = (16 * (cu - cv)) % 1024
+                y = (8 * (cu + cv) + 8 * VILLAGE) % 512
+                best.append((abs(x - 340) + abs(y - 210), cu, cv))
+    assert best, "no flat ground for a village"
+    return min(best)[1:]
 
 
 # Sprite colours 1 to 6: leaves dark to light, trunk light and dark, and the shade under a tree
@@ -272,7 +380,7 @@ def cell_of(x, y):
     return (y + x // 2) // SIZE, (y - (x + 1) // 2) // SIZE
 
 
-def trees(kinds, raised, split, art):
+def trees(kinds, raised, split, art, home):
     """Where each tree stands on the plane, and how it is layered.
 
     Returns (left, top, behind, on a block, kind), nearest first. The plane repeats, so a cell's
@@ -284,7 +392,7 @@ def trees(kinds, raised, split, art):
     chosen = {}
     for c, kind in sorted(kinds.items()):
         for dx, dy in ((-6, -1), (7, 2)):
-            if c not in split and rnd.random() < chance.get(kind, 0):
+            if c not in split and rnd.random() < chance.get(kind, 0) and c not in home:
                 tree_kind = BUSH if kind in ("dry", "meadow", "earth") else rnd.choice((PINE, PINE, OAK))
                 chosen.setdefault(c, []).append((dx, dy, tree_kind))
 
@@ -337,11 +445,11 @@ def trees(kinds, raised, split, art):
     return sorted(found, key=lambda t: -t[1])
 
 
-def data(label, words):
+def data(out, label, words):
     words = words + [0] * (len(words) % 2)
     lines = [f".DQ #0x{a:04X}{b:04X}" for a, b in zip(words[::2], words[1::2])]
-    print(f":{label}")
-    print("\n".join(lines))
+    print(f":{label}", file=out)
+    print("\n".join(lines), file=out)
 
 
 def main():
@@ -349,13 +457,17 @@ def main():
     raised = raised_blocks(kinds)
     split = cracks(kinds, raised)
 
-    # The back layer. Tiles 0 and 1 are the cracks, rewritten as they open: they start as grass
+    corner = village_corner(kinds, raised, split)
+    home = {(corner[0] + a, corner[1] + b) for a in range(VILLAGE) for b in range(VILLAGE)}
+
+    # Both layers use one set of tiles. SIRCULATE keeps tile 0 empty and numbers the diamonds from 1
+    # in the order of the sheets. The first two are the cracks, rewritten as they open
     plain = texture("grass", 0)
     ground_tiles = [plain, plain]
     numbers = {}
     for kind in GROUND:
         for variant in (0, 1):
-            numbers[kind, variant] = len(ground_tiles)
+            numbers[kind, variant] = 1 + len(ground_tiles)
             ground_tiles.append(texture(kind, variant))
     pick = random.Random(9)
     variants = {c: pick.randrange(2) for c in kinds}
@@ -363,19 +475,20 @@ def main():
     for v in range(CELLS):
         for u in range(CELLS):
             c = (u, v)
-            ground_map.append(split[c] if c in split else numbers[kinds[c], variants[c]])
+            ground_map.append(1 + split[c] if c in split else numbers[kinds[c], variants[c]])
 
-    # The front layer: tile 0 empty, then the tops, then a cliff for each pattern of neighbours
+    # The front layer: the tops, then a cliff for each pattern of neighbours, also rewritten
     tops = [(k if k in RAISED else "grass") for k in GROUND]
     tops = list(dict.fromkeys(tops))
-    front_tiles = [[[0] * SIZE for _ in range(SIZE)]] + [texture(k, 0) for k in tops]
-    first_cliff = len(front_tiles)
+    front_tiles = [texture(k, 0) for k in tops] + [cliff_tile(p, RISE) for p in range(1, 8)]
+    first_top = 1 + len(ground_tiles)
+    first_cliff = first_top + len(tops)
     front_map = []
     for v in range(CELLS):
         for u in range(CELLS):
             if (u, v) in raised:
                 kind = kinds[u, v] if kinds[u, v] in RAISED else "grass"
-                front_map.append(1 + tops.index(kind))
+                front_map.append(first_top + tops.index(kind))
                 continue
             pattern = 0
             for bit, (du, dv) in ((1, (-1, 0)), (2, (0, -1)), (4, (-1, -1))):
@@ -383,30 +496,37 @@ def main():
                     pattern |= bit
             front_map.append(first_cliff + pattern - 1 if pattern else 0)
 
-    assert len(ground_tiles) <= 30 and first_cliff + 7 <= 16, "over the scene's video memory"
+    ART.mkdir(exist_ok=True)
+    cliffs = [cliff_tile(p, 2 * h) for h in range(HEIGHTS) for p in range(1, 8)]
+    cracked = [crack_tile(axis, s, plain) for s in range(HEIGHTS) for axis in (0, 1)]
+    everything = set(range(1, len(COLOURS)))
+    colours = sheet("ground.png", ground_tiles) | sheet("front.png", front_tiles)
+    assert colours == everything, "the two blocks' palettes would differ"
+    sheet("cliffs.png", cliffs)
+    sheet("cracks.png", cracked)
+    sheet("swatch.png", ground_tiles + front_tiles)  # Only so that quake_anim has every colour
+    png("village.png", village(kinds, corner))
 
-    palette = [(r >> 3) << 10 | (g >> 3) << 5 | b >> 3 for r, g, b in COLOURS]
-    print("; The earthquake scene's art. Made by quake.py: don't edit it")
-    print(f"; {len(ground_tiles)} ground tiles, {first_cliff} front tiles before the 7 cliffs\n")
-    data("quake_palette", palette)
-    data("quake_ground_tiles", [w for t in ground_tiles for w in staircase(t)])
-    data("quake_ground_map", ground_map)
-    data("quake_front_tiles", [w for t in front_tiles for w in staircase(t)])
-    data("quake_front_map", front_map)
-    data(
-        "quake_cliffs",
-        [w for h in range(HEIGHTS) for p in range(1, 8) for w in staircase(cliff_tile(p, 2 * h))],
+    out = open("quake_art.sasm", "w")
+    emit = lambda label, words: data(out, label, words)
+    print("; The earthquake scene's maps and sprites. Made by quake.py: don't edit it\n", file=out)
+    pathlib.Path("quake_art.sinc").write_text(
+        "; Made by quake.py: don't edit it\n"
+        f".EQU $QUAKE_CLIFF_SLOT #{first_cliff}     ; The first of the 7 cliff tiles\n"
+        f".EQU $QUAKE_VILLAGE_CELL #{corner[1] * CELLS + corner[0]}   ; The village's corner in the map\n"
     )
+    emit("quake_ground_map", ground_map)
+    emit("quake_front_map", front_map)
     art = [tree(k) for k in (PINE, OAK, BUSH)] + [bird(True), bird(False)]
-    placed = trees(kinds, raised, split, art)
+    placed = trees(kinds, raised, split, art, home)
     colours = TREE_COLOURS + [(0, 0, 0)] * (16 - len(TREE_COLOURS))
-    data("quake_tree_palette", [(r >> 3) << 10 | (g >> 3) << 5 | b >> 3 for r, g, b in colours])
-    data("quake_tree_tiles", [w for t in art for w in quadrants(t)])
+    emit("quake_tree_palette", [(r >> 3) << 10 | (g >> 3) << 5 | b >> 3 for r, g, b in colours])
+    emit("quake_tree_tiles", [w for t in art for w in quadrants(t)])
     # A count, then x, y, what (1: behind a block, 2: on one) and the tile
     words = [len(placed), 0, 0, 0]
     for left, top, behind, on, kind in placed:
         words += [left & 0xFFFF, top & 0xFFFF, behind | on << 1, kind]
-    data("quake_trees", words)
+    emit("quake_trees", words)
     # Each bird: where it starts, how far it flies in four frames, its height and its phase
     rnd = random.Random(8)
     words = []
@@ -418,7 +538,7 @@ def main():
             28 + flock * 44 + rnd.randrange(36),
             rnd.randrange(256),
         ]
-    data("quake_birds", words)
+    emit("quake_birds", words)
     # A tree with no sprite left for it vanishes, so the camera's whole path must fit
     most = 0
     for t in range(640):
@@ -433,11 +553,7 @@ def main():
                 ),
             )
     assert most <= 128 - BIRDS, f"{most} trees in view, {128 - BIRDS} sprites for them"
-    print(f"; At most {most} of the {len(placed)} trees are on screen at once")
-    data(
-        "quake_cracks",
-        [w for s in range(HEIGHTS) for axis in (0, 1) for w in staircase(crack_tile(axis, s, plain))],
-    )
+    print(f"; At most {most} of the {len(placed)} trees are on screen at once", file=out)
 
 
 main()

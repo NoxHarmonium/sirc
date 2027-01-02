@@ -11,7 +11,7 @@
 # SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o
+EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o quake_assets.o
 
 SYSTEM_ROM ?= ../../roms/system-rom.bin
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
@@ -28,6 +28,17 @@ all: demo-scene.bin
 
 $(SYSTEM_ROM):
 	$(error No system ROM at $(SYSTEM_ROM). Set SYSTEM_ROM=path/to/rom.bin)
+
+# The earthquake's art: quake.py draws it, and SIRCULATE turns its pictures into tiles
+quake_art.sasm: quake.py
+	python3 -B quake.py
+
+quake_assets.sasm quake_assets.sinc: quake_art.sasm quake-art/quake_assets.toml
+	cargo run ${CARGO_ARGS} --bin sirculate -- build quake-art/quake_assets.toml --out-dir . --quiet
+
+quake_art.sinc: quake_art.sasm
+
+quake.o: quake.sasm quake_art.sinc quake_assets.sinc $(wildcard *.sinc ../common/*.sinc)
 
 %.o: %.sasm $(wildcard *.sinc ../common/*.sinc)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
@@ -120,6 +131,7 @@ water quake-song:
 	rm $@.export drip.wav pluck.wav pad.wav flute.wav
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o iso.o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o water.o quake_song.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o iso.o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o water.o quake_song.o quake_art.o quake_assets.o water.o quake_song.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram quake_assets.o
+	rm -f quake_art.sasm quake_art.sinc quake_assets.sasm quake_assets.sinc quake-art/*.png
 
 .PHONY: all run play check check-pal check-region bench clean iso water quake-song
