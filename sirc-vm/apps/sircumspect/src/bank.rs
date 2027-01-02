@@ -2,15 +2,15 @@
 
 use std::path::Path;
 
-use sirc_umf::wav::{read_wav, resample, Wav};
+use sirc_umf::wav::{parse_wav, resample, resampled_len, Wav};
 
 use crate::manifest::{stem, BankSpec};
 use crate::Error;
 
 /// The size of SIRCAS's audio memory.
-pub const AUDIO_BYTES: usize = 65_536;
+pub const AUDIO_BYTES: usize = sirc_umf::RAM_WORDS * 2;
 /// Output samples a second of an NTSC console: a step of 1.0 plays a sample at this rate.
-pub const OUTPUT_RATE: f64 = 31_960.226;
+pub const OUTPUT_RATE: f64 = sirc_umf::OUTPUT_RATE_HZ;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
@@ -65,27 +65,39 @@ pub fn convert(spec: &BankSpec, root: &Path) -> Result<Bank, Error> {
     let mut sounds = Vec::new();
     for file in &spec.sounds {
         let path = root.join(file);
-        let wav: Wav = read_wav(&path).map_err(|message| Error::input(&path, message))?;
+        let file_bytes = std::fs::read(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let wav: Wav = parse_wav(&file_bytes).map_err(|message| Error::input(&path, message))?;
         let rate = spec.rate.map_or(wav.rate, f64::from);
-        if rate <= 0.0 || wav.samples.is_empty() {
+        if wav.samples.is_empty() {
             return Err(Error::input(&path, "there is no sound in it"));
         }
         // Counted before converting, so that an absurd rate is refused rather than allocated.
-        #[allow(clippy::cast_precision_loss)] // a file's samples are far fewer than 2^52
-        let count = (wav.samples.len() as f64 * rate / wav.rate).round();
-        if !(1.0..=f64::from(u16::MAX)).contains(&count) {
+        let count = resampled_len(wav.samples.len(), wav.rate, rate)
+            .ok_or_else(|| Error::input(&path, "a sample rate of zero"))?;
+        if count == 0 {
+            return Err(Error::input(
+                &path,
+                format!("too short to make one sample at {rate:.0} Hz: use a higher rate or a longer sound"),
+            ));
+        }
+        if count > usize::from(u16::MAX) {
             return Err(Error::input(
                 &path,
                 format!(
-                    "{count:.0} samples at {rate:.0} Hz, and a sample is 1 to {}: use a lower rate \
+                    "{count} samples at {rate:.0} Hz, and a sample is at most {}: use a lower rate \
                      or a shorter sound",
                     u16::MAX
                 ),
             ));
         }
+        let resampled =
+            resample(&wav, rate).ok_or_else(|| Error::input(&path, "too big to convert"))?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let fade = (rate * f64::from(spec.fade) / 1000.0) as usize;
-        let samples = bytes(resample(&wav, rate), spec.normalise, fade);
+        let samples = bytes(resampled, spec.normalise, fade);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let step = (rate / OUTPUT_RATE * 65_536.0).round() as u32;
         sounds.push(Sound {

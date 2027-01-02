@@ -35,7 +35,7 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
     }
 }
 
-/// Only a file starting with `header` may be replaced, unless `force`.
+/// Only a file whose first line is `header` may be replaced, unless `force`.
 fn check(path: &Path, header: &str, force: bool) -> Result<(), Error> {
     if path.is_dir() {
         return Err(Error::Directory(path.to_owned()));
@@ -46,11 +46,14 @@ fn check(path: &Path, header: &str, force: bool) -> Result<(), Error> {
     let header = header.trim_end().as_bytes();
     let mut start = Vec::new();
     let file = std::fs::File::open(path).map_err(io(path))?;
-    file.take(header.len() as u64)
+    // Room for the line ending, which may have become CRLF.
+    file.take(header.len() as u64 + 2)
         .read_to_end(&mut start)
         .map_err(io(path))?;
-    if start == header {
-        return Ok(());
+    if let Some(rest) = start.strip_prefix(header) {
+        if rest.is_empty() || rest.starts_with(b"\n") || rest == b"\r\n" {
+            return Ok(());
+        }
     }
     Err(Error::NotGenerated(path.to_owned()))
 }
@@ -97,4 +100,27 @@ pub fn write(
         std::fs::rename(staged, path).map_err(io(path))?;
     }
     Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADER: &str = ";; Made by a tool.\n";
+
+    #[test]
+    fn only_a_whole_header_line_marks_a_file_as_replaceable() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("out");
+        let replace = |old: &str| {
+            std::fs::write(base.with_extension("sasm"), old).unwrap();
+            write(HEADER, HEADER, HEADER, &base, false).is_ok()
+        };
+        assert!(replace(";; Made by a tool.\ndata"));
+        assert!(replace(";; Made by a tool.\r\ndata"));
+        assert!(replace(";; Made by a tool."));
+        assert!(!replace(";; Made by a tool. Then edited by hand.\n"));
+        assert!(!replace(";; Made by a tool.\rdata"));
+        assert!(!replace("; mine\n"));
+    }
 }

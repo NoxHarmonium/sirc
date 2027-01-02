@@ -101,3 +101,19 @@ fn what_cannot_be_played_is_refused() {
     assert!(refuse("").contains("no [[bank]]"));
     assert!(refuse("[[bank]]\nname = \"a\"\nsounds = [\"none.wav\"]\n").contains("none.wav"));
 }
+
+#[test]
+fn the_length_checked_is_the_length_made_and_errors_say_what_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    save(&dir.path().join("odd.wav"), 48_000, 240, 100);
+    save(&dir.path().join("click.wav"), 48_000, 1, 100);
+    let run = |sound: &str, rate: u32| {
+        let text = format!("[[bank]]\nname = \"a\"\nrate = {rate}\nsounds = [\"{sound}\"]\n");
+        sircumspect::convert(&manifest(dir.path(), &text))
+    };
+    assert_eq!(run("odd.wav", 44_100).unwrap()[0].sounds[0].length, 221);
+    let short = run("click.wav", 8000).unwrap_err().to_string();
+    assert!(short.contains("use a higher rate"), "{short}");
+    let missing = run("gone.wav", 8000).unwrap_err().to_string();
+    assert_eq!(missing.matches("gone.wav").count(), 1, "{missing}");
+}
