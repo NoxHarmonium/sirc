@@ -5,7 +5,9 @@ use std::fmt::Write;
 use serde::Deserialize;
 
 use crate::image::Picture;
-use crate::palette::{pack, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
+use crate::palette::{
+    colour_index, pack, select_palette, words, Unpacked, MAX_COLOURS, MAX_PALETTES,
+};
 use crate::Error;
 
 /// A sprite table entry's tile number is 8 bits.
@@ -113,15 +115,7 @@ fn frame_words(
     size: usize,
     palette: &[u16],
 ) -> Vec<u16> {
-    let value = |x, y| {
-        picture.pixel(x, y).map_or(0, |c| {
-            (1u16..)
-                .zip(palette)
-                .find(|(_, p)| **p == c)
-                .expect("the palette holds the picture's colours")
-                .0
-        })
-    };
+    let value = |x, y| u16::from(colour_index(palette, picture.pixel(x, y)));
     let quadrants = size / 8;
     let mut out = Vec::with_capacity(size * size / 4);
     for quadrant in 0..quadrants * quadrants {
@@ -196,10 +190,7 @@ pub fn convert(name: &str, size: SpriteSize, pictures: &[Picture]) -> Result<Spr
     let mut strips = Vec::new();
     let mut next = 0;
     for (picture, set) in pictures.iter().zip(&sets) {
-        let palette = palettes
-            .iter()
-            .position(|p| set.iter().all(|c| p.contains(c)))
-            .expect("pack() placed every set");
+        let (select, palette) = select_palette(&palettes, set);
         let (frames, trimmed) = frames(picture, size.pixels())?;
         if next + frames.len() > MAX_SPRITE_TILES {
             return Err(Error::input(
@@ -208,12 +199,7 @@ pub fn convert(name: &str, size: SpriteSize, pictures: &[Picture]) -> Result<Spr
             ));
         }
         for &frame in &frames {
-            tiles.extend(frame_words(
-                picture,
-                frame,
-                size.pixels(),
-                &palettes[palette],
-            ));
+            tiles.extend(frame_words(picture, frame, size.pixels(), palette));
         }
         let stem = picture.path().file_stem().unwrap_or_default();
         strips.push(Strip {
@@ -221,7 +207,7 @@ pub fn convert(name: &str, size: SpriteSize, pictures: &[Picture]) -> Result<Spr
             first_tile: next,
             frames: frames.len(),
             trimmed,
-            palette,
+            palette: usize::from(select),
         });
         next += frames.len();
     }

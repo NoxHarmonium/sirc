@@ -16,6 +16,7 @@
 
 pub mod emit;
 pub mod image;
+pub mod isometric;
 pub mod manifest;
 pub mod output;
 pub mod palette;
@@ -62,6 +63,7 @@ pub struct Output {
 pub struct Assets {
     pub tilesets: Vec<tiles::ConvertedTileset>,
     pub sprites: Vec<sprites::SpriteSheet>,
+    pub isometric: Vec<isometric::ConvertedDiamonds>,
 }
 
 /// Converts everything the manifest at `path` names. Picture paths are relative to the manifest.
@@ -84,7 +86,16 @@ pub fn convert(path: &Path) -> Result<Assets, Error> {
         .iter()
         .map(|s| sprites::convert(&s.name, s.size, &load(&s.images)?))
         .collect::<Result<_, _>>()?;
-    Ok(Assets { tilesets, sprites })
+    let isometric = manifest
+        .isometric
+        .iter()
+        .map(|i| isometric::convert(&i.name, &load(&i.images)?))
+        .collect::<Result<_, _>>()?;
+    Ok(Assets {
+        tilesets,
+        sprites,
+        isometric,
+    })
 }
 
 /// [`convert`], then the two files as text.

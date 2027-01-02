@@ -8,6 +8,7 @@ description = "SIRCULATE: SIRC Unified Library for Asset Transformation and Enco
 [dependencies]
 asset_output = { path = "../../libs/asset-output" }
 clap = { version = "4.5.4", features = ["derive"] }
+device_sircada = { path = "../../devices/sircle/device-sircada" }
 png = "0.18"
 serde = { version = "1.0.200", features = ["derive"] }
 thiserror = "2.0"

@@ -28,6 +28,36 @@ enum Tie {
     Spread,
 }
 
+/// The number and colours of the first palette that holds all of `colours`.
+///
+/// # Panics
+///
+/// Panics if none does. Every set given to [`pack`] is held by a palette it returns.
+#[must_use]
+pub fn select_palette<'a>(palettes: &'a [Vec<u16>], colours: &Set) -> (u16, &'a [u16]) {
+    (0u16..)
+        .zip(palettes)
+        .find(|(_, p)| colours.iter().all(|c| p.contains(c)))
+        .map(|(i, p)| (i, p.as_slice()))
+        .expect("pack() placed every set")
+}
+
+/// The pixel value that shows `colour` with `palette`: 0 if transparent.
+///
+/// # Panics
+///
+/// Panics if the palette does not hold the colour.
+#[must_use]
+pub fn colour_index(palette: &[u16], colour: Option<u16>) -> u8 {
+    colour.map_or(0, |c| {
+        (1u8..)
+            .zip(palette)
+            .find(|(_, p)| **p == c)
+            .expect("the palette holds the colour")
+            .0
+    })
+}
+
 /// Each set goes where it adds the fewest colours. `None` if that needs more than 8 palettes.
 fn greedy(sets: &[Set], tie: Tie) -> Option<Vec<Set>> {
     let mut palettes: Vec<Set> = Vec::new();

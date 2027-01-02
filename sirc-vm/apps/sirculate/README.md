@@ -26,6 +26,10 @@ images = ["sky.png", "ground.png"]
 name = "actors"
 size = 16                                 # 8 or 16 pixels square
 images = ["player.png", "slime.png"]
+
+[[isometric]]
+name = "land"
+images = ["ground.png", "track.png"]      # sheets of diamonds, for Modes 2 and 3
 ```
 
 The pictures of one tileset share tiles and palettes, so one background layer can show any of them. A tile that
@@ -76,6 +80,36 @@ STOR    (a), r1
 
 Every block numbers its tiles and palettes from zero, and the hardware has one `STILES` register and one set of
 sprite palettes. Put everything that is on screen at the same time in one `[[sprites]]` block.
+
+## Isometric tiles
+
+Each picture is a grid of cells 32 pixels wide and 16 high, one diamond in each, read left to right and then top to
+bottom. The diamond is the footprint of a Mode 2 tile (SIRCADA manual, chapter Mode 2), which is **not** the usual
+editor diamond. With columns counted from 0, every row is centred on column 15:
+
+| Row | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Width | 1 | 5 | 9 | 13 | 17 | 21 | 25 | 29 | 31 | 27 | 23 | 19 | 15 | 11 | 7 | 3 |
+
+Anything drawn outside it is discarded, so the gaps of a template can be filled with a guide colour. The guide must
+still be fully opaque or fully transparent, like every pixel. Start from [templates/diamonds.png](templates/diamonds.png):
+four diamonds to draw in, with magenta gaps. Transparent pixels show the layer behind, so track can lie on ground. Tile 0 is
+empty; diamonds are numbered from 1 in order and never merged. Blank cells at the end of a picture are dropped.
+Mirrored pieces must be drawn, since these layers cannot flip tiles. Each diamond may use 15 colours, and a block 8
+palettes and 1023 tiles (the empty one included), of 64 words each. Video memory holds 32,768 words, for maps too, so
+it fills first: a bigger block builds with a warning, for a game that copies in part of it at a time.
+
+| Output | What it is | Copy to |
+| --- | --- | --- |
+| `<name>_iso_tiles` | 64 words a tile | the layer's tile data base |
+| `<name>_iso_palettes` | 16 words a palette | palette memory, offset `0x6000` |
+| `<image>_entries` | one tilemap entry a diamond, with its palette | the map, wherever that diamond goes |
+
+To place diamond `n` of `track`, write word `n` of `track_entries` to a cell of the tilemap. OR in bit 15 to darken
+it or bit 14 to lighten it. The constants are `<NAME>_ISO_TILES_WORDS`, `<NAME>_ISO_PALETTES_WORDS`, and `<IMAGE>_TILE`
+and `<IMAGE>_COUNT`.
+
+Not supported yet: 2-bit tiles, and cutting a whole screen-space picture into a map.
 
 ## Pictures
 
