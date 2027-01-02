@@ -41,6 +41,8 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct Isometric {
     pub name: String,
+    /// Blocks that give the same name here share their palettes.
+    pub palette: Option<String>,
     #[serde(default)]
     pub images: Vec<PathBuf>,
     #[serde(default)]
@@ -159,6 +161,18 @@ impl Manifest {
             }
         }
         for block in &self.isometric {
+            if let Some(palette) = &block.palette {
+                let sharing = self
+                    .isometric
+                    .iter()
+                    .filter(|other| other.palette.as_ref() == Some(palette));
+                if sharing.count() < 2 {
+                    return Err(format!(
+                        "only isometric {} uses palette {palette:?}; a palette is named to share it",
+                        block.name
+                    ));
+                }
+            }
             if block.images.is_empty() && block.objects.is_empty() {
                 return Err(format!("isometric {} has no images", block.name));
             }

@@ -1,0 +1,14 @@
+# The earthquake scene's terrain and village, drawn by ../quake.py and converted by SIRCULATE.
+#
+# The two blocks are loaded apart but shown with one palette, which naming it in both arranges.
+
+[[isometric]]
+name = "quake"                          # Loaded into video memory whole
+palette = "terrain"
+images = ["ground.png", "front.png"]
+objects = [{ image = "village.png", base = [64, 0] }]
+
+[[isometric]]
+name = "quake_anim"                     # Stays on the cartridge; copied over tiles as the ground moves
+palette = "terrain"
+images = ["cliffs.png", "cracks.png"]

@@ -235,6 +235,48 @@ fn full(name: &str, picture: &Picture) -> Error {
     )
 }
 
+/// What goes into one block of tile data.
+#[derive(Debug, Clone, Copy)]
+pub struct Block<'a> {
+    pub name: &'a str,
+    pub pictures: &'a [Picture],
+    pub objects: &'a [Object],
+}
+
+/// The cells of a block's pictures, waiting for palettes.
+struct Cut<'a> {
+    sheets: Vec<(&'a Picture, Vec<Texels>, usize)>,
+    layouts: Vec<Layout<'a>>,
+}
+
+type Layout<'a> = (&'a Picture, BTreeMap<(i16, i16), Texels>);
+
+/// Cuts a block into cells, adding the colours they need to `demand`.
+fn cut_block<'a>(block: &Block<'a>, demand: &mut Demand<'a>) -> Result<Cut<'a>, Error> {
+    let mut sheets = Vec::new();
+    let mut count = 1;
+    for picture in block.pictures {
+        let (cells, trimmed) = cells(picture)?;
+        let named = cells.iter().enumerate();
+        demand.add(picture, named.map(|(n, c)| (format!("diamond {n}"), c)))?;
+        count += cells.len();
+        if count > MAX_ISOMETRIC_TILES {
+            return Err(full(block.name, picture));
+        }
+        sheets.push((picture, cells, trimmed));
+    }
+    let mut layouts = Vec::new();
+    for object in block.objects {
+        let cells = cells_of_object(object)?;
+        let named = cells
+            .iter()
+            .map(|((dv, du), c)| (format!("the cell at du {du}, dv {dv}"), c));
+        demand.add(&object.picture, named)?;
+        layouts.push((&object.picture, cells));
+    }
+    Ok(Cut { sheets, layouts })
+}
+
 /// Converts sheets of diamonds and pictures of objects into one block of tile data.
 ///
 /// Identical diamonds are not merged, so a program can work out tile numbers. An object's tiles
@@ -244,35 +286,39 @@ pub fn convert(
     pictures: &[Picture],
     objects: &[Object],
 ) -> Result<ConvertedDiamonds, Error> {
+    let block = Block {
+        name,
+        pictures,
+        objects,
+    };
+    let mut converted = convert_sharing(name, &[block])?;
+    Ok(converted.remove(0))
+}
+
+/// As [`convert`] for several blocks at once, which all get the same palettes, so that tiles of
+/// any of them can be shown by one layer. `palette` names the palettes in messages.
+pub fn convert_sharing(palette: &str, blocks: &[Block]) -> Result<Vec<ConvertedDiamonds>, Error> {
     let mut demand = Demand::default();
-    let mut sheets = Vec::new();
-    let mut count = 1;
-    for picture in pictures {
-        let (cells, trimmed) = cells(picture)?;
-        let named = cells.iter().enumerate();
-        demand.add(picture, named.map(|(n, c)| (format!("diamond {n}"), c)))?;
-        count += cells.len();
-        if count > MAX_ISOMETRIC_TILES {
-            return Err(full(name, picture));
-        }
-        sheets.push((picture, cells, trimmed));
-    }
-    let mut layouts = Vec::new();
-    for object in objects {
-        let cells = cells_of_object(object)?;
-        let named = cells
-            .iter()
-            .map(|((dv, du), c)| (format!("the cell at du {du}, dv {dv}"), c));
-        demand.add(&object.picture, named)?;
-        layouts.push((&object.picture, cells));
-    }
+    let cuts = blocks
+        .iter()
+        .map(|block| cut_block(block, &mut demand))
+        .collect::<Result<Vec<_>, _>>()?;
     let palettes =
-        pack(demand.sets).map_err(|e| over_budget(name, demand.counts.iter().copied(), &e))?;
+        pack(demand.sets).map_err(|e| over_budget(palette, demand.counts.iter().copied(), &e))?;
     let palettes: Vec<Vec<u16>> = palettes
         .into_iter()
         .map(|p| p.into_iter().collect())
         .collect();
+    blocks
+        .iter()
+        .zip(cuts)
+        .map(|(block, cut)| encode_block(block.name, cut, &palettes))
+        .collect()
+}
 
+/// Packs a block's cells into tiles and numbers them.
+fn encode_block(name: &str, cut: Cut, palettes: &[Vec<u16>]) -> Result<ConvertedDiamonds, Error> {
+    let Cut { sheets, layouts } = cut;
     let mut tiles = vec![0; usize::from(TILE_WORDS)];
     let mut known: HashMap<PackedTile, u16> = HashMap::from([([0; TILE_WORDS as usize], 0)]);
     let mut next = 1u16;
@@ -281,7 +327,7 @@ pub fn convert(
         let first_tile = usize::from(next);
         let mut entries = Vec::new();
         for cell in &cells {
-            let (words, select) = encode(cell, &palettes);
+            let (words, select) = encode(cell, palettes);
             tiles.extend_from_slice(&words);
             known.entry(words).or_insert(next);
             entries.push(next | select);
@@ -299,7 +345,7 @@ pub fn convert(
         let before = next;
         let mut pieces = Vec::new();
         for ((dv, du), cell) in cells {
-            let (words, select) = encode(&cell, &palettes);
+            let (words, select) = encode(&cell, palettes);
             let number = if let Some(number) = known.get(&words) {
                 *number
             } else {
@@ -327,7 +373,7 @@ pub fn convert(
     Ok(ConvertedDiamonds {
         name: name.to_owned(),
         tiles,
-        palettes: words(&palettes),
+        palettes: words(palettes),
         strips,
         stamps,
     })

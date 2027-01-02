@@ -86,11 +86,25 @@ pub fn convert(path: &Path) -> Result<Assets, Error> {
         .iter()
         .map(|s| sprites::convert(&s.name, s.size, &load(&s.images)?))
         .collect::<Result<_, _>>()?;
-    let isometric = manifest
-        .isometric
+    let isometric = convert_isometric(&manifest.isometric, root, load)?;
+    Ok(Assets {
+        tilesets,
+        sprites,
+        isometric,
+    })
+}
+
+/// The isometric blocks, in the manifest's order. Those that name one palette are converted
+/// together, so that they get the same colours in the same places.
+fn convert_isometric(
+    blocks: &[manifest::Isometric],
+    root: &Path,
+    load: impl Fn(&[PathBuf]) -> Result<Vec<image::Picture>, Error>,
+) -> Result<Vec<isometric::ConvertedDiamonds>, Error> {
+    let loaded = blocks
         .iter()
-        .map(|i| {
-            let objects = i
+        .map(|block| {
+            let objects = block
                 .objects
                 .iter()
                 .map(|o| {
@@ -100,14 +114,40 @@ pub fn convert(path: &Path) -> Result<Assets, Error> {
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            isometric::convert(&i.name, &load(&i.images)?, &objects)
+            Ok((load(&block.images)?, objects))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(Assets {
-        tilesets,
-        sprites,
-        isometric,
-    })
+        .collect::<Result<Vec<_>, Error>>()?;
+
+    let mut converted: Vec<Option<isometric::ConvertedDiamonds>> = vec![None; blocks.len()];
+    for (first, block) in blocks.iter().enumerate() {
+        if converted[first].is_some() {
+            continue;
+        }
+        let group: Vec<usize> = block.palette.as_ref().map_or_else(
+            || vec![first],
+            |palette| {
+                (first..blocks.len())
+                    .filter(|&i| blocks[i].palette.as_ref() == Some(palette))
+                    .collect()
+            },
+        );
+        let inputs: Vec<_> = group
+            .iter()
+            .map(|&i| isometric::Block {
+                name: &blocks[i].name,
+                pictures: &loaded[i].0,
+                objects: &loaded[i].1,
+            })
+            .collect();
+        let palette = block.palette.as_deref().unwrap_or(&block.name);
+        for (i, output) in group
+            .into_iter()
+            .zip(isometric::convert_sharing(palette, &inputs)?)
+        {
+            converted[i] = Some(output);
+        }
+    }
+    Ok(converted.into_iter().flatten().collect())
 }
 
 /// [`convert`], then the two files as text.

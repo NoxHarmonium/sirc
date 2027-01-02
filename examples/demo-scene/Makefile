@@ -11,7 +11,7 @@
 # SYSTEM_ROM. README.md says more, and what each scene tests.
 
 NAME=demo-scene
-EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o
+EXTRA_OBJECTS=lib.o quake.o pcb.o pcb_art.o music.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o iso.o city.o swell.o gull.o water.o quake_song.o quake_art.o quake_assets.o
 
 SYSTEM_ROM ?= ../../roms/system-rom.bin
 CARGO_ARGS=--manifest-path=../../sirc-vm/Cargo.toml
@@ -29,18 +29,36 @@ all: demo-scene.bin
 $(SYSTEM_ROM):
 	$(error No system ROM at $(SYSTEM_ROM). Set SYSTEM_ROM=path/to/rom.bin)
 
-%.o: %.sasm $(wildcard *.sinc ../common/*.sinc)
+# The earthquake's art: quake.py draws it, and SIRCULATE turns its pictures into tiles. Each makes
+# several files in one go, which &: tells Make (4.3 or later) so that a missing one is made again
+QUAKE_PNGS=$(addprefix quake-art/,ground.png front.png cliffs.png cracks.png village.png)
+
+quake_art.sasm quake_art.sinc $(QUAKE_PNGS) &: quake.py
+	python3 -B quake.py
+
+# The scene's maps and palette copies count on the terrain fitting one palette of 16 words
+quake_assets.sasm quake_assets.sinc &: $(QUAKE_PNGS) quake-art/quake_assets.toml
+	cargo run ${CARGO_ARGS} --bin sirculate -- build quake-art/quake_assets.toml --out-dir . --quiet
+	@grep -qx '.EQU $$QUAKE_ISO_PALETTES_WORDS #16' quake_assets.sinc \
+		|| { echo "demo-scene: the earthquake's terrain no longer fits one palette"; rm quake_assets.sasm quake_assets.sinc; false; }
+
+# The generated includes are only quake.o's
+SINCS=$(filter-out quake_art.sinc quake_assets.sinc,$(wildcard *.sinc ../common/*.sinc))
+
+quake.o: quake.sasm quake_art.sinc quake_assets.sinc
+
+%.o: %.sasm $(SINCS)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file $< --output-file $@
 
 # The board's textures go on the end of the cartridge, and then the header's length and CRC are filled in
 $(NAME).bin: $(NAME).o $(EXTRA_OBJECTS) pcb.py header.py segments.py $(wildcard pcb-*.png)
-	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
+	cargo run ${CARGO_ARGS} --no-default-features --bin linker -- --segment-offset ${CARTRIDGE_OFFSET} --map-file $(NAME).map --output-file $@ $(NAME).o $(EXTRA_OBJECTS)
 	python3 -B pcb.py append $@
 	python3 -B header.py $@
-	python3 -B segments.py $@ || { rm $@; false; }
+	python3 -B segments.py $(NAME).map || { rm $@; false; }
 
 # The main file is demo.sasm, not the $(NAME).sasm that sircle.mk expects
-demo-scene.o: demo.sasm $(wildcard *.sinc ../common/*.sinc)
+demo-scene.o: demo.sasm $(SINCS)
 	cargo run ${CARGO_ARGS} --no-default-features --bin assembler -- --input-file demo.sasm --output-file $@
 
 # No window. start.input presses A five times, to reach the ray tracer, and later holds Start to leave;
@@ -120,6 +138,7 @@ water quake-song:
 	rm $@.export drip.wav pluck.wav pad.wav flute.wav
 
 clean:
-	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).o iso.o lib.o font.o sunrise.o night.o ray.o sound.o ocean.o ambient.o music.o city.o swell.o gull.o quake.o quake_art.o water.o quake_song.o pcb.o pcb_art.o demo-scene.register-dump demo-scene.ram
+	rm -f $(NAME).bin $(NAME).bin.dbg $(NAME).map $(NAME).o $(EXTRA_OBJECTS) demo-scene.register-dump demo-scene.ram
+	rm -f quake_art.sasm quake_art.sinc quake_assets.sasm quake_assets.sinc quake-art/*.png
 
 .PHONY: all run play check check-pal check-region bench clean iso water quake-song
