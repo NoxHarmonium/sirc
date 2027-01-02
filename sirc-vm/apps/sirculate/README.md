@@ -113,7 +113,7 @@ and `<IMAGE>_COUNT`.
 ### Sharing a palette
 
 Each block has palettes of its own, and its entries only show correctly with them. To show tiles of two blocks on one
-layer, say animation frames copied over a level's tiles, give both the same `palette` name:
+layer, say frames on the cartridge that are copied over a level's tiles, give both the same `palette` name:
 
 ```toml
 [[isometric]]
@@ -126,6 +126,10 @@ name = "water_frames"
 palette = "terrain"
 images = ["water.png"]
 ```
+
+Sharing makes the palettes the same, not every tile's choice of one. A tile's palette is selected by its map entry, so
+copying only tile data over another tile (an animation) needs both to select the same palette. That is certain while
+the group's palette data is one palette, 16 words; otherwise compare bits 10 to 12 of the two entries.
 
 They are packed together, within one budget of 8 palettes, and `land_iso_palettes` and
 `water_frames_iso_palettes` then hold the same data, so either can be loaded.

@@ -28,7 +28,6 @@
 .EQU $GROUND_MAP                #0xCC00      ; its first map,
 .EQU $TILES                     #0xAC00      ; and for both layers' tiles its 16x16 tiles and the
                                             ; night's maps: 80 tiles
-.EQU $CRACK_SOURCES             #3648        ; Tile 57 of quake_anim: after 56 cliffs
 .EQU $SHOWN                     #0x4A20      ; The height whose tiles are in video memory
 .EQU $STEP                      #0x4A21      ; The height wanted, 0 to 7
 .EQU $SCROLL_X                  #0x4A22
@@ -521,7 +520,9 @@ SHFT[N] r2, LSL #3
 SUBR    r2, r1
 MOVR    r1, r2
 ADDI    r1, @quake_anim_iso_tiles
-ADDI    r1, #64
+MOVI    r3, $CLIFFS_TILE
+SHFT[N] r3, LSL #6              ; 64 words a tile
+ADDR    r1, r3
 MOVI    r2, @quake_anim_iso_tiles.u
 MOVI    r3, $QUAKE_CLIFF_SLOT
 SHFT[N] r3, LSL #6
@@ -532,7 +533,9 @@ BRSR    @lib_memcpy
 LOAD r1, (s)+
 SHFT[N] r1, LSL #7              ; 2 tiles, 128 words
 ADDI    r1, @quake_anim_iso_tiles
-ADDI    r1, $CRACK_SOURCES
+MOVI    r3, $CRACKS_TILE
+SHFT[N] r3, LSL #6
+ADDR    r1, r3
 MOVI    r2, @quake_anim_iso_tiles.u
 MOVI    r3, $TILES
 ADDI    r3, #64                 ; Tiles 1 and 2
