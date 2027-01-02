@@ -89,7 +89,19 @@ pub fn convert(path: &Path) -> Result<Assets, Error> {
     let isometric = manifest
         .isometric
         .iter()
-        .map(|i| isometric::convert(&i.name, &load(&i.images)?))
+        .map(|i| {
+            let objects = i
+                .objects
+                .iter()
+                .map(|o| {
+                    Ok(isometric::Object {
+                        picture: image::Picture::load(&root.join(&o.image))?,
+                        base: o.base,
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            isometric::convert(&i.name, &load(&i.images)?, &objects)
+        })
         .collect::<Result<_, _>>()?;
     Ok(Assets {
         tilesets,
