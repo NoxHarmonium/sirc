@@ -199,6 +199,9 @@ fn the_song_and_its_samples_are_never_written_over() {
         ("render", "link.wav"),
         ("export", "hit.wav"),
         ("export", "song.erence"),
+        // Through directories that do not exist yet.
+        ("render", "a/../hit.wav"),
+        ("export", "b/../song.erence"),
     ] {
         let out = dir.join(out);
         let out = run(&[command, path, "-o", out.to_str().unwrap(), "--force"]);
@@ -210,6 +213,16 @@ fn the_song_and_its_samples_are_never_written_over() {
         );
     }
     assert_eq!(std::fs::read(&sample).unwrap(), before);
+
+    // Nor is another recording replaced that way, without `--force`.
+    let other = dir.join("other.wav");
+    sirc_umf::wav::write_wav(&other, &[(1, 1)], 31_960).unwrap();
+    let before = std::fs::read(&other).unwrap();
+    let out = dir.join("c/../other.wav");
+    assert!(!run(&["render", path, "-o", out.to_str().unwrap()])
+        .status
+        .success());
+    assert_eq!(std::fs::read(&other).unwrap(), before);
 }
 
 #[test]

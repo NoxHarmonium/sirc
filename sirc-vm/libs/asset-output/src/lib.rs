@@ -60,6 +60,7 @@ fn check(path: &Path, header: &str, force: bool) -> Result<(), Error> {
 
 /// Writes one generated file, with the same care as [`write`]. `header` is its first line.
 pub fn write_file(contents: &str, header: &str, path: &Path, force: bool) -> Result<(), Error> {
+    create_parent(path)?;
     check(path, header, force)?;
     replace(path, text(contents))
 }
@@ -70,14 +71,22 @@ pub fn replace(
     path: &Path,
     contents: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), Error> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(io(dir))?;
-    }
+    create_parent(path)?;
     let staged = stage(path, contents)?;
     std::fs::rename(&staged, path).map_err(|e| {
         let _ = std::fs::remove_file(&staged);
         io(path)(e)
     })
+}
+
+/// Creates the directory `path` is in, if need be.
+///
+/// Do this before asking what is at `path`: until its directory exists, a path such as
+/// `new/../old` looks free, and stops being so once the directory is made.
+pub fn create_parent(path: &Path) -> Result<(), Error> {
+    path.parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), |dir| std::fs::create_dir_all(dir).map_err(io(dir)))
 }
 
 /// A complete new file beside `path`, ready to be renamed over it.
@@ -112,11 +121,9 @@ pub fn write(
     force: bool,
 ) -> Result<[PathBuf; 2], Error> {
     let paths = ["sasm", "sinc"].map(|extension| base.with_extension(extension));
+    create_parent(base)?;
     for path in &paths {
         check(path, header, force)?;
-    }
-    if let Some(dir) = base.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(io(dir))?;
     }
     let first = stage(&paths[0], text(assembly))?;
     let second = stage(&paths[1], text(constants)).inspect_err(|_| {
@@ -133,6 +140,16 @@ mod tests {
     use super::*;
 
     const HEADER: &str = ";; Made by a tool.\n";
+
+    #[test]
+    fn a_path_through_a_missing_directory_is_still_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mine.sasm"), "; mine\n").unwrap();
+        let base = dir.path().join("build/../mine");
+        assert!(write(HEADER, HEADER, HEADER, &base, false).is_err());
+        let path = dir.path().join("other/../mine.sasm");
+        assert!(write_file(HEADER, HEADER, &path, false).is_err());
+    }
 
     #[test]
     fn a_failed_write_leaves_the_old_file_and_nothing_else() {

@@ -38,6 +38,8 @@ fn identity(path: &Path) -> Option<std::path::PathBuf> {
 
 /// Refuses to write over the song or a sample it plays, forced or not.
 fn refuse_inputs(path: &Path, song: &Song, out: &Path) -> Result<(), Error> {
+    // So that a path such as `new/../song.erence` is seen for what it will be.
+    asset_output::create_parent(out).map_err(|e| Error::input(out, e.to_string()))?;
     let Some(target) = identity(out) else {
         return Ok(());
     };
