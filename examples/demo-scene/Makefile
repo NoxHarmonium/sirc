@@ -91,7 +91,7 @@ check-region: run
 # one sample.
 iso:
 	python3 -B choir.py
-	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export iso.export iso.erence
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p sircumspect -- export iso.erence -o iso.export
 	python3 -B music.py iso iso.export > iso.sasm
 	rm iso.export choir.wav
 
@@ -101,13 +101,13 @@ iso:
 song:
 	python3 -B ride.py
 	sed 's|path=.*sfx_aaaaa\.wav$$|path=ride.wav|' "$(SONG)" > city.copy.erence
-	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export city.export city.copy.erence
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p sircumspect -- export city.copy.erence -o city.export
 	python3 -B music.py city city.export > city.sasm
 	rm city.export city.copy.erence ride.wav
 
 # Re-exports the sunrise scene's song after an edit to swell.erence
 swell:
-	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export swell.export swell.erence
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p sircumspect -- export swell.erence -o swell.export
 	python3 -B music.py swell swell.export > swell.sasm
 	rm swell.export
 
@@ -115,7 +115,7 @@ swell:
 # makes their samples.
 water quake-song:
 	python3 -B sounds.py
-	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p erence -- --export $@.export $(@:-song=).erence
+	cargo run --release --manifest-path ../../sirc-vm/Cargo.toml -p sircumspect -- export $(@:-song=).erence -o $@.export
 	python3 -B music.py $(@:-song=) $@.export > $(subst -,_,$@).sasm
 	rm $@.export drip.wav pluck.wav pad.wav flute.wav
 

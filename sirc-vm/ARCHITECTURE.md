@@ -14,7 +14,7 @@ Crates are grouped by role. `devices/generic/` is not specific to the console an
 | --- | --- | --- | --- |
 | `apps/sirc-vm` | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
 | `apps/sircnet` | `sircnet` | lib + bin | The SIRCNET service emulator: a modem and the dial-in service, over TCP, for a console's `--serial-b` (`PROTOCOL.md` there) |
-| `apps/sircumspect` | `sircumspect` | lib + bin | SIRCUMSPECT, the sound converter: WAV files to SIRCAS sample data as assembly |
+| `apps/sircumspect` | `sircumspect` | lib + bin | SIRCUMSPECT, the sound converter: WAV files to SIRCAS sample data, and ERENCE songs to assembly or WAV |
 | `apps/toolchain` | `toolchain` | lib + bins | `assembler`, `linker` and `sirclet` (sends a program to the monitor). nom parsers, object files in postcard format |
 | `apps/erence` | `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
 | `apps/sirculate` | `sirculate` | lib + bin | SIRCULATE, the asset converter: PNG pictures to SIRCADA tiles, palettes and tilemaps as assembly |

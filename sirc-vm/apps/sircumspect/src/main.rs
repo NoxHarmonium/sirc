@@ -3,10 +3,11 @@
 #![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![deny(warnings)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use sircumspect::song;
 
 /// SIRC Unified Music Sample Processing, Editing and Conversion Tool.
 #[derive(Parser)]
@@ -33,18 +34,37 @@ enum Command {
         #[arg(short, long)]
         quiet: bool,
     },
+    /// Writes an ERENCE song as assembly.
+    Export {
+        song: PathBuf,
+        /// Beside the song as `<name>.sasm` if not given.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Replace the file even if it is not an export.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Plays an ERENCE song into a WAV file.
+    Render {
+        song: PathBuf,
+        /// Beside the song as `<name>.wav` if not given.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Replace the file even if it is not a rendered song.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
-fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    let Command::Build {
-        manifest,
-        out_dir,
-        force,
-        quiet,
-    } = args.command;
-    let banks = sircumspect::convert(&manifest)?;
+fn build(
+    manifest: &Path,
+    out_dir: Option<&Path>,
+    force: bool,
+    quiet: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let banks = sircumspect::convert(manifest)?;
     let base = out_dir.map_or_else(
-        || manifest.clone(),
+        || manifest.to_owned(),
         |dir| dir.join(manifest.file_name().unwrap_or_default()),
     );
     let (assembly, constants) = sircumspect::emit(&banks);
@@ -57,6 +77,37 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    match args.command {
+        Command::Build {
+            manifest,
+            out_dir,
+            force,
+            quiet,
+        } => build(&manifest, out_dir.as_deref(), force, quiet),
+        Command::Export {
+            song,
+            output,
+            force,
+        } => {
+            let out = output.unwrap_or_else(|| song.with_extension("sasm"));
+            let usage = song::export(&song, &out, force)?;
+            println!("{}: {usage}", out.display());
+            Ok(())
+        }
+        Command::Render {
+            song,
+            output,
+            force,
+        } => {
+            let out = output.unwrap_or_else(|| song.with_extension("wav"));
+            let length = song::render_wav(&song, &out, force)?;
+            println!("{}: {length}", out.display());
+            Ok(())
+        }
+    }
 }
 
 fn main() -> ExitCode {

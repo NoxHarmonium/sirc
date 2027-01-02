@@ -1,7 +1,7 @@
 ; Plays a song exported by ERENCE on SIRCAS.
 ;
 ; The exported data (erence_image, erence_regs and erence_done_mask) is linked in from demo.sasm, which
-; the Makefile makes from demo.erence with `erence --export`. The loader copies the audio memory image
+; the Makefile makes from demo.erence with `sircumspect export`. The loader copies the audio memory image
 ; into the chip's window, makes the register writes (the last of them start the sequencers), waits
 ; until every sequence has run to its END, lets the last notes ring out and asks the VM to exit.
 ;

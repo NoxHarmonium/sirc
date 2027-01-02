@@ -1,7 +1,7 @@
 # SIRCUMSPECT
 
 **SIRC** **U**nified **M**usic **S**ample **P**rocessing, **E**diting and **C**onversion **T**ool: turns recorded
-sounds into sample data for SIRCAS. It is the command line of SIRCUMF, beside the ERENCE editor (`apps/erence`).
+sounds and ERENCE songs into data for SIRCAS. It is the command line of SIRCUMF, beside the ERENCE editor (`apps/erence`).
 Pictures are SIRCULATE's job.
 
 ```bash
@@ -9,6 +9,16 @@ cargo run -p sircumspect -- build sounds.toml    # writes sounds.sasm and sounds
 ```
 
 `--out-dir`, `--force` and `--quiet` work as they do for SIRCULATE: only files SIRCUMSPECT wrote are replaced.
+
+## Songs
+
+```bash
+cargo run -p sircumspect -- export song.erence    # writes song.sasm
+cargo run -p sircumspect -- render song.erence    # writes song.wav
+```
+
+`-o` names another output. `export` only replaces an earlier export, and `render` only an earlier render, so a
+recording the song uses is safe; `--force` overrides. The export's tables are described in the ERENCE README.
 
 ## The manifest
 

@@ -11,7 +11,7 @@ How it fits together:
 
 1. `demo.erence` is the song: six channels of rows (a lead, a bass, a hat, a kick and a vibrato source). Open it in
    the editor with `cargo run --release -p erence -- demo.erence`, change it, and save it.
-2. `erence --export demo.sasm demo.erence` turns it into assembly data: `erence_image` (the chip's memory: instruments,
+2. `sircumspect export demo.erence -o demo.sasm` turns it into assembly data: `erence_image` (the chip's memory: instruments,
    pitch tables, sample data and one sequence per channel), `erence_regs` (the register writes that set the chip up and,
    last, start the sequencers) and `erence_done_mask` (the `SEQ_DONE` bits set when the song has played to its end).
 3. `play.sasm` is the program. It copies the image into the chip's memory window (`0x0080_8000`), makes the register

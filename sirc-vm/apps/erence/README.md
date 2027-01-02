@@ -8,9 +8,11 @@ instruments, and play it back through the SIRCAS reference model. You export it 
 
 ```bash
 cargo run --release -p erence -- song.erence          # edit (starts a new song if the file does not exist)
-cargo run --release -p erence -- --render out.wav song.erence
-cargo run --release -p erence -- --export out.sasm song.erence
+cargo run --release -p sircumspect -- render song.erence -o out.wav
+cargo run --release -p sircumspect -- export song.erence -o out.sasm
 ```
+
+Rendering and exporting from the command line are SIRCUMSPECT's job (`apps/sircumspect`).
 
 ## Using it
 
@@ -141,7 +143,7 @@ tab to turn it into one.
 
 ## Exporting
 
-`--export` (or Ctrl-E) writes two tables of 16-bit words, packed two to a `.DQ` slot so they are consecutive words in
+`sircumspect export` (or Ctrl-E in the editor) writes two tables of 16-bit words, packed two to a `.DQ` slot so they are consecutive words in
 memory:
 
 * `:erence_image`: a count, then the audio memory words to copy into the device window at offset `0x8000`.

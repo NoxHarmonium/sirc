@@ -58,6 +58,16 @@ fn check(path: &Path, header: &str, force: bool) -> Result<(), Error> {
     Err(Error::NotGenerated(path.to_owned()))
 }
 
+/// Writes one generated file, with the same care as [`write`]. `header` is its first line.
+pub fn write_file(text: &str, header: &str, path: &Path, force: bool) -> Result<(), Error> {
+    check(path, header, force)?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(io(dir))?;
+    }
+    let staged = stage(path, text)?;
+    std::fs::rename(staged, path).map_err(io(path))
+}
+
 /// A complete copy of `text` beside `path`, ready to be renamed over it.
 fn stage(path: &Path, text: &str) -> Result<PathBuf, Error> {
     let mut name = path.as_os_str().to_owned();
