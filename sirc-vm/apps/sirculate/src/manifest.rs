@@ -13,12 +13,14 @@
 //! [[isometric]]
 //! name = "land"
 //! images = ["track.png"]               # a grid of 32 by 16 cells, one diamond in each
+//! objects = [{ image = "station.png", base = [48, 40] }]   # whole pictures, cut up
 //! ```
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 
 use crate::sprites::SpriteSize;
 use crate::Error;
@@ -39,7 +41,32 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct Isometric {
     pub name: String,
+    #[serde(default)]
     pub images: Vec<PathBuf>,
+    #[serde(default)]
+    pub objects: Vec<Object>,
+}
+
+/// A picture of a whole object, to cut into isometric tiles.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Object {
+    pub image: PathBuf,
+    /// `[x, y]` in the picture of the top point of the base diamond.
+    #[serde(deserialize_with = "point")]
+    pub base: (i32, i32),
+}
+
+/// Exactly two numbers. A tuple would ignore any after the second.
+fn point<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(i32, i32), D::Error> {
+    let numbers = Vec::<i32>::deserialize(deserializer)?;
+    match numbers[..] {
+        [x, y] => Ok((x, y)),
+        _ => Err(D::Error::custom(format!(
+            "base is [x, y], not {} numbers",
+            numbers.len()
+        ))),
+    }
 }
 
 /// Pictures of frames that share one block of sprite tile data.
@@ -132,12 +159,15 @@ impl Manifest {
             }
         }
         for block in &self.isometric {
-            if block.images.is_empty() {
+            if block.images.is_empty() && block.objects.is_empty() {
                 return Err(format!("isometric {} has no images", block.name));
             }
             claim(&mut taken, &block.name, &["iso_tiles", "iso_palettes"])?;
             for image in &block.images {
                 claim(&mut taken, &stem(image), &["entries", "tile", "count"])?;
+            }
+            for object in &block.objects {
+                claim(&mut taken, &stem(&object.image), &["stamp", "cells"])?;
             }
         }
         Ok(())

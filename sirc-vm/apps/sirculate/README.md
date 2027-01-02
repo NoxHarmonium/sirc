@@ -30,6 +30,7 @@ images = ["player.png", "slime.png"]
 [[isometric]]
 name = "land"
 images = ["ground.png", "track.png"]      # sheets of diamonds, for Modes 2 and 3
+objects = [{ image = "station.png", base = [48, 40] }]
 ```
 
 The pictures of one tileset share tiles and palettes, so one background layer can show any of them. A tile that
@@ -109,7 +110,21 @@ To place diamond `n` of `track`, write word `n` of `track_entries` to a cell of 
 it or bit 14 to lighten it. The constants are `<NAME>_ISO_TILES_WORDS`, `<NAME>_ISO_PALETTES_WORDS`, and `<IMAGE>_TILE`
 and `<IMAGE>_COUNT`.
 
-Not supported yet: 2-bit tiles, and cutting a whole screen-space picture into a map.
+### Objects
+
+An object is a picture of anything bigger than a diamond, such as a station, drawn as it should look on screen. It can
+be any shape, up to 512 by 512, with alpha 0 around it. `base` is the pixel `[x, y]`, inside the picture, where the top point
+of the diamond it stands on is (for an object on several cells, the top point of its rearmost one). SIRCULATE cuts the
+picture along the diamonds from there, drops the empty ones and shares tiles that are the same, including with the
+sheets.
+
+`<image>_stamp` holds three words a cell: `du`, `dv` and the tilemap entry; `<IMAGE>_CELLS` is the number of cells. To
+put the object at cell `(u, v)`, write each entry to cell `(u + du, v + dv)`: column `u`, row `v`, wrapped to the map.
+The offsets can be negative. An object so long that it wraps onto itself on some map size is
+reported by the build. A cell holds one tile, so an entry replaces what was there: put objects on background 1
+over ground on background 2, and note that two tall objects whose pictures share a cell cannot both be stamped.
+
+Not supported yet: 2-bit tiles.
 
 ## Pictures
 

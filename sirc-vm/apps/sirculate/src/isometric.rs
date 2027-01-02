@@ -1,7 +1,7 @@
-//! Cutting sheets of diamonds into isometric tiles for Modes 2 and 3.
+//! Cutting sheets of diamonds, and pictures of whole objects, into isometric tiles for Modes 2 and 3.
 //! Spec: SIRCADA chapter Mode 2.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use device_sircada::iso::{pack_tile, texel_at, TILE_WORDS};
 
@@ -34,6 +34,51 @@ pub struct Diamonds {
     pub trimmed: usize,
 }
 
+/// A picture of a whole object, of any shape.
+#[derive(Debug, Clone)]
+pub struct Object {
+    pub picture: Picture,
+    /// The pixel (x, y) of the picture where the top point of the object's base diamond is.
+    pub base: (i32, i32),
+}
+
+/// One cell of an object's layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    /// The cell, counted along the map from the one whose diamond has its top point at the base.
+    pub du: i16,
+    pub dv: i16,
+    /// The tilemap entry: tile number and palette.
+    pub entry: u16,
+}
+
+/// The tilemap entries that draw one object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp {
+    pub name: String,
+    /// The cells with something in them, by `dv` and then `du`.
+    pub pieces: Vec<Piece>,
+    /// Tiles this object added to the block; the rest it shares.
+    pub new_tiles: usize,
+}
+
+/// The sizes a map can be, in cells across and down.
+pub const MAP_SIZES: [(i16, i16); 4] = [(32, 32), (64, 32), (32, 64), (64, 64)];
+
+impl Stamp {
+    /// Whether, on a map this size, two cells of the object wrap onto one and differ.
+    #[must_use]
+    pub fn overwrites_itself(&self, width: i16, height: i16) -> bool {
+        let mut cells = HashMap::new();
+        self.pieces.iter().any(|piece| {
+            let cell = (piece.du.rem_euclid(width), piece.dv.rem_euclid(height));
+            cells
+                .insert(cell, piece.entry)
+                .is_some_and(|other| other != piece.entry)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertedDiamonds {
     pub name: String,
@@ -42,6 +87,7 @@ pub struct ConvertedDiamonds {
     /// 16 words a palette. Entry 0 of each is never shown and is 0.
     pub palettes: Vec<u16>,
     pub strips: Vec<Diamonds>,
+    pub stamps: Vec<Stamp>,
 }
 
 /// The colours of one cell, by texel: `[v][u]`.
@@ -96,78 +142,186 @@ fn cells(picture: &Picture) -> Result<(Vec<Texels>, usize), Error> {
     Ok((cells, trimmed))
 }
 
+/// The cells an object covers, keyed by `(dv, du)`.
+fn cells_of_object(object: &Object) -> Result<BTreeMap<(i16, i16), Texels>, Error> {
+    let picture = &object.picture;
+    let (left, top) = object.base;
+    let (width, height) = (picture.width(), picture.height());
+    let inside = |at: i32, size: usize| usize::try_from(at).is_ok_and(|at| at < size);
+    if !(inside(left, width) && inside(top, height)) {
+        return Err(Error::input(
+            picture.path(),
+            format!("base [{left}, {top}] is outside the {width} by {height} picture"),
+        ));
+    }
+    let mut cells = BTreeMap::new();
+    for (y, row) in (0i32..).zip(0..picture.height()) {
+        for (x, column) in (0i32..).zip(0..picture.width()) {
+            let Some(colour) = picture.pixel(column, row) else {
+                continue;
+            };
+            // The base and the pixel are both inside the picture, so the offsets are small.
+            let (u, v) = texel_at(x - left, y - top);
+            let cell = |texel: i32| i16::try_from(texel >> 4).expect("a picture is 512 pixels");
+            let offset = (cell(v), cell(u));
+            let texels: &mut Texels = cells.entry(offset).or_insert([[None; 16]; 16]);
+            let (u, v) = (u.rem_euclid(16), v.rem_euclid(16));
+            texels[v.unsigned_abs() as usize][u.unsigned_abs() as usize] = Some(colour);
+        }
+    }
+    if cells.is_empty() {
+        return Err(Error::input(picture.path(), "there is nothing in it"));
+    }
+    Ok(cells)
+}
+
 fn colours(texels: &Texels) -> BTreeSet<u16> {
     texels.iter().flatten().copied().flatten().collect()
 }
 
-/// Converts sheets of diamonds that share one block of tile data. Identical diamonds are not
-/// merged, so a program can work out tile numbers.
-pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedDiamonds, Error> {
-    let mut sheets = Vec::new();
-    let mut sets = Vec::new();
-    // Colours inside the diamonds of each picture, which is what an artist can act on.
-    let mut counts = Vec::new();
-    let mut count = 1;
-    for picture in pictures {
-        let (cells, trimmed) = cells(picture)?;
-        for (n, cell) in cells.iter().enumerate() {
+/// The colour sets to pack, and what each picture asked for if they do not fit.
+#[derive(Default)]
+struct Demand<'a> {
+    sets: Vec<BTreeSet<u16>>,
+    counts: Vec<(&'a Picture, usize)>,
+}
+
+impl<'a> Demand<'a> {
+    fn add<'t>(
+        &mut self,
+        picture: &'a Picture,
+        cells: impl IntoIterator<Item = (String, &'t Texels)>,
+    ) -> Result<(), Error> {
+        let mut all = BTreeSet::<u16>::new();
+        for (which, cell) in cells {
             let set = colours(cell);
             if set.len() > MAX_COLOURS {
                 return Err(Error::input(
                     picture.path(),
                     format!(
-                        "diamond {n} has {} colours, and a tile can have {MAX_COLOURS}",
+                        "{which} has {} colours, and a tile can have {MAX_COLOURS}",
                         set.len()
                     ),
                 ));
             }
+            all.extend(&set);
             if !set.is_empty() {
-                sets.push(set);
+                self.sets.push(set);
             }
         }
-        counts.push(
-            cells
-                .iter()
-                .flat_map(colours)
-                .collect::<BTreeSet<_>>()
-                .len(),
-        );
+        self.counts.push((picture, all.len()));
+        Ok(())
+    }
+}
+
+type PackedTile = [u16; TILE_WORDS as usize];
+
+/// A tile in the staircase format, and the palette its entry selects.
+fn encode(cell: &Texels, palettes: &[Vec<u16>]) -> (PackedTile, u16) {
+    let (select, palette) = select_palette(palettes, &colours(cell));
+    let values = cell.map(|row| row.map(|colour| colour_index(palette, colour)));
+    (pack_tile(&values), select << 10)
+}
+
+fn name_of(picture: &Picture) -> String {
+    let stem = picture.path().file_stem().unwrap_or_default();
+    stem.to_string_lossy().into_owned()
+}
+
+fn full(name: &str, picture: &Picture) -> Error {
+    Error::input(
+        picture.path(),
+        format!("{name:?} needs more than {MAX_ISOMETRIC_TILES} tiles, the empty one included"),
+    )
+}
+
+/// Converts sheets of diamonds and pictures of objects into one block of tile data.
+///
+/// Identical diamonds are not merged, so a program can work out tile numbers. An object's tiles
+/// are shared with any that are already the same.
+pub fn convert(
+    name: &str,
+    pictures: &[Picture],
+    objects: &[Object],
+) -> Result<ConvertedDiamonds, Error> {
+    let mut demand = Demand::default();
+    let mut sheets = Vec::new();
+    let mut count = 1;
+    for picture in pictures {
+        let (cells, trimmed) = cells(picture)?;
+        let named = cells.iter().enumerate();
+        demand.add(picture, named.map(|(n, c)| (format!("diamond {n}"), c)))?;
         count += cells.len();
         if count > MAX_ISOMETRIC_TILES {
-            return Err(Error::input(
-                picture.path(),
-                format!(
-                    "{name:?} needs more than {MAX_ISOMETRIC_TILES} tiles, the empty one included"
-                ),
-            ));
+            return Err(full(name, picture));
         }
         sheets.push((picture, cells, trimmed));
     }
-    let palettes = pack(sets).map_err(|e| over_budget(name, pictures.iter().zip(counts), &e))?;
+    let mut layouts = Vec::new();
+    for object in objects {
+        let cells = cells_of_object(object)?;
+        let named = cells
+            .iter()
+            .map(|((dv, du), c)| (format!("the cell at du {du}, dv {dv}"), c));
+        demand.add(&object.picture, named)?;
+        layouts.push((&object.picture, cells));
+    }
+    let palettes =
+        pack(demand.sets).map_err(|e| over_budget(name, demand.counts.iter().copied(), &e))?;
     let palettes: Vec<Vec<u16>> = palettes
         .into_iter()
         .map(|p| p.into_iter().collect())
         .collect();
 
     let mut tiles = vec![0; usize::from(TILE_WORDS)];
+    let mut known: HashMap<PackedTile, u16> = HashMap::from([([0; TILE_WORDS as usize], 0)]);
+    let mut next = 1u16;
     let mut strips = Vec::new();
-    let mut next = 1;
     for (picture, cells, trimmed) in sheets {
+        let first_tile = usize::from(next);
         let mut entries = Vec::new();
-        for (number, cell) in (next..).zip(&cells) {
-            let (select, palette) = select_palette(&palettes, &colours(cell));
-            let values = cell.map(|row| row.map(|colour| colour_index(palette, colour)));
-            tiles.extend(pack_tile(&values));
-            entries.push(u16::try_from(number).expect("at most MAX_TILES") | (select << 10));
+        for cell in &cells {
+            let (words, select) = encode(cell, &palettes);
+            tiles.extend_from_slice(&words);
+            known.entry(words).or_insert(next);
+            entries.push(next | select);
+            next += 1;
         }
-        let stem = picture.path().file_stem().unwrap_or_default();
         strips.push(Diamonds {
-            name: stem.to_string_lossy().into_owned(),
-            first_tile: next,
+            name: name_of(picture),
+            first_tile,
             entries,
             trimmed,
         });
-        next += cells.len();
+    }
+    let mut stamps = Vec::new();
+    for (picture, cells) in layouts {
+        let before = next;
+        let mut pieces = Vec::new();
+        for ((dv, du), cell) in cells {
+            let (words, select) = encode(&cell, &palettes);
+            let number = if let Some(number) = known.get(&words) {
+                *number
+            } else {
+                if usize::from(next) == MAX_ISOMETRIC_TILES {
+                    return Err(full(name, picture));
+                }
+                tiles.extend_from_slice(&words);
+                known.insert(words, next);
+                next += 1;
+                next - 1
+            };
+            pieces.push(Piece {
+                du,
+                dv,
+                entry: number | select,
+            });
+        }
+        stamps.push(Stamp {
+            name: name_of(picture),
+            pieces,
+            new_tiles: usize::from(next - before),
+        });
     }
 
     Ok(ConvertedDiamonds {
@@ -175,5 +329,6 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedDiamonds, Er
         tiles,
         palettes: words(&palettes),
         strips,
+        stamps,
     })
 }

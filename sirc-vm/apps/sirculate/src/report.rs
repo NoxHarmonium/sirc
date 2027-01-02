@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use device_sircada::iso::TILE_WORDS;
 
-use crate::isometric::{MAX_ISOMETRIC_TILES, VIDEO_MEMORY_WORDS};
+use crate::isometric::{MAP_SIZES, MAX_ISOMETRIC_TILES, VIDEO_MEMORY_WORDS};
 use crate::palette::MAX_PALETTES;
 use crate::sprites::MAX_SPRITE_TILES;
 use crate::tiles::MAX_TILES;
@@ -94,8 +94,27 @@ pub fn report(assets: &Assets) -> String {
             }
             out.push('\n');
         }
+        for stamp in &block.stamps {
+            let _ = writeln!(
+                out,
+                "  {:<16} {:>3} cells     {:>4} new tiles",
+                stamp.name,
+                stamp.pieces.len(),
+                stamp.new_tiles
+            );
+            for (width, height) in MAP_SIZES {
+                if stamp.overwrites_itself(width, height) {
+                    let _ = writeln!(
+                        out,
+                        "  Warning: {} overwrites itself on a {width}x{height} map.",
+                        stamp.name
+                    );
+                }
+            }
+        }
         let entries: usize = block.strips.iter().map(|s| s.entries.len()).sum();
-        let words = block.tiles.len() + block.palettes.len() + entries;
+        let pieces: usize = block.stamps.iter().map(|s| s.pieces.len()).sum();
+        let words = block.tiles.len() + block.palettes.len() + entries + 3 * pieces;
         total += words;
         let _ = writeln!(
             out,

@@ -2,7 +2,7 @@
 
 use device_sircada::iso::{map_geometry, sample, texel_at};
 use sirculate::image::Picture;
-use sirculate::isometric::{convert, TOP_COLUMN};
+use sirculate::isometric::{convert, Object, TOP_COLUMN};
 use sirculate::Assets;
 use toolchain::data::object::try_build_object_from_sources;
 use toolchain::data::sources::Sources;
@@ -32,7 +32,7 @@ fn a_placed_diamond_is_shown_as_it_was_drawn() {
     let colour = |x: usize, y: usize| u16::try_from((x + 3 * y) % 15 + 1).unwrap();
     // Two diamonds: the second is the one placed.
     let sheet = picture("t.png", 64, 16, |x, y| inside(x, y).then(|| colour(x, y)));
-    let block = convert("land", &[sheet]).unwrap();
+    let block = convert("land", &[sheet], &[]).unwrap();
     let entry = block.strips[0].entries[1];
     assert_eq!(entry & 0x3FF, 2);
 
@@ -76,7 +76,7 @@ fn a_palette_error_counts_only_what_is_in_the_diamonds() {
         };
         Some(u16::try_from(colour).unwrap())
     });
-    let message = convert("land", &[sheet]).unwrap_err().to_string();
+    let message = convert("land", &[sheet], &[]).unwrap_err().to_string();
     assert!(message.contains("p.png  135 colours"), "{message}");
 }
 
@@ -92,7 +92,7 @@ fn a_block_bigger_than_video_memory_warns_and_one_too_big_to_measure_is_refused(
         let assets = Assets {
             tilesets: vec![],
             sprites: vec![],
-            isometric: vec![convert("land", &[full(diamonds)]).unwrap()],
+            isometric: vec![convert("land", &[full(diamonds)], &[]).unwrap()],
         };
         sirculate::report::report(&assets)
     };
@@ -103,9 +103,9 @@ fn a_block_bigger_than_video_memory_warns_and_one_too_big_to_measure_is_refused(
     assert!(over.contains("Warning"), "{over}");
 
     let two = [full(512), full(511)];
-    let message = convert("land", &two).unwrap_err().to_string();
+    let message = convert("land", &two, &[]).unwrap_err().to_string();
     assert!(message.contains("more than 1023 tiles"), "{message}");
-    assert!(convert("land", &[full(512), full(510)]).is_ok());
+    assert!(convert("land", &[full(512), full(510)], &[]).is_ok());
 }
 
 #[test]
@@ -121,13 +121,119 @@ fn the_template_has_transparent_diamonds_and_opaque_gaps() {
 }
 
 #[test]
+fn a_stamped_object_is_shown_as_it_was_drawn() {
+    // A shape that is no diamond, taller than its base, with a hole in it.
+    let colour = |x: usize, y: usize| {
+        let hole = (30..40).contains(&x) && (20..30).contains(&y);
+        (x > 3 && !hole).then(|| u16::try_from((x / 5 + y / 7) % 15 + 1).unwrap())
+    };
+    let object = Object {
+        picture: picture("station.png", 70, 53, colour),
+        base: (33, 21),
+    };
+    let block = convert("land", &[], &[object]).unwrap();
+    let stamp = &block.stamps[0];
+    assert!(stamp.pieces.iter().any(|p| p.du < 0 || p.dv < 0));
+
+    // Stamp it on a map at 0 with its base at cell (10, 10), tiles at 0x1000.
+    let mut map = [0u16; 1024];
+    for piece in &stamp.pieces {
+        let (u, v) = (10 + piece.du, 10 + piece.dv);
+        map[usize::try_from(v * 32 + u).unwrap()] = piece.entry;
+    }
+    let read = |address: u16| match address {
+        0x1000.. => block.tiles[usize::from(address - 0x1000)],
+        _ => map[usize::from(address)],
+    };
+    let geometry = map_geometry(false, false);
+    // The plane pixel of the top point of cell (10, 10).
+    let (left, top) = (0, 160);
+    for y in 0..53usize {
+        for x in 0..70usize {
+            let plane_x = left + i32::try_from(x).unwrap() - 33;
+            let plane_y = top + i32::try_from(y).unwrap() - 21;
+            let (value, entry) = sample(&read, geometry, 0, 0x1000, plane_x, plane_y);
+            let palette = &block.palettes[usize::from((entry >> 10) & 7) * 16..][..16];
+            let shown = (value != 0).then(|| palette[usize::from(value)]);
+            assert_eq!(shown, colour(x, y), "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn objects_share_tiles_that_are_the_same() {
+    let object = |name: &str| Object {
+        picture: picture(name, 128, 64, |_, _| Some(1)),
+        base: (64, 0),
+    };
+    let block = convert("land", &[], &[object("a.png"), object("b.png")]).unwrap();
+    let [a, b] = &block.stamps[..] else {
+        panic!("two stamps");
+    };
+    assert_eq!(a.pieces, b.pieces);
+    assert!(a.new_tiles < a.pieces.len());
+    assert_eq!(b.new_tiles, 0);
+}
+
+#[test]
+fn a_base_outside_the_picture_is_refused() {
+    for base in [(-1, 0), (96, 0), (48, 400), (i32::MIN, 0)] {
+        let object = Object {
+            picture: picture("station.png", 96, 56, |_, _| Some(1)),
+            base,
+        };
+        let message = convert("land", &[], &[object]).unwrap_err().to_string();
+        assert!(
+            message.contains("outside the 96 by 56 picture"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_base_is_exactly_two_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("assets.toml");
+    for base in ["[1]", "[1, 2, 3]", "[1, 2, \"oops\"]"] {
+        let text = format!(
+            "[[isometric]]\nname = \"land\"\nobjects = [{{ image = \"a.png\", base = {base} }}]\n"
+        );
+        std::fs::write(&manifest, text).unwrap();
+        let message = sirculate::build(&manifest).unwrap_err().to_string();
+        assert!(!message.contains("a.png:"), "{base}: {message}");
+    }
+}
+
+#[test]
+fn an_object_that_wraps_onto_itself_is_reported() {
+    // A thin pole, 33 cells long: its two ends meet on a map 32 cells each way.
+    let object = Object {
+        picture: picture("pole.png", 32, 512, |x, _| (x == 15).then_some(1)),
+        base: (15, 497),
+    };
+    let block = convert("land", &[], &[object]).unwrap();
+    assert!(block.stamps[0].overwrites_itself(32, 32));
+    let assets = Assets {
+        tilesets: vec![],
+        sprites: vec![],
+        isometric: vec![block],
+    };
+    let report = sirculate::report::report(&assets);
+    assert!(
+        report.contains("pole overwrites itself on a 32x32 map"),
+        "{report}"
+    );
+    assert!(!report.contains("64x64"), "{report}");
+}
+
+#[test]
 fn numbers_run_on_across_pictures_and_trailing_blanks_go() {
     // Cell 0 drawn, cell 1 blank, cell 2 drawn, cell 3 blank.
     let first = picture("a.png", 64, 32, |x, y| {
         (x < 32 && inside(x, y)).then_some(1)
     });
     let second = picture("b.png", 32, 16, |x, y| inside(x, y).then_some(2));
-    let block = convert("land", &[first, second]).unwrap();
+    let block = convert("land", &[first, second], &[]).unwrap();
     let [a, b] = &block.strips[..] else {
         panic!("two strips");
     };
@@ -146,14 +252,14 @@ fn what_is_drawn_between_the_diamonds_is_discarded() {
         Some(if inside(x, y) { diamond(x, y) } else { 99 })
     });
     assert_eq!(
-        convert("land", &[guided]).unwrap(),
-        convert("land", &[bare]).unwrap()
+        convert("land", &[guided], &[]).unwrap(),
+        convert("land", &[bare], &[]).unwrap()
     );
 }
 
 #[test]
 fn sheets_that_cannot_be_tiles_are_refused() {
-    let refuse = |p: Picture| convert("land", &[p]).unwrap_err().to_string();
+    let refuse = |p: Picture| convert("land", &[p], &[]).unwrap_err().to_string();
     let odd = picture("p.png", 16, 16, |_, _| None);
     assert!(refuse(odd).contains("does not divide"));
     let busy = picture("p.png", 32, 16, |x, y| {
@@ -187,7 +293,8 @@ fn a_manifest_builds_and_assembles() {
     let manifest = dir.path().join("assets.toml");
     std::fs::write(
         &manifest,
-        "[[isometric]]\nname = \"land\"\nimages = [\"track.png\"]\n",
+        "[[isometric]]\nname = \"land\"\nimages = [\"track.png\"]\n\
+         objects = [{ image = \"track.png\", base = [15, 0] }]\n",
     )
     .unwrap();
 
@@ -197,6 +304,10 @@ fn a_manifest_builds_and_assembles() {
     assert!(output.assembly.contains(":track_entries\n.DW #0x0001"));
     assert!(output.constants.contains(".EQU $TRACK_TILE #1"));
     assert!(output.constants.contains(".EQU $TRACK_COUNT #1"));
+    assert!(output.constants.contains(".EQU $TRACK_CELLS #1"));
+    assert!(output
+        .assembly
+        .contains(":track_stamp\n.DW #0x0000\n.DW #0x0000\n.DW #0x0001"));
     let source = dir.path().join("all.sasm");
     std::fs::write(&source, &output.assembly).unwrap();
     let sources = Sources::load(&source).unwrap();

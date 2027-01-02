@@ -88,6 +88,15 @@ pub fn emit(assets: &Assets) -> Output {
             constant(&mut constants, &strip.name, "TILE", strip.first_tile);
             constant(&mut constants, &strip.name, "COUNT", strip.entries.len());
         }
+        for stamp in &block.stamps {
+            let data: Vec<u16> = stamp
+                .pieces
+                .iter()
+                .flat_map(|p| [p.du.cast_unsigned(), p.dv.cast_unsigned(), p.entry])
+                .collect();
+            words(&mut assembly, &format!("{}_stamp", stamp.name), &data);
+            constant(&mut constants, &stamp.name, "CELLS", stamp.pieces.len());
+        }
     }
     Output {
         assembly,
