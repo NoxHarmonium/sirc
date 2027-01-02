@@ -270,6 +270,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7010f1430f0fc8ca80bdb5e5d074db68776a2e268ec6cf80b53712d3ea4bca7"
 
 [[package]]
+name = "asset_output"
+version = "0.4.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "atomic-polyfill"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4305,9 +4313,24 @@ dependencies = [
 name = "sirculate"
 version = "0.4.0"
 dependencies = [
+ "asset_output",
  "clap",
  "png",
  "serde",
+ "tempfile",
+ "thiserror 2.0.27",
+ "toml",
+ "toolchain",
+]
+
+[[package]]
+name = "sircumspect"
+version = "0.4.0"
+dependencies = [
+ "asset_output",
+ "clap",
+ "serde",
+ "sirc_umf",
  "tempfile",
  "thiserror 2.0.27",
  "toml",

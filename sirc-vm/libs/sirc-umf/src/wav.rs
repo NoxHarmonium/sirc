@@ -61,6 +61,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Wav, String> {
     if channels == 0 {
         return Err("zero channels".into());
     }
+    if rate == 0 {
+        return Err("sample rate of zero".into());
+    }
     let bytes_per = usize::from(bits / 8);
     if bytes_per == 0 {
         return Err("unsupported bit depth".into());
@@ -123,6 +126,46 @@ pub fn to_pcm8(wav: &Wav, decimate: u32) -> (Vec<i8>, f64) {
         .map(|v| (v * gain).round().clamp(-128.0, 127.0) as i8)
         .collect();
     (data, wav.rate / d as f64)
+}
+
+/// How many samples [`resample`] makes of `len` samples at `from` a second, at `to` a second.
+/// `None` if either rate is not a positive number.
+#[must_use]
+pub fn resampled_len(len: usize, from: f64, to: f64) -> Option<usize> {
+    let valid = |rate: f64| rate.is_finite() && rate > 0.0;
+    (valid(from) && valid(to)).then(|| (len as f64 * to / from).round() as usize)
+}
+
+/// The sound at another sample rate: averaged over each new period when slowing down (a crude
+/// low-pass), and interpolated between neighbours when speeding up. `None` if either rate is not a
+/// positive number, or the result would not fit in memory.
+#[must_use]
+pub fn resample(wav: &Wav, rate: f64) -> Option<Vec<f32>> {
+    let from = &wav.samples;
+    let count = resampled_len(from.len(), wav.rate, rate)?;
+    let ratio = wav.rate / rate;
+    let mut out = Vec::new();
+    out.try_reserve_exact(count).ok()?;
+    out.extend((0..count).map(|i| {
+        let at = i as f64 * ratio;
+        if ratio > 1.0 {
+            // The first and last source samples of the period count in part.
+            let end = (at + ratio).min(from.len() as f64);
+            let sum: f64 = (at as usize..end.ceil() as usize)
+                .map(|j| {
+                    let covered = end.min(j as f64 + 1.0) - at.max(j as f64);
+                    f64::from(from[j]) * covered
+                })
+                .sum();
+            (sum / (end - at)) as f32
+        } else {
+            let (j, part) = (at as usize, at.fract() as f32);
+            let a = from[j.min(from.len() - 1)];
+            let b = from[(j + 1).min(from.len() - 1)];
+            a + (b - a) * part
+        }
+    }));
+    Some(out)
 }
 
 /// Write 16-bit stereo PCM as a WAV file.
@@ -198,6 +241,40 @@ mod tests {
         let (d, rate) = to_pcm8(&w, 2);
         assert_eq!(rate, 4000.0);
         assert_eq!(d, vec![64, -127]);
+    }
+
+    #[test]
+    fn resampling_averages_down_and_interpolates_up() {
+        let w = Wav {
+            rate: 3000.0,
+            samples: vec![0.0, 0.3, 0.6],
+        };
+        let close = |rate, want: &[f32]| {
+            let got = resample(&w, rate).unwrap();
+            assert_eq!(got.len(), want.len());
+            assert!(
+                got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{got:?}"
+            );
+        };
+        close(2000.0, &[0.1, 0.5]);
+        close(6000.0, &[0.0, 0.15, 0.3, 0.45, 0.6, 0.6]);
+    }
+
+    #[test]
+    fn rates_that_are_not_positive_numbers_are_refused() {
+        let mut file = wav16(8000, 1, &[0]);
+        file[24..28].fill(0); // the fmt chunk's rate
+        assert!(parse_wav(&file).unwrap_err().contains("rate of zero"));
+        let w = Wav {
+            rate: 0.0,
+            samples: vec![0.0],
+        };
+        assert_eq!(resample(&w, 8000.0), None);
+        let w = Wav { rate: 8000.0, ..w };
+        for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e300] {
+            assert_eq!(resample(&w, rate), None, "{rate}");
+        }
     }
 
     #[test]

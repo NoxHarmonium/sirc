@@ -5,6 +5,7 @@ resolver = "2"
 members = [
     "apps/erence",
     "apps/sircnet",
+    "apps/sircumspect",
     "apps/sirc-vm",
     "apps/sirculate",
     "apps/toolchain",
@@ -17,6 +18,7 @@ members = [
     "devices/sircle/device-sircada",
     "devices/sircle/device-sircas",
     "devices/sircle/device-sircular",
+    "libs/asset-output",
     "libs/frontend-base",
     "libs/sirc-debug-info",
     "libs/sirc-umf",

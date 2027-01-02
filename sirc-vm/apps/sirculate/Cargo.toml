@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "SIRCULATE: SIRC Unified Library for Asset Transformation and Encoding"
 
 [dependencies]
+asset_output = { path = "../../libs/asset-output" }
 clap = { version = "4.5.4", features = ["derive"] }
 png = "0.18"
 serde = { version = "1.0.200", features = ["derive"] }
