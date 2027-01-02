@@ -1,11 +1,12 @@
 # Released ROMs
 
-Built images from release v0.5.0 of the SIRCLE ROM sources, which are kept in a separate repository.
+Built images from release v0.8.0 of the SIRCLE ROM sources, which are kept in a separate repository.
 
 | File | What it is |
 | --- | --- |
 | `system-rom.bin` | The system ROM (SIRCLE system manual, "System ROM") |
 | `diag.bin` | The diagnostic cartridge |
+| `devcart.bin` | The development cartridge: load, run and patch a program over serial |
 | `sircnet.bin` | The SIRCNET access cartridge |
 | `line-noise.sgm` | LINE NOISE, a game for SIRCNET to offer as a download |
 
@@ -13,6 +14,21 @@ Built images from release v0.5.0 of the SIRCLE ROM sources, which are kept in a 
 cargo run --release --manifest-path sirc-vm/Cargo.toml --bin sirc_vm -- \
     --rom roms/system-rom.bin --cartridge roms/diag.bin --enable-video \
     --enable-audio --optional-coprocessors dma,math
+```
+
+The development cartridge takes programs from `sirclet` over the first serial port. Its RAM is kept in `dev.sav`.
+Press Start to enter the monitor.
+
+```sh
+cargo run --release --manifest-path sirc-vm/Cargo.toml --bin sirc_vm -- \
+    --rom roms/system-rom.bin --cartridge roms/devcart.bin --cartridge-save 500000:80000:dev.sav \
+    --enable-video --enable-audio --play-audio --optional-coprocessors dma,math --serial-a tcp:4000
+```
+
+Then, from another terminal, send a program linked at `0x500000` (linker option `--segment-offset 5242880`):
+
+```sh
+cargo run --release --manifest-path sirc-vm/Cargo.toml -p toolchain --bin sirclet -- --run game.bin
 ```
 
 SIRCNET needs the service in `sirc-vm/apps/sircnet` as well. Start it in one terminal:
@@ -32,4 +48,4 @@ cargo run --release --manifest-path sirc-vm/Cargo.toml --bin sirc_vm -- \
 ```
 
 These are the only binaries in the repository besides the manuals. To update them, copy the files from a newer
-release and change the version above. `line-noise.sgm` is not a release file yet: it was built from the v0.5.0 tag.
+release and change the version above.
