@@ -1,4 +1,5 @@
-//! SIRCUMSPECT turns a game's recorded sounds into sample data for SIRCAS, the SIRCLE sound chip.
+//! SIRCUMSPECT turns a game's recorded sounds and ERENCE songs into data for SIRCAS, the SIRCLE
+//! sound chip.
 //!
 //! A manifest ([`manifest::Manifest`]) names WAV files in banks. Formats are from the SIRCAS manual,
 //! chapters Data Formats and Effect Channels.
@@ -16,6 +17,7 @@
 
 pub mod bank;
 pub mod manifest;
+pub mod song;
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};

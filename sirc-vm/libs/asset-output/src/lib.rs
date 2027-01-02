@@ -58,20 +58,55 @@ fn check(path: &Path, header: &str, force: bool) -> Result<(), Error> {
     Err(Error::NotGenerated(path.to_owned()))
 }
 
-/// A complete copy of `text` beside `path`, ready to be renamed over it.
-fn stage(path: &Path, text: &str) -> Result<PathBuf, Error> {
+/// Writes one generated file, with the same care as [`write`]. `header` is its first line.
+pub fn write_file(contents: &str, header: &str, path: &Path, force: bool) -> Result<(), Error> {
+    create_parent(path)?;
+    check(path, header, force)?;
+    replace(path, text(contents))
+}
+
+/// Replaces `path` with what `contents` writes, creating its directory if need be. If that fails,
+/// the file is left as it was. Whether it may be replaced is for the caller to decide.
+pub fn replace(
+    path: &Path,
+    contents: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), Error> {
+    create_parent(path)?;
+    let staged = stage(path, contents)?;
+    std::fs::rename(&staged, path).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        io(path)(e)
+    })
+}
+
+/// Creates the directory `path` is in, if need be.
+///
+/// Do this before asking what is at `path`: until its directory exists, a path such as
+/// `new/../old` looks free, and stops being so once the directory is made.
+pub fn create_parent(path: &Path) -> Result<(), Error> {
+    path.parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), |dir| std::fs::create_dir_all(dir).map_err(io(dir)))
+}
+
+/// A complete new file beside `path`, ready to be renamed over it.
+fn stage(
+    path: &Path,
+    contents: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<PathBuf, Error> {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
     let staged = PathBuf::from(name);
     let mut file = std::fs::File::create_new(&staged).map_err(io(&staged))?;
-    if let Err(e) = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-    {
+    if let Err(e) = contents(&mut file).and_then(|()| file.sync_all()) {
         let _ = std::fs::remove_file(&staged);
         return Err(io(&staged)(e));
     }
     Ok(staged)
+}
+
+fn text(text: &str) -> impl FnOnce(&mut std::fs::File) -> std::io::Result<()> + '_ {
+    move |file| file.write_all(text.as_bytes())
 }
 
 /// Writes `<base>.sasm` and `<base>.sinc`, and returns their paths.
@@ -86,14 +121,12 @@ pub fn write(
     force: bool,
 ) -> Result<[PathBuf; 2], Error> {
     let paths = ["sasm", "sinc"].map(|extension| base.with_extension(extension));
+    create_parent(base)?;
     for path in &paths {
         check(path, header, force)?;
     }
-    if let Some(dir) = base.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(io(dir))?;
-    }
-    let first = stage(&paths[0], assembly)?;
-    let second = stage(&paths[1], constants).inspect_err(|_| {
+    let first = stage(&paths[0], text(assembly))?;
+    let second = stage(&paths[1], text(constants)).inspect_err(|_| {
         let _ = std::fs::remove_file(&first);
     })?;
     for (staged, path) in [first, second].iter().zip(&paths) {
@@ -107,6 +140,33 @@ mod tests {
     use super::*;
 
     const HEADER: &str = ";; Made by a tool.\n";
+
+    #[test]
+    fn a_path_through_a_missing_directory_is_still_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mine.sasm"), "; mine\n").unwrap();
+        let base = dir.path().join("build/../mine");
+        assert!(write(HEADER, HEADER, HEADER, &base, false).is_err());
+        let path = dir.path().join("other/../mine.sasm");
+        assert!(write_file(HEADER, HEADER, &path, false).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_old_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new/out.wav");
+        replace(&path, text("good")).unwrap();
+        let failed = replace(&path, |file| {
+            file.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.unwrap_err().to_string().contains("disk full"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "good");
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
 
     #[test]
     fn only_a_whole_header_line_marks_a_file_as_replaceable() {

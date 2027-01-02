@@ -13,10 +13,10 @@ all: play.bin
 # The song becomes assembly data: the audio memory image and the register writes
 # Both are made again every time, as they also depend on ERENCE's source, which cargo tracks and make does not
 demo.sasm: demo.erence FORCE
-	cargo run ${CARGO_ARGS} --bin erence -- --export demo.sasm demo.erence
+	cargo run ${CARGO_ARGS} --bin sircumspect -- export demo.erence -o demo.sasm
 
 reference.wav: demo.erence FORCE
-	cargo run ${CARGO_ARGS} --bin erence -- --render reference.wav demo.erence
+	cargo run ${CARGO_ARGS} --bin sircumspect -- render demo.erence -o reference.wav --force
 
 run: play.bin rom.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS}

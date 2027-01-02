@@ -22,9 +22,7 @@ use crossterm::terminal::{
 use crossterm::ExecutableCommand;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
-use sirc_umf::compile::{self, RenderOpts};
 use sirc_umf::song::Song;
-use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::app::App;
 use crate::audio::{Audio, CpalAudio, NullAudio};
@@ -34,9 +32,9 @@ ERENCE - SIRCAS tracker
 
 usage:
   erence [song.erence]                  edit a song (starts a new one if the file does not exist)
-  erence --export out.sasm song.erence  write SIRC assembly and exit
-  erence --render out.wav song.erence   render the song to a WAV file and exit
   erence --new song.erence              write a new empty song and exit
+
+To export or render a song from the command line, use `sircumspect export` and `sircumspect render`.
 
 In the editor: F1 pattern, F2 instruments, F3 song, F4 arrange, Space plays, F8 plays on the chip's sequencers, Ctrl-S saves, Ctrl-E exports
 assembly, Ctrl-W renders a WAV, Ctrl-N starts a new song, Ctrl-O opens, Ctrl-Q quits.";
@@ -58,37 +56,14 @@ fn run_cli(args: &[String]) -> Result<bool, String> {
             println!("{USAGE}");
             Ok(true)
         }
-        Some("--export") => {
-            let (out, song) = (it.next(), it.next());
-            let (Some(out), Some(song)) = (out, song) else {
-                return Err("usage: erence --export out.sasm song.erence".into());
+        Some(flag @ ("--export" | "--render")) => {
+            let (command, extension) = match flag {
+                "--export" => ("export", "sasm"),
+                _ => ("render", "wav"),
             };
-            let s = load(Path::new(song))?;
-            let image = compile::compile(&s, [false; 6])?;
-            std::fs::write(out, compile::export_asm(&s, &image))
-                .map_err(|e| format!("{out}: {e}"))?;
-            println!("{out}: {}", compile::describe_usage(&image.usage));
-            Ok(true)
-        }
-        Some("--render") => {
-            let (out, song) = (it.next(), it.next());
-            let (Some(out), Some(song)) = (out, song) else {
-                return Err("usage: erence --render out.wav song.erence".into());
-            };
-            let s = load(Path::new(song))?;
-            let r = compile::render(&s, &RenderOpts::default(), false)?;
-            sirc_umf::wav::write_wav(Path::new(out), &r.frames, OUTPUT_RATE_HZ as u32)
-                .map_err(|e| format!("{out}: {e}"))?;
-            println!(
-                "{out}: {:.1} s{}",
-                r.frames.len() as f64 / OUTPUT_RATE_HZ,
-                if r.overrun {
-                    " (sequencer missed a tick)"
-                } else {
-                    ""
-                }
-            );
-            Ok(true)
+            Err(format!(
+                "{flag} has moved: use `sircumspect {command} song.erence -o out.{extension}`"
+            ))
         }
         Some("--new") => {
             let Some(path) = it.next() else {

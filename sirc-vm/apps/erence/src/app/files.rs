@@ -153,7 +153,10 @@ impl App {
     pub(super) fn export_wav(&mut self, path: &Path) {
         let opts = RenderOpts::default();
         match compile::render(&self.song, &opts, false) {
-            Ok(r) => match sirc_umf::wav::write_wav(path, &r.frames, OUTPUT_RATE_HZ as u32) {
+            Ok(r) => match std::fs::File::create(path).and_then(|file| {
+                let mut file = std::io::BufWriter::new(file);
+                sirc_umf::wav::write_render(&mut file, &r.frames, OUTPUT_RATE_HZ as u32)
+            }) {
                 Ok(()) => self.info(format!(
                     "Rendered {:.1} s to {}",
                     r.frames.len() as f64 / OUTPUT_RATE_HZ,
