@@ -91,7 +91,7 @@ editor diamond. With columns counted from 0, every row is centred on column 15:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Width | 1 | 5 | 9 | 13 | 17 | 21 | 25 | 29 | 31 | 27 | 23 | 19 | 15 | 11 | 7 | 3 |
 
-A drawn pixel outside it is refused. Transparent pixels show the layer behind, so track can lie on ground. Tile 0 is
+Anything drawn outside it is discarded, so the gaps of a template can be filled with a guide colour. Transparent pixels show the layer behind, so track can lie on ground. Tile 0 is
 empty; diamonds are numbered from 1 in order and never merged. Blank cells at the end of a picture are dropped.
 Mirrored pieces must be drawn, since these layers cannot flip tiles. Each diamond may use 15 colours, and a block 8
 palettes and 1024 tiles, of 64 words each. Video memory runs out before tile numbers do.

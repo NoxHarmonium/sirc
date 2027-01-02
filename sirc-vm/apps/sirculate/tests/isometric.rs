@@ -82,10 +82,22 @@ fn numbers_run_on_across_pictures_and_trailing_blanks_go() {
 }
 
 #[test]
-fn sheets_that_would_lose_pixels_or_not_fit_are_refused() {
+fn what_is_drawn_between_the_diamonds_is_discarded() {
+    // A guide colour around the diamond makes no difference, even one colour too many.
+    let diamond = |x: usize, y: usize| u16::try_from((x + y) % 15 + 1).unwrap();
+    let bare = picture("p.png", 32, 16, |x, y| inside(x, y).then(|| diamond(x, y)));
+    let guided = picture("p.png", 32, 16, |x, y| {
+        Some(if inside(x, y) { diamond(x, y) } else { 99 })
+    });
+    assert_eq!(
+        convert("land", &[guided]).unwrap(),
+        convert("land", &[bare]).unwrap()
+    );
+}
+
+#[test]
+fn sheets_that_cannot_be_tiles_are_refused() {
     let refuse = |p: Picture| convert("land", &[p]).unwrap_err().to_string();
-    let square = picture("p.png", 32, 16, |_, _| Some(1));
-    assert!(refuse(square).contains("pixel (0, 0) is outside the diamond"));
     let odd = picture("p.png", 16, 16, |_, _| None);
     assert!(refuse(odd).contains("does not divide"));
     let busy = picture("p.png", 32, 16, |x, y| {

@@ -41,33 +41,23 @@ pub struct ConvertedDiamonds {
 /// The colours of one cell, by texel: `[v][u]`.
 type Texels = [[Option<u16>; 16]; 16];
 
-/// Unwraps the diamond in the cell whose top left is (left, top).
-fn cut(picture: &Picture, left: usize, top: usize) -> Result<Texels, Error> {
+/// Unwraps the diamond in the cell whose top left is (left, top). What is drawn around the diamond
+/// is discarded, so a sheet can be a template with its gaps filled in.
+fn cut(picture: &Picture, left: usize, top: usize) -> Texels {
     let mut texels = [[None; 16]; 16];
     for (y, row) in (0i32..).zip(0..CELL_HEIGHT) {
         for (x, column) in (0i32..).zip(0..CELL_WIDTH) {
-            let Some(colour) = picture.pixel(left + column, top + row) else {
-                continue;
-            };
             let (u, v) = texel_at(x - TOP_COLUMN, y);
             let texel = usize::try_from(v)
                 .ok()
                 .zip(usize::try_from(u).ok())
                 .and_then(|(v, u)| texels.get_mut(v)?.get_mut(u));
-            let Some(texel) = texel else {
-                return Err(Error::input(
-                    picture.path(),
-                    format!(
-                        "pixel ({}, {}) is outside the diamond of its cell, and would be lost",
-                        left + column,
-                        top + row
-                    ),
-                ));
-            };
-            *texel = Some(colour);
+            if let Some(texel) = texel {
+                *texel = picture.pixel(left + column, top + row);
+            }
         }
     }
-    Ok(texels)
+    texels
 }
 
 /// The cells of a picture, left to right then top to bottom, without the blank ones at the end,
@@ -83,7 +73,7 @@ fn cells(picture: &Picture) -> Result<(Vec<Texels>, usize), Error> {
     let mut cells = Vec::new();
     for top in (0..height).step_by(CELL_HEIGHT) {
         for left in (0..width).step_by(CELL_WIDTH) {
-            cells.push(cut(picture, left, top)?);
+            cells.push(cut(picture, left, top));
         }
     }
     let total = cells.len();
