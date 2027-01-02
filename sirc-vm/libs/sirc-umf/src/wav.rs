@@ -215,16 +215,16 @@ pub fn resample(wav: &Wav, rate: f64) -> Option<Vec<f32>> {
     Some(out)
 }
 
-/// Write 16-bit stereo PCM as a WAV file.
-///
-/// # Errors
-/// Returns any I/O error from creating or writing the file.
-pub fn write_wav(path: &std::path::Path, frames: &[(i16, i16)], rate: u32) -> std::io::Result<()> {
-    use std::io::Write;
+/// Write 16-bit stereo PCM, then `trailer`, which is any further chunks.
+fn encode(
+    f: &mut impl std::io::Write,
+    frames: &[(i16, i16)],
+    rate: u32,
+    trailer: &[u8],
+) -> std::io::Result<()> {
     let data_len = (frames.len() * 4) as u32;
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     f.write_all(b"RIFF")?;
-    f.write_all(&(36 + data_len).to_le_bytes())?;
+    f.write_all(&(36 + data_len + trailer.len() as u32).to_le_bytes())?;
     f.write_all(b"WAVEfmt ")?;
     f.write_all(&16u32.to_le_bytes())?;
     f.write_all(&1u16.to_le_bytes())?; // PCM
@@ -239,7 +239,60 @@ pub fn write_wav(path: &std::path::Path, frames: &[(i16, i16)], rate: u32) -> st
         f.write_all(&l.to_le_bytes())?;
         f.write_all(&r.to_le_bytes())?;
     }
+    f.write_all(trailer)?;
     f.flush()
+}
+
+/// Write a WAV file of 16-bit stereo PCM.
+///
+/// # Errors
+/// Returns the I/O error.
+pub fn write_wav(path: &std::path::Path, frames: &[(i16, i16)], rate: u32) -> std::io::Result<()> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    encode(&mut f, frames, rate, &[])
+}
+
+/// The chunk that marks a WAV file as a rendered song: its name, its length and what it holds.
+const RENDER_CHUNK: &[u8] = b"ernc\x0e\0\0\0SIRCUMF render";
+
+/// Writes a rendered song: a WAV file that [`is_render`] knows again.
+///
+/// # Errors
+/// Returns the I/O error.
+pub fn write_render(
+    f: &mut impl std::io::Write,
+    frames: &[(i16, i16)],
+    rate: u32,
+) -> std::io::Result<()> {
+    encode(f, frames, rate, RENDER_CHUNK)
+}
+
+/// Whether the file at `path` is a song written by [`write_render`]. Other recordings, of the same
+/// format or not, are not.
+#[must_use]
+pub fn is_render(path: &std::path::Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let find = || -> std::io::Result<bool> {
+        let mut f = std::fs::File::open(path)?;
+        let mut riff = [0; 12];
+        f.read_exact(&mut riff)?;
+        if &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" {
+            return Ok(false);
+        }
+        loop {
+            let mut head = [0; 8];
+            f.read_exact(&mut head)?;
+            let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+            if head[..4] == RENDER_CHUNK[..4] {
+                let mut chunk = head.to_vec();
+                f.take(u64::from(len)).read_to_end(&mut chunk)?;
+                return Ok(chunk == RENDER_CHUNK);
+            }
+            f.seek(SeekFrom::Current(i64::from(len) + i64::from(len & 1)))?;
+        }
+    };
+    // Running out of file is how a WAV without the chunk ends.
+    find().unwrap_or(false)
 }
 
 #[cfg(test)]

@@ -71,8 +71,8 @@ fn a_new_song_is_an_empty_song_that_exports() {
 #[test]
 fn the_old_export_and_render_flags_say_where_they_went() {
     for (flag, command) in [
-        ("--export", "sircumspect export"),
-        ("--render", "sircumspect render"),
+        ("--export", "sircumspect export song.erence -o out.sasm"),
+        ("--render", "sircumspect render song.erence -o out.wav"),
     ] {
         let out = erence(&[flag, "out", "song.erence"]);
         assert!(!out.status.success());

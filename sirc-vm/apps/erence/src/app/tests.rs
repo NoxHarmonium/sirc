@@ -760,8 +760,10 @@ fn stereo_frames(path: &Path) -> Vec<(i16, i16)> {
     );
     assert_eq!(word(24), 31_960, "the rate");
     assert_eq!(&file[36..40], b"data");
-    assert_eq!(word(40) as usize, file.len() - 44);
-    file[44..]
+    // The chunk marking it as a render follows the sound.
+    let end = 44 + word(40) as usize;
+    assert_eq!(&file[end..end + 4], b"ernc");
+    file[44..end]
         .as_chunks::<4>()
         .0
         .iter()

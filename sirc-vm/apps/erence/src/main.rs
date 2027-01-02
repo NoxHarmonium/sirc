@@ -56,10 +56,15 @@ fn run_cli(args: &[String]) -> Result<bool, String> {
             println!("{USAGE}");
             Ok(true)
         }
-        Some(flag @ ("--export" | "--render")) => Err(format!(
-            "{flag} has moved: use `sircumspect {} song.erence`",
-            &flag[2..]
-        )),
+        Some(flag @ ("--export" | "--render")) => {
+            let (command, extension) = match flag {
+                "--export" => ("export", "sasm"),
+                _ => ("render", "wav"),
+            };
+            Err(format!(
+                "{flag} has moved: use `sircumspect {command} song.erence -o out.{extension}`"
+            ))
+        }
         Some("--new") => {
             let Some(path) = it.next() else {
                 return Err("usage: erence --new song.erence".into());

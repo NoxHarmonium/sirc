@@ -17,8 +17,9 @@ cargo run -p sircumspect -- export song.erence    # writes song.sasm
 cargo run -p sircumspect -- render song.erence    # writes song.wav
 ```
 
-`-o` names another output. `export` only replaces an earlier export, and `render` only an earlier render, so a
-recording the song uses is safe; `--force` overrides. The export's tables are described in the ERENCE README.
+`-o` names another output. `export` only replaces an earlier export, and `render` only an earlier render (marked as
+such inside the file); `--force` overrides. Neither ever writes over the song or a sample it uses. The export's
+tables are described in the ERENCE README.
 
 ## The manifest
 

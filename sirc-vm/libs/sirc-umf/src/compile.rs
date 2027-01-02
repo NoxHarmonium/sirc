@@ -49,6 +49,9 @@ impl Usage {
 /// Bytes of audio memory.
 pub const MEMORY_BYTES: usize = RAM_WORDS * 2;
 
+/// The first line of what [`export_asm`] writes, by which an export can be told from other files.
+pub const EXPORT_HEADER: &str = ";; Warning: Exported by ERENCE. Don't edit manually.";
+
 struct Mem {
     words: Vec<u16>,
     next: usize, // byte offset
@@ -537,7 +540,7 @@ fn clock_until(s: &mut Sircas, frames: u64) {
 #[must_use]
 pub fn export_asm(song: &Song, image: &Image) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, ";; Warning: Exported by ERENCE. Don't edit manually.");
+    let _ = writeln!(s, "{EXPORT_HEADER}");
     let _ = writeln!(s, ";; Song: {}", song.title);
     let _ = writeln!(
         s,

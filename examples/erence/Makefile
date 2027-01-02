@@ -16,7 +16,7 @@ demo.sasm: demo.erence FORCE
 	cargo run ${CARGO_ARGS} --bin sircumspect -- export demo.erence -o demo.sasm
 
 reference.wav: demo.erence FORCE
-	cargo run ${CARGO_ARGS} --bin sircumspect -- render demo.erence -o reference.wav
+	cargo run ${CARGO_ARGS} --bin sircumspect -- render demo.erence -o reference.wav --force
 
 run: play.bin rom.bin
 	cargo run ${CARGO_ARGS} --no-default-features --bin sirc_vm -- ${RUN_ARGS}

@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sirc_umf::compile::{compile, export_asm, render, RenderOpts};
-use sirc_umf::song::{Song, CHANNELS};
+use sirc_umf::song::{Instrument, Song, CHANNELS};
 
 const DEMO: &str = include_str!("../../../../examples/erence/demo.erence");
 
@@ -77,8 +77,10 @@ fn stereo_frames(path: &Path) -> Vec<(i16, i16)> {
     );
     assert_eq!(word(24), 31_960, "the rate");
     assert_eq!(&file[36..40], b"data");
-    assert_eq!(word(40) as usize, file.len() - 44);
-    file[44..]
+    // The chunk marking it as a render follows the sound.
+    let end = 44 + word(40) as usize;
+    assert_eq!(&file[end..end + 4], b"ernc");
+    file[44..end]
         .as_chunks::<4>()
         .0
         .iter()
@@ -163,7 +165,8 @@ fn only_generated_files_are_replaced() {
     std::fs::write(&mine, "; mine\n").unwrap();
     // A recording: a WAV file, but not one of ours.
     let recording = dir.join("kick.wav");
-    sirc_umf::wav::write_wav(&recording, &[(1, 1)], 8000).unwrap();
+    // The same format as a render, as the VM's `--audio-wav` writes.
+    sirc_umf::wav::write_wav(&recording, &[(1, 1)], 31_960).unwrap();
     for (command, path) in [("export", &mine), ("render", &recording)] {
         let before = std::fs::read(path).unwrap();
         let args = [command, song, "-o", path.to_str().unwrap()];
@@ -172,6 +175,41 @@ fn only_generated_files_are_replaced() {
         assert!(run(&[&args[..], &["--force"]].concat()).status.success());
         assert_ne!(std::fs::read(path).unwrap(), before);
     }
+}
+
+#[test]
+fn the_song_and_its_samples_are_never_written_over() {
+    let dir = Scratch::new("inputs");
+    let mut song = Song::default();
+    let sample = dir.join("hit.wav");
+    // Even an earlier render may since have become an instrument.
+    let mut file = std::fs::File::create(&sample).unwrap();
+    sirc_umf::wav::write_render(&mut file, &[(900, 900); 64], 31_960).unwrap();
+    drop(file);
+    song.instruments
+        .push(Instrument::load_sample("hit", "hit.wav", Some(&dir.0), 39, 1).unwrap());
+    let path = dir.join("song.erence");
+    std::fs::write(&path, song.to_text()).unwrap();
+    std::fs::hard_link(&sample, dir.join("link.wav")).unwrap();
+    let before = std::fs::read(&sample).unwrap();
+
+    let path = path.to_str().unwrap();
+    for (command, out) in [
+        ("render", "hit.wav"),
+        ("render", "link.wav"),
+        ("export", "hit.wav"),
+        ("export", "song.erence"),
+    ] {
+        let out = dir.join(out);
+        let out = run(&[command, path, "-o", out.to_str().unwrap(), "--force"]);
+        assert!(!out.status.success());
+        assert!(
+            text(&out.stderr).contains("made from"),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+    assert_eq!(std::fs::read(&sample).unwrap(), before);
 }
 
 #[test]

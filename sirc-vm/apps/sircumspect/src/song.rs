@@ -1,17 +1,13 @@
 //! Exporting and rendering the songs ERENCE edits.
 
-use std::io::Read;
 use std::path::Path;
 
-use sirc_umf::compile::{compile, describe_usage, export_asm, render, RenderOpts};
-use sirc_umf::song::{Song, CHANNELS};
-use sirc_umf::wav::write_wav;
+use sirc_umf::compile::{compile, describe_usage, export_asm, render, RenderOpts, EXPORT_HEADER};
+use sirc_umf::song::{Song, Source, CHANNELS};
+use sirc_umf::wav::{is_render, write_render};
 use sirc_umf::OUTPUT_RATE_HZ;
 
 use crate::Error;
-
-/// The first line of an export, from SIRCUMSPECT or the ERENCE editor.
-const EXPORT_HEADER: &str = ";; Warning: Exported by ERENCE. Don't edit manually.\n";
 
 fn load(path: &Path) -> Result<Song, Error> {
     let text = std::fs::read_to_string(path).map_err(|source| Error::Io {
@@ -26,12 +22,49 @@ fn load(path: &Path) -> Result<Song, Error> {
     Ok(song)
 }
 
+/// What tells one file from another however its path is spelled. `None` if there is no file.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|file| (file.dev(), file.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(path: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// Refuses to write over the song or a sample it plays, forced or not.
+fn refuse_inputs(path: &Path, song: &Song, out: &Path) -> Result<(), Error> {
+    let Some(target) = identity(out) else {
+        return Ok(());
+    };
+    let root = path.parent().unwrap_or_else(|| Path::new(""));
+    let samples = song.instruments.iter().filter_map(|i| match &i.source {
+        Source::Sample { path, .. } => Some(root.join(path)),
+        Source::Wave { .. } => None,
+    });
+    for input in std::iter::once(path.to_owned()).chain(samples) {
+        if identity(&input).as_ref() == Some(&target) {
+            return Err(Error::input(
+                out,
+                "the song is made from this file, so it was left alone",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Writes the song at `path` as assembly to `out`, and says what it uses of audio memory. A file
 /// that is not an export is only replaced with `force`.
 pub fn export(path: &Path, out: &Path, force: bool) -> Result<String, Box<dyn std::error::Error>> {
     let song = load(path)?;
+    refuse_inputs(path, &song, out)?;
     let image = compile(&song, [false; CHANNELS]).map_err(|m| Error::input(path, m))?;
-    asset_output::write_file(&export_asm(&song, &image), EXPORT_HEADER, out, force)?;
+    let header = format!("{EXPORT_HEADER}\n");
+    asset_output::write_file(&export_asm(&song, &image), &header, out, force)?;
     Ok(describe_usage(&image.usage))
 }
 
@@ -39,31 +72,27 @@ pub fn export(path: &Path, out: &Path, force: bool) -> Result<String, Box<dyn st
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // about 31,960
 const RENDER_RATE: u32 = OUTPUT_RATE_HZ as u32;
 
-/// Whether the file looks like a render: 16-bit stereo PCM at the chip's rate.
-fn is_render(path: &Path) -> bool {
-    let mut header = [0; 36];
-    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut header));
-    read.is_ok()
-        && header[20..24] == [1, 0, 2, 0]
-        && header[24..28] == RENDER_RATE.to_le_bytes()
-        && header[34..36] == [16, 0]
-}
-
 /// Plays the song at `path` on the chip model into a WAV file at `out`, and says how long it is. A
 /// file that is not a render, such as a recording the song uses, is only replaced with `force`.
-pub fn render_wav(path: &Path, out: &Path, force: bool) -> Result<String, Error> {
+pub fn render_wav(
+    path: &Path,
+    out: &Path,
+    force: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let song = load(path)?;
+    refuse_inputs(path, &song, out)?;
     if !force && out.exists() && !is_render(out) {
         return Err(Error::input(
             out,
             "is not a rendered song, so it was left alone (--force replaces it)",
-        ));
+        )
+        .into());
     }
-    let song = load(path)?;
     let rendered = render(&song, &RenderOpts::default(), false)
         .map_err(|message| Error::input(path, message))?;
-    write_wav(out, &rendered.frames, RENDER_RATE).map_err(|source| Error::Io {
-        path: out.to_owned(),
-        source,
+    asset_output::replace(out, |file| {
+        let mut file = std::io::BufWriter::new(file);
+        write_render(&mut file, &rendered.frames, RENDER_RATE)
     })?;
     let missed = if rendered.overrun {
         " (sequencer missed a tick)"
