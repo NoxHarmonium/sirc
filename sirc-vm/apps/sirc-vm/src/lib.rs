@@ -87,10 +87,14 @@ pub fn run_vm_debug(vm: &Vm, register_dump_file: Option<PathBuf>, channels: VmCh
     let execute = || {
         let mut clocks = 0;
         loop {
+            // The CPU holds SYNC through fetch wait states. Only its rising edge starts
+            // a new slot, even when the next instruction has the same PC.
+            let was_sync = bus_assertions.instruction_sync;
             bus_assertions = bus_peripheral.poll_all(bus_assertions);
 
             if !debug_state.disconnected
                 && bus_assertions.instruction_sync
+                && !was_sync
                 && yield_to_debugger(&mut bus_peripheral, &mut debug_state)
             {
                 // The host asked to stop while the VM was held at a breakpoint.
