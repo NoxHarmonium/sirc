@@ -62,6 +62,23 @@ pub struct Stamp {
     pub new_tiles: usize,
 }
 
+/// The sizes a map can be, in cells across and down.
+pub const MAP_SIZES: [(i16, i16); 4] = [(32, 32), (64, 32), (32, 64), (64, 64)];
+
+impl Stamp {
+    /// Whether, on a map this size, two cells of the object wrap onto one and differ.
+    #[must_use]
+    pub fn overwrites_itself(&self, width: i16, height: i16) -> bool {
+        let mut cells = HashMap::new();
+        self.pieces.iter().any(|piece| {
+            let cell = (piece.du.rem_euclid(width), piece.dv.rem_euclid(height));
+            cells
+                .insert(cell, piece.entry)
+                .is_some_and(|other| other != piece.entry)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertedDiamonds {
     pub name: String,
@@ -129,20 +146,24 @@ fn cells(picture: &Picture) -> Result<(Vec<Texels>, usize), Error> {
 fn cells_of_object(object: &Object) -> Result<BTreeMap<(i16, i16), Texels>, Error> {
     let picture = &object.picture;
     let (left, top) = object.base;
+    let (width, height) = (picture.width(), picture.height());
+    let inside = |at: i32, size: usize| usize::try_from(at).is_ok_and(|at| at < size);
+    if !(inside(left, width) && inside(top, height)) {
+        return Err(Error::input(
+            picture.path(),
+            format!("base [{left}, {top}] is outside the {width} by {height} picture"),
+        ));
+    }
     let mut cells = BTreeMap::new();
     for (y, row) in (0i32..).zip(0..picture.height()) {
         for (x, column) in (0i32..).zip(0..picture.width()) {
             let Some(colour) = picture.pixel(column, row) else {
                 continue;
             };
-            let (u, v) = texel_at(x.saturating_sub(left), y.saturating_sub(top));
-            let offset = i16::try_from(v >> 4).ok().zip(i16::try_from(u >> 4).ok());
-            let Some(offset) = offset else {
-                return Err(Error::input(
-                    picture.path(),
-                    "its base is much too far away",
-                ));
-            };
+            // The base and the pixel are both inside the picture, so the offsets are small.
+            let (u, v) = texel_at(x - left, y - top);
+            let cell = |texel: i32| i16::try_from(texel >> 4).expect("a picture is 512 pixels");
+            let offset = (cell(v), cell(u));
             let texels: &mut Texels = cells.entry(offset).or_insert([[None; 16]; 16]);
             let (u, v) = (u.rem_euclid(16), v.rem_euclid(16));
             texels[v.unsigned_abs() as usize][u.unsigned_abs() as usize] = Some(colour);
@@ -193,11 +214,13 @@ impl<'a> Demand<'a> {
     }
 }
 
+type PackedTile = [u16; TILE_WORDS as usize];
+
 /// A tile in the staircase format, and the palette its entry selects.
-fn encode(cell: &Texels, palettes: &[Vec<u16>]) -> (Vec<u16>, u16) {
+fn encode(cell: &Texels, palettes: &[Vec<u16>]) -> (PackedTile, u16) {
     let (select, palette) = select_palette(palettes, &colours(cell));
     let values = cell.map(|row| row.map(|colour| colour_index(palette, colour)));
-    (pack_tile(&values).to_vec(), select << 10)
+    (pack_tile(&values), select << 10)
 }
 
 fn name_of(picture: &Picture) -> String {
@@ -251,7 +274,7 @@ pub fn convert(
         .collect();
 
     let mut tiles = vec![0; usize::from(TILE_WORDS)];
-    let mut known = HashMap::from([(tiles.clone(), 0u16)]);
+    let mut known: HashMap<PackedTile, u16> = HashMap::from([([0; TILE_WORDS as usize], 0)]);
     let mut next = 1u16;
     let mut strips = Vec::new();
     for (picture, cells, trimmed) in sheets {

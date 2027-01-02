@@ -176,6 +176,57 @@ fn objects_share_tiles_that_are_the_same() {
 }
 
 #[test]
+fn a_base_outside_the_picture_is_refused() {
+    for base in [(-1, 0), (96, 0), (48, 400), (i32::MIN, 0)] {
+        let object = Object {
+            picture: picture("station.png", 96, 56, |_, _| Some(1)),
+            base,
+        };
+        let message = convert("land", &[], &[object]).unwrap_err().to_string();
+        assert!(
+            message.contains("outside the 96 by 56 picture"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_base_is_exactly_two_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("assets.toml");
+    for base in ["[1]", "[1, 2, 3]", "[1, 2, \"oops\"]"] {
+        let text = format!(
+            "[[isometric]]\nname = \"land\"\nobjects = [{{ image = \"a.png\", base = {base} }}]\n"
+        );
+        std::fs::write(&manifest, text).unwrap();
+        let message = sirculate::build(&manifest).unwrap_err().to_string();
+        assert!(!message.contains("a.png:"), "{base}: {message}");
+    }
+}
+
+#[test]
+fn an_object_that_wraps_onto_itself_is_reported() {
+    // A thin pole, 33 cells long: its two ends meet on a map 32 cells each way.
+    let object = Object {
+        picture: picture("pole.png", 32, 512, |x, _| (x == 15).then_some(1)),
+        base: (15, 497),
+    };
+    let block = convert("land", &[], &[object]).unwrap();
+    assert!(block.stamps[0].overwrites_itself(32, 32));
+    let assets = Assets {
+        tilesets: vec![],
+        sprites: vec![],
+        isometric: vec![block],
+    };
+    let report = sirculate::report::report(&assets);
+    assert!(
+        report.contains("pole overwrites itself on a 32x32 map"),
+        "{report}"
+    );
+    assert!(!report.contains("64x64"), "{report}");
+}
+
+#[test]
 fn numbers_run_on_across_pictures_and_trailing_blanks_go() {
     // Cell 0 drawn, cell 1 blank, cell 2 drawn, cell 3 blank.
     let first = picture("a.png", 64, 32, |x, y| {

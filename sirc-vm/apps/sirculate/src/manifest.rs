@@ -19,7 +19,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 
 use crate::sprites::SpriteSize;
 use crate::Error;
@@ -52,7 +53,20 @@ pub struct Isometric {
 pub struct Object {
     pub image: PathBuf,
     /// `[x, y]` in the picture of the top point of the base diamond.
+    #[serde(deserialize_with = "point")]
     pub base: (i32, i32),
+}
+
+/// Exactly two numbers. A tuple would ignore any after the second.
+fn point<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(i32, i32), D::Error> {
+    let numbers = Vec::<i32>::deserialize(deserializer)?;
+    match numbers[..] {
+        [x, y] => Ok((x, y)),
+        _ => Err(D::Error::custom(format!(
+            "base is [x, y], not {} numbers",
+            numbers.len()
+        ))),
+    }
 }
 
 /// Pictures of frames that share one block of sprite tile data.
