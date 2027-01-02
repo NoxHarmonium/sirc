@@ -110,6 +110,26 @@ To place diamond `n` of `track`, write word `n` of `track_entries` to a cell of 
 it or bit 14 to lighten it. The constants are `<NAME>_ISO_TILES_WORDS`, `<NAME>_ISO_PALETTES_WORDS`, and `<IMAGE>_TILE`
 and `<IMAGE>_COUNT`.
 
+### Sharing a palette
+
+Each block has palettes of its own, and its entries only show correctly with them. To show tiles of two blocks on one
+layer, say animation frames copied over a level's tiles, give both the same `palette` name:
+
+```toml
+[[isometric]]
+name = "land"
+palette = "terrain"
+images = ["track.png"]
+
+[[isometric]]
+name = "water_frames"
+palette = "terrain"
+images = ["water.png"]
+```
+
+They are packed together, within one budget of 8 palettes, and `land_iso_palettes` and
+`water_frames_iso_palettes` then hold the same data, so either can be loaded.
+
 ### Objects
 
 An object is a picture of anything bigger than a diamond, such as a station, drawn as it should look on screen. It can

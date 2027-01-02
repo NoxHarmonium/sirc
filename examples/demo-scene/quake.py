@@ -238,8 +238,6 @@ def sheet(name, tiles):
                 if 0 <= u < SIZE and 0 <= v < SIZE:
                     pixels[top + y][left + x] = rgb(tile[v][u])
     png(name, pixels)
-    used = {c for tile in tiles for row in tile for c in row}
-    return used - {0}
 
 
 def hut(pixels, cx, cy):
@@ -499,12 +497,10 @@ def main():
     ART.mkdir(exist_ok=True)
     cliffs = [cliff_tile(p, 2 * h) for h in range(HEIGHTS) for p in range(1, 8)]
     cracked = [crack_tile(axis, s, plain) for s in range(HEIGHTS) for axis in (0, 1)]
-    everything = set(range(1, len(COLOURS)))
-    colours = sheet("ground.png", ground_tiles) | sheet("front.png", front_tiles)
-    assert colours == everything, "the two blocks' palettes would differ"
+    sheet("ground.png", ground_tiles)
+    sheet("front.png", front_tiles)
     sheet("cliffs.png", cliffs)
     sheet("cracks.png", cracked)
-    sheet("swatch.png", ground_tiles + front_tiles)  # Only so that quake_anim has every colour
     png("village.png", village(kinds, corner))
 
     out = open("quake_art.sasm", "w")

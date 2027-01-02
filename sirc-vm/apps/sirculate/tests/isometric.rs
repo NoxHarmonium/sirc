@@ -227,6 +227,43 @@ fn an_object_that_wraps_onto_itself_is_reported() {
 }
 
 #[test]
+fn blocks_that_name_one_palette_get_the_same_colours_in_the_same_places() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, grey) in [("light.png", 200), ("dark.png", 40)] {
+        let file = std::fs::File::create(dir.path().join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, 32, 16);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[grey; 32 * 16]).unwrap();
+    }
+    let manifest = dir.path().join("assets.toml");
+    let write = |second: &str| {
+        let text = format!(
+            "[[isometric]]\nname = \"a\"\npalette = \"terrain\"\nimages = [\"light.png\"]\n\
+             [[isometric]]\nname = \"b\"\npalette = \"{second}\"\nimages = [\"dark.png\"]\n"
+        );
+        std::fs::write(&manifest, text).unwrap();
+    };
+
+    write("terrain");
+    let assets = sirculate::convert(&manifest).unwrap();
+    let [a, b] = &assets.isometric[..] else {
+        panic!("two blocks");
+    };
+    assert_eq!((a.name.as_str(), b.name.as_str()), ("a", "b"));
+    assert_eq!(a.palettes, b.palettes);
+    // Both greys are in the one palette, so the two blocks' tiles use different values of it.
+    assert_ne!(a.tiles, b.tiles);
+
+    write("terain");
+    let message = sirculate::build(&manifest).unwrap_err().to_string();
+    assert!(
+        message.contains("only isometric a uses palette"),
+        "{message}"
+    );
+}
+
+#[test]
 fn numbers_run_on_across_pictures_and_trailing_blanks_go() {
     // Cell 0 drawn, cell 1 blank, cell 2 drawn, cell 3 blank.
     let first = picture("a.png", 64, 32, |x, y| {
