@@ -112,8 +112,28 @@ fn the_length_checked_is_the_length_made_and_errors_say_what_helps() {
         sircumspect::convert(&manifest(dir.path(), &text))
     };
     assert_eq!(run("odd.wav", 44_100).unwrap()[0].sounds[0].length, 221);
+    // The chip model's output rate; rounded to 31960.226 Hz this would be 14,949.
+    assert_eq!(run("odd.wav", 7_290).unwrap()[0].sounds[0].step, 14_948);
     let short = run("click.wav", 8000).unwrap_err().to_string();
     assert!(short.contains("use a higher rate"), "{short}");
     let missing = run("gone.wav", 8000).unwrap_err().to_string();
     assert_eq!(missing.matches("gone.wav").count(), 1, "{missing}");
+}
+
+#[test]
+fn a_sound_above_the_new_rate_becomes_near_silence() {
+    let dir = tempfile::tempdir().unwrap();
+    let frames = [(0, 0), (14000, 14000), (-14000, -14000)].repeat(1600);
+    write_wav(&dir.path().join("high.wav"), &frames, 48_000).unwrap();
+    let text = "[[bank]]\nname = \"a\"\nrate = 16000\nsounds = [\"high.wav\"]\n";
+    let banks = sircumspect::convert(&manifest(dir.path(), text)).unwrap();
+    let loudest = banks[0]
+        .words
+        .iter()
+        .flat_map(|w| w.to_be_bytes())
+        .map(|b| i8::from_be_bytes([b]).unsigned_abs())
+        .max()
+        .unwrap();
+    println!("loudest {loudest}");
+    assert!(loudest < 8, "{loudest}");
 }
