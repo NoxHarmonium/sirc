@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::image::Picture;
-use crate::palette::{pack, pack_tight, words, Unpacked, MAX_COLOURS, MAX_PALETTES};
+use crate::palette::{
+    colour_index, pack, pack_tight, select_palette, words, Unpacked, MAX_COLOURS, MAX_PALETTES,
+};
 use crate::Error;
 
 const TILE: usize = 8;
@@ -47,15 +49,14 @@ fn cut(picture: &Picture, column: usize, row: usize) -> [Option<u16>; TILE * TIL
 }
 
 /// Says which pictures ask for the colours that did not fit.
-pub(crate) fn over_budget(name: &str, pictures: &[Picture], why: &Unpacked) -> Error {
+pub(crate) fn over_budget<'a>(
+    name: &str,
+    counts: impl IntoIterator<Item = (&'a Picture, usize)>,
+    why: &Unpacked,
+) -> Error {
     let mut message = format!("{name:?} exceeds the palette budget\n\n");
-    for picture in pictures {
-        let _ = writeln!(
-            message,
-            "  {}  {} colours",
-            picture.path().display(),
-            picture.colours().len()
-        );
+    for (picture, colours) in counts {
+        let _ = writeln!(message, "  {}  {colours} colours", picture.path().display());
     }
     let reason = match why {
         Unpacked::Impossible => "The tiles cannot fit",
@@ -139,19 +140,8 @@ fn slice(pictures: &[Picture], palettes: Vec<BTreeSet<u16>>) -> Result<Sliced, &
             if set.is_empty() {
                 continue;
             }
-            let (select, palette) = (0u16..)
-                .zip(&palettes)
-                .find(|(_, p)| set.iter().all(|c| p.contains(c)))
-                .expect("pack() placed every set");
-            let tile: Tile = colours.map(|colour| {
-                colour.map_or(0, |c| {
-                    (1u8..)
-                        .zip(palette)
-                        .find(|(_, p)| **p == c)
-                        .expect("the palette holds the set")
-                        .0
-                })
-            });
+            let (select, palette) = select_palette(&palettes, &set);
+            let tile: Tile = colours.map(|colour| colour_index(palette, colour));
 
             let shown = if let Some(shown) = known.get(&tile) {
                 *shown
@@ -185,7 +175,10 @@ fn slice(pictures: &[Picture], palettes: Vec<BTreeSet<u16>>) -> Result<Sliced, &
 /// Converts pictures that share tiles and palettes, giving one map for each.
 pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedTileset, Error> {
     let sets = colour_sets(pictures)?;
-    let over = |e| over_budget(name, pictures, &e);
+    let over = |e| {
+        let counts = pictures.iter().map(|p| (p, p.colours().len()));
+        over_budget(name, counts, &e)
+    };
     let palettes = pack(sets.clone()).map_err(over)?;
     // Which palettes a colour is in decides which tiles can share data. If too many are needed,
     // the tightly packed arrangement may still fit.

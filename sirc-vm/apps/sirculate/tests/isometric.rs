@@ -3,6 +3,7 @@
 use device_sircada::iso::{map_geometry, sample, texel_at};
 use sirculate::image::Picture;
 use sirculate::isometric::{convert, TOP_COLUMN};
+use sirculate::Assets;
 use toolchain::data::object::try_build_object_from_sources;
 use toolchain::data::sources::Sources;
 use toolchain::parsers::shared::parse_tokens;
@@ -62,6 +63,61 @@ fn a_placed_diamond_is_shown_as_it_was_drawn() {
         }
     }
     assert_eq!(shown, 256);
+}
+
+#[test]
+fn a_palette_error_counts_only_what_is_in_the_diamonds() {
+    // Nine diamonds of 15 colours of their own, with a guide colour around them.
+    let sheet = picture("p.png", 288, 16, |x, y| {
+        let colour = if inside(x, y) {
+            (x / 32) * 15 + (x + y) % 15 + 1
+        } else {
+            999
+        };
+        Some(u16::try_from(colour).unwrap())
+    });
+    let message = convert("land", &[sheet]).unwrap_err().to_string();
+    assert!(message.contains("p.png  135 colours"), "{message}");
+}
+
+#[test]
+fn a_block_bigger_than_video_memory_warns_and_one_too_big_to_measure_is_refused() {
+    let full = |diamonds: usize| {
+        let (width, height) = (512, diamonds.div_ceil(16) * 16);
+        picture("p.png", width, height, move |x, y| {
+            (inside(x, y) && y / 16 * 16 + x / 32 < diamonds).then_some(1)
+        })
+    };
+    let report = |diamonds| {
+        let assets = Assets {
+            tilesets: vec![],
+            sprites: vec![],
+            isometric: vec![convert("land", &[full(diamonds)]).unwrap()],
+        };
+        sirculate::report::report(&assets)
+    };
+    // With the empty tile, 512 tiles are exactly video memory.
+    assert!(!report(511).contains("Warning"));
+    let over = report(512);
+    assert!(over.contains("32832 / 32768 words"), "{over}");
+    assert!(over.contains("Warning"), "{over}");
+
+    let two = [full(512), full(511)];
+    let message = convert("land", &two).unwrap_err().to_string();
+    assert!(message.contains("more than 1023 tiles"), "{message}");
+    assert!(convert("land", &[full(512), full(510)]).is_ok());
+}
+
+#[test]
+fn the_template_has_transparent_diamonds_and_opaque_gaps() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/templates/diamonds.png");
+    let template = Picture::load(path.as_ref()).unwrap();
+    assert_eq!((template.width(), template.height()), (128, 16));
+    for y in 0..16 {
+        for x in 0..128 {
+            assert_eq!(template.pixel(x, y).is_none(), inside(x, y), "({x}, {y})");
+        }
+    }
 }
 
 #[test]

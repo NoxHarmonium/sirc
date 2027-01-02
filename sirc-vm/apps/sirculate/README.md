@@ -91,10 +91,13 @@ editor diamond. With columns counted from 0, every row is centred on column 15:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Width | 1 | 5 | 9 | 13 | 17 | 21 | 25 | 29 | 31 | 27 | 23 | 19 | 15 | 11 | 7 | 3 |
 
-Anything drawn outside it is discarded, so the gaps of a template can be filled with a guide colour. Transparent pixels show the layer behind, so track can lie on ground. Tile 0 is
+Anything drawn outside it is discarded, so the gaps of a template can be filled with a guide colour. The guide must
+still be fully opaque or fully transparent, like every pixel. Start from [templates/diamonds.png](templates/diamonds.png):
+four diamonds to draw in, with magenta gaps. Transparent pixels show the layer behind, so track can lie on ground. Tile 0 is
 empty; diamonds are numbered from 1 in order and never merged. Blank cells at the end of a picture are dropped.
 Mirrored pieces must be drawn, since these layers cannot flip tiles. Each diamond may use 15 colours, and a block 8
-palettes and 1024 tiles, of 64 words each. Video memory runs out before tile numbers do.
+palettes and 1023 tiles (the empty one included), of 64 words each. Video memory holds 32,768 words, for maps too, so
+it fills first: a bigger block builds with a warning, for a game that copies in part of it at a time.
 
 | Output | What it is | Copy to |
 | --- | --- | --- |

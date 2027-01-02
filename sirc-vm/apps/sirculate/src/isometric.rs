@@ -6,9 +6,15 @@ use std::collections::BTreeSet;
 use device_sircada::iso::{pack_tile, texel_at, TILE_WORDS};
 
 use crate::image::Picture;
-use crate::palette::{pack, words, MAX_COLOURS};
-use crate::tiles::{over_budget, MAX_TILES};
+use crate::palette::{colour_index, pack, select_palette, words, MAX_COLOURS};
+use crate::tiles::over_budget;
 use crate::Error;
+
+/// The most tiles in a block, the empty one included. A tile number could count one more, but the
+/// size of the tile data in words would then not fit in 16 bits.
+pub const MAX_ISOMETRIC_TILES: usize = 1023;
+/// The words of video memory, which tiles and maps share.
+pub const VIDEO_MEMORY_WORDS: usize = 0x8000;
 
 /// The size of one cell of a sheet.
 pub const CELL_WIDTH: usize = 32;
@@ -99,6 +105,8 @@ fn colours(texels: &Texels) -> BTreeSet<u16> {
 pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedDiamonds, Error> {
     let mut sheets = Vec::new();
     let mut sets = Vec::new();
+    // Colours inside the diamonds of each picture, which is what an artist can act on.
+    let mut counts = Vec::new();
     let mut count = 1;
     for picture in pictures {
         let (cells, trimmed) = cells(picture)?;
@@ -117,16 +125,25 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedDiamonds, Er
                 sets.push(set);
             }
         }
+        counts.push(
+            cells
+                .iter()
+                .flat_map(colours)
+                .collect::<BTreeSet<_>>()
+                .len(),
+        );
         count += cells.len();
-        if count > MAX_TILES {
+        if count > MAX_ISOMETRIC_TILES {
             return Err(Error::input(
                 picture.path(),
-                format!("{name:?} needs more than {MAX_TILES} tiles"),
+                format!(
+                    "{name:?} needs more than {MAX_ISOMETRIC_TILES} tiles, the empty one included"
+                ),
             ));
         }
         sheets.push((picture, cells, trimmed));
     }
-    let palettes = pack(sets).map_err(|e| over_budget(name, pictures, &e))?;
+    let palettes = pack(sets).map_err(|e| over_budget(name, pictures.iter().zip(counts), &e))?;
     let palettes: Vec<Vec<u16>> = palettes
         .into_iter()
         .map(|p| p.into_iter().collect())
@@ -138,22 +155,8 @@ pub fn convert(name: &str, pictures: &[Picture]) -> Result<ConvertedDiamonds, Er
     for (picture, cells, trimmed) in sheets {
         let mut entries = Vec::new();
         for (number, cell) in (next..).zip(&cells) {
-            let set = colours(cell);
-            let (select, palette) = (0u16..)
-                .zip(&palettes)
-                .find(|(_, p)| set.iter().all(|c| p.contains(c)))
-                .map_or((0, [].as_slice()), |(i, p)| (i, p.as_slice()));
-            let values = cell.map(|row| {
-                row.map(|colour| {
-                    colour.map_or(0, |c| {
-                        (1u8..)
-                            .zip(palette)
-                            .find(|(_, p)| **p == c)
-                            .expect("the palette holds the set")
-                            .0
-                    })
-                })
-            });
+            let (select, palette) = select_palette(&palettes, &colours(cell));
+            let values = cell.map(|row| row.map(|colour| colour_index(palette, colour)));
             tiles.extend(pack_tile(&values));
             entries.push(u16::try_from(number).expect("at most MAX_TILES") | (select << 10));
         }
