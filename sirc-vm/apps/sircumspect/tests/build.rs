@@ -112,6 +112,8 @@ fn the_length_checked_is_the_length_made_and_errors_say_what_helps() {
         sircumspect::convert(&manifest(dir.path(), &text))
     };
     assert_eq!(run("odd.wav", 44_100).unwrap()[0].sounds[0].length, 221);
+    // The chip model's output rate; rounded to 31960.226 Hz this would be 14,949.
+    assert_eq!(run("odd.wav", 7_290).unwrap()[0].sounds[0].step, 14_948);
     let short = run("click.wav", 8000).unwrap_err().to_string();
     assert!(short.contains("use a higher rate"), "{short}");
     let missing = run("gone.wav", 8000).unwrap_err().to_string();

@@ -21,7 +21,8 @@ normalise = true                      # make each sound as loud as 8 bits allow 
 sounds = ["jump.wav", "coin.wav"]
 ```
 
-WAV files may be 8, 16, 24 or 32 bit, or 32-bit float. Channels are mixed to mono. A sound may be up to 65,535
+WAV files may be 8, 16, 24 or 32 bit, or 32-bit float. Channels are mixed to mono, and
+a lower `rate` filters out the notes it cannot hold. A sound may be up to 65,535
 samples, and a bank up to the 65,536 bytes of audio memory.
 
 ## Output and playing a sound

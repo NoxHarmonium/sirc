@@ -136,9 +136,39 @@ pub fn resampled_len(len: usize, from: f64, to: f64) -> Option<usize> {
     (valid(from) && valid(to)).then(|| (len as f64 * to / from).round() as usize)
 }
 
-/// The sound at another sample rate: averaged over each new period when slowing down (a crude
-/// low-pass), and interpolated between neighbours when speeding up. `None` if either rate is not a
-/// positive number, or the result would not fit in memory.
+/// Source samples either side that the low-pass filter reads, per source sample per output sample.
+const FILTER_HALF_WIDTH: f64 = 32.0;
+
+/// The sample at source position `at` of `from` with everything the new rate cannot hold removed: a
+/// Blackman-windowed sinc, where `ratio` is source samples per output sample and more than 1.
+fn filtered(from: &[f32], at: f64, ratio: f64) -> f32 {
+    use std::f64::consts::PI;
+    // Cycles per source sample: a little under the new Nyquist rate, to leave room for the roll-off.
+    let cutoff = 0.46 / ratio;
+    let half = FILTER_HALF_WIDTH * ratio;
+    let first = (at - half).ceil().max(0.0) as usize;
+    let last = ((at + half).floor() as usize).min(from.len() - 1);
+    let (mut sum, mut total) = (0.0, 0.0);
+    for (j, value) in (first..).zip(&from[first..=last]) {
+        let x = j as f64 - at;
+        let angle = 2.0 * PI * cutoff * x;
+        let sinc = if angle == 0.0 {
+            1.0
+        } else {
+            angle.sin() / angle
+        };
+        let phase = PI * x / half;
+        let window = 0.42 + 0.5 * phase.cos() + 0.08 * (2.0 * phase).cos();
+        sum += f64::from(*value) * sinc * window;
+        total += sinc * window;
+    }
+    // Dividing by the weights keeps the level, also at the ends where some are missing.
+    (sum / total) as f32
+}
+
+/// The sound at another sample rate: low-pass filtered when slowing down, so that high notes are
+/// removed and not turned into false low ones, and interpolated between neighbours when speeding
+/// up. `None` if either rate is not a positive number, or the result would not fit in memory.
 #[must_use]
 pub fn resample(wav: &Wav, rate: f64) -> Option<Vec<f32>> {
     let from = &wav.samples;
@@ -149,15 +179,7 @@ pub fn resample(wav: &Wav, rate: f64) -> Option<Vec<f32>> {
     out.extend((0..count).map(|i| {
         let at = i as f64 * ratio;
         if ratio > 1.0 {
-            // The first and last source samples of the period count in part.
-            let end = (at + ratio).min(from.len() as f64);
-            let sum: f64 = (at as usize..end.ceil() as usize)
-                .map(|j| {
-                    let covered = end.min(j as f64 + 1.0) - at.max(j as f64);
-                    f64::from(from[j]) * covered
-                })
-                .sum();
-            (sum / (end - at)) as f32
+            filtered(from, at, ratio)
         } else {
             let (j, part) = (at as usize, at.fract() as f32);
             let a = from[j.min(from.len() - 1)];
@@ -244,21 +266,58 @@ mod tests {
     }
 
     #[test]
-    fn resampling_averages_down_and_interpolates_up() {
+    fn resampling_up_interpolates() {
         let w = Wav {
             rate: 3000.0,
             samples: vec![0.0, 0.3, 0.6],
         };
-        let close = |rate, want: &[f32]| {
-            let got = resample(&w, rate).unwrap();
-            assert_eq!(got.len(), want.len());
-            assert!(
-                got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6),
-                "{got:?}"
-            );
+        let got = resample(&w, 6000.0).unwrap();
+        let want = [0.0, 0.15, 0.3, 0.45, 0.6, 0.6];
+        assert_eq!(got.len(), want.len());
+        assert!(
+            got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6),
+            "{got:?}"
+        );
+    }
+
+    /// How loud `hz` is in `samples`, where a full-scale sine is 1.
+    fn level(samples: &[f32], rate: f64, hz: f64) -> f64 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in samples.iter().enumerate() {
+            let angle = std::f64::consts::TAU * hz * i as f64 / rate;
+            re += f64::from(*v) * angle.cos();
+            im += f64::from(*v) * angle.sin();
+        }
+        2.0 * re.hypot(im) / samples.len() as f64
+    }
+
+    #[test]
+    fn resampling_down_removes_what_would_alias() {
+        // 1 kHz is wanted; 12 kHz is above what 16 kHz can hold and would come back at 4 kHz.
+        let sine = |hz: f64, i: u32| (std::f64::consts::TAU * hz * f64::from(i) / 48_000.0).sin();
+        let w = Wav {
+            rate: 48_000.0,
+            samples: (0..48_000)
+                .map(|i| (0.4 * sine(1000.0, i) + 0.4 * sine(12_000.0, i)) as f32)
+                .collect(),
         };
-        close(2000.0, &[0.1, 0.5]);
-        close(6000.0, &[0.0, 0.15, 0.3, 0.45, 0.6, 0.6]);
+        let out = resample(&w, 16_000.0).unwrap();
+        // Away from the ends, where the filter has all its samples.
+        let middle = &out[1600..14_400];
+        let wanted = level(middle, 16_000.0, 1000.0);
+        assert!((wanted - 0.4).abs() < 0.004, "{wanted}");
+        let alias = level(middle, 16_000.0, 4000.0);
+        assert!(alias < 0.0004, "{alias}");
+    }
+
+    #[test]
+    fn resampling_down_keeps_a_steady_level_to_the_ends() {
+        let w = Wav {
+            rate: 44_100.0,
+            samples: vec![0.5; 100],
+        };
+        let out = resample(&w, 8000.0).unwrap();
+        assert!(out.iter().all(|v| (v - 0.5).abs() < 1e-6), "{out:?}");
     }
 
     #[test]
