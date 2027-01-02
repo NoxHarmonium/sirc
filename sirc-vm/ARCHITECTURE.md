@@ -14,6 +14,7 @@ Crates are grouped by role. `devices/generic/` is not specific to the console an
 | --- | --- | --- | --- |
 | `apps/sirc-vm` | `sirc-vm` | lib + bin | Builds the machine from command line arguments, runs it, serves the debugger (DAP), benchmarks |
 | `apps/sircnet` | `sircnet` | lib + bin | The SIRCNET service emulator: a modem and the dial-in service, over TCP, for a console's `--serial-b` (`PROTOCOL.md` there) |
+| `apps/sircumspect` | `sircumspect` | lib + bin | SIRCUMSPECT, the sound converter: WAV files to SIRCAS sample data as assembly |
 | `apps/toolchain` | `toolchain` | lib + bins | `assembler`, `linker` and `sirclet` (sends a program to the monitor). nom parsers, object files in postcard format |
 | `apps/erence` | `erence` | bin | The SIRCUM FERENCE sequence editor, a terminal program on `sirc-umf` |
 | `apps/sirculate` | `sirculate` | lib + bin | SIRCULATE, the asset converter: PNG pictures to SIRCADA tiles, palettes and tilemaps as assembly |
@@ -26,6 +27,7 @@ Crates are grouped by role. `devices/generic/` is not specific to the console an
 | `devices/sircle/device-sircada` | `device-sircada` | lib | SIRCADA, the video chip. Hands each frame to a `Frontend`. Lazy |
 | `devices/sircle/device-sircas` | `device-sircas` | lib | SIRCAS on the bus: registers and the window to its memory, lazy. Wraps `sirc-umf` |
 | `devices/sircle/device-sircular` | `device-sircular` | lib | SIRCULAR's registers in region 5, its serial channels, and the controllers on its ports (the decoder, wait states and boot overlay are in the bus). Lazy |
+| `libs/asset-output` | `asset_output` | lib | Writing the asset tools' generated files without overwriting anything they did not write |
 | `libs/frontend-base` | `frontend-base` | lib | The host side: a `Frontend` trait (`present_frame`, `push_audio`, `poll_input`), a `HeadlessFrontend`, a `FramePacer` and the `PlaybackBuffer` that feeds a sound card. No dependencies |
 | `libs/sircle-machine` | `sircle-machine` | lib | SIRCLE's chips and wiring: which memory and chip is where on the bus |
 | `libs/sirc-debug-info` | `sirc-debug-info` | lib | The debug information written beside a linked image, shared by the linker and the debugger |

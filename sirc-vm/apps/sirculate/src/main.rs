@@ -35,7 +35,7 @@ enum Command {
     },
 }
 
-fn run(args: Args) -> Result<(), sirculate::Error> {
+fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let Command::Build {
         manifest,
         out_dir,

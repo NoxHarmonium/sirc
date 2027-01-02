@@ -1,0 +1,12 @@
+[package]
+name = "asset_output"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+description = "Writing an asset tool's generated files without damaging anything already there"
+
+[dependencies]
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3"
