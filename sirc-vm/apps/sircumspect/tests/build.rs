@@ -119,3 +119,21 @@ fn the_length_checked_is_the_length_made_and_errors_say_what_helps() {
     let missing = run("gone.wav", 8000).unwrap_err().to_string();
     assert_eq!(missing.matches("gone.wav").count(), 1, "{missing}");
 }
+
+#[test]
+fn a_sound_above_the_new_rate_becomes_near_silence() {
+    let dir = tempfile::tempdir().unwrap();
+    let frames = [(0, 0), (14000, 14000), (-14000, -14000)].repeat(1600);
+    write_wav(&dir.path().join("high.wav"), &frames, 48_000).unwrap();
+    let text = "[[bank]]\nname = \"a\"\nrate = 16000\nsounds = [\"high.wav\"]\n";
+    let banks = sircumspect::convert(&manifest(dir.path(), text)).unwrap();
+    let loudest = banks[0]
+        .words
+        .iter()
+        .flat_map(|w| w.to_be_bytes())
+        .map(|b| i8::from_be_bytes([b]).unsigned_abs())
+        .max()
+        .unwrap();
+    println!("loudest {loudest}");
+    assert!(loudest < 8, "{loudest}");
+}

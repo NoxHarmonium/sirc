@@ -108,13 +108,23 @@ pub fn read_wav(path: &std::path::Path) -> Result<Wav, String> {
     parse_wav(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The signed 8-bit samples SIRCAS plays. With `normalise` the peak becomes 127, and otherwise the
-/// level is kept.
+/// The signed 8-bit samples SIRCAS plays, from `samples` converted from `original`. With
+/// `normalise` the peak becomes 127, and otherwise the level is kept.
+///
+/// When the conversion has filtered out nearly all of the sound, normalising what is left would turn
+/// a faint residue into loud clicks, so it is then scaled as the original would have been.
 #[must_use]
-pub fn quantise(samples: &[f32], normalise: bool) -> Vec<i8> {
-    let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let gain = if normalise && peak > 0.0 {
-        127.0 / peak
+pub fn quantise(samples: &[f32], original: &[f32], normalise: bool) -> Vec<i8> {
+    let peak = |s: &[f32]| s.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let power = |s: &[f32]| {
+        let sum: f64 = s.iter().map(|v| f64::from(*v).powi(2)).sum();
+        sum / s.len().max(1) as f64
+    };
+    // A hundredth of the power: 20 dB down.
+    let gone = power(samples) < 0.01 * power(original);
+    let reference = peak(if gone { original } else { samples });
+    let gain = if normalise && reference > 0.0 {
+        127.0 / reference
     } else {
         128.0
     };
@@ -125,13 +135,22 @@ pub fn quantise(samples: &[f32], normalise: bool) -> Vec<i8> {
 }
 
 /// A sound at a `decimate`th of its rate, as normalised 8-bit samples, and that rate. It is filtered
-/// as by [`resample`].
+/// as by [`resample`], but a final part period makes a sample of its own, so that the length, and any
+/// loop point within it, does not depend on the filter.
 #[must_use]
 pub fn to_pcm8(wav: &Wav, decimate: u32) -> (Vec<i8>, f64) {
-    let rate = wav.rate / f64::from(decimate.max(1));
-    // Only a rate of zero is refused, and `parse_wav` does not give one.
-    let samples = resample(wav, rate).unwrap_or_default();
-    (quantise(&samples, true), rate)
+    let d = decimate.max(1) as usize;
+    let count = wav.samples.len().div_ceil(d);
+    let samples: Vec<f32> = (0..count)
+        .map(|i| {
+            if d == 1 {
+                wav.samples[i]
+            } else {
+                filtered(&wav.samples, (i * d) as f64, d as f64)
+            }
+        })
+        .collect();
+    (quantise(&samples, &wav.samples, true), wav.rate / d as f64)
 }
 
 /// How many samples [`resample`] makes of `len` samples at `from` a second, at `to` a second.
@@ -270,6 +289,9 @@ mod tests {
         assert_eq!((d, rate), (vec![64, 64, -127, -127], 8000.0));
         let (d, rate) = pcm(vec![-0.5; 8], 2);
         assert_eq!((d, rate), (vec![-127; 4], 4000.0));
+        // A part period still makes a sample, so lengths and loop points stay where they were.
+        assert_eq!(pcm(vec![0.5; 3073], 3).0.len(), 1025);
+        assert_eq!(pcm(vec![0.5; 13], 32).0.len(), 1);
     }
 
     #[test]
@@ -315,6 +337,19 @@ mod tests {
         assert!((wanted - 0.4).abs() < 0.004, "{wanted}");
         let alias = level(middle, 16_000.0, 4000.0);
         assert!(alias < 0.0004, "{alias}");
+    }
+
+    #[test]
+    fn a_sound_filtered_away_is_not_normalised_into_clicks() {
+        // A 16 kHz tone, which a third of 48 kHz cannot hold.
+        let w = Wav {
+            rate: 48_000.0,
+            samples: [0.0, 0.43, -0.43].repeat(1600),
+        };
+        let (d, _) = to_pcm8(&w, 3);
+        // What is left is the tone starting and stopping, no louder than it was against the tone.
+        assert!(d.iter().all(|v| v.unsigned_abs() < 64), "{d:?}");
+        assert!(d[100..1500].iter().all(|v| *v == 0));
     }
 
     #[test]

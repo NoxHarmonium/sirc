@@ -84,7 +84,7 @@ pub fn convert(spec: &BankSpec, root: &Path) -> Result<Bank, Error> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let fade = (rate * f64::from(spec.fade) / 1000.0) as usize;
         fade_ends(&mut resampled, fade);
-        let samples = quantise(&resampled, spec.normalise);
+        let samples = quantise(&resampled, &wav.samples, spec.normalise);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let step = (rate / OUTPUT_RATE * 65_536.0).round() as u32;
         sounds.push(Sound {
